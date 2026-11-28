@@ -159,7 +159,16 @@ function socialPublishFacebook(array $account, array $post, string $caption): ar
             'body' => ['access_token' => $token, 'description' => $caption, 'source' => new CURLFile($file, socialMimeFor($file), basename($file))],
         ]);
         $id = (string)($res['json']['id'] ?? '');
-        if ($id !== '') return ['ok' => true, 'platform_post_id' => $id, 'platform_url' => 'https://www.facebook.com/watch/?v=' . $id];
+        if ($id !== '') {
+            // Best-effort AI label on the fallback path (Syed's order,
+            // 2026-11-28): the /videos endpoint has no disclosure
+            // flag, so set it via a post edit (Graph v27+). Failure
+            // is silent by design — the publish already succeeded.
+            socialHttp('POST', "https://graph.facebook.com/{$v}/{$id}", [
+                'body' => ['access_token' => $token, 'is_ai_generated' => 'true'],
+            ]);
+            return ['ok' => true, 'platform_post_id' => $id, 'platform_url' => 'https://www.facebook.com/watch/?v=' . $id];
+        }
         return ['ok' => false, 'error' => socialGraphError($res, 'Facebook video post') . ' (Reel attempt: ' . ($reel['error'] ?? 'n/a') . ')'];
     }
     if (($post['media_type'] ?? '') === 'image' && $file) {
@@ -240,9 +249,25 @@ function socialFacebookReelSession(string $pageId, string $token, string $url, s
         return ['ok' => false, 'retryable' => socialReelFailureRetryable($transfer),
             'error' => socialGraphError($transfer, 'Facebook Reel transfer')];
     }
+    // AI self-disclosure (Syed's order, 2026-11-28): every scheduler
+    // video is AI-generated, so the Reel carries Meta's "AI info"
+    // label via the video_reels is_ai_generated flag. Defensive: if
+    // the configured Graph version rejects the flag by name, retry
+    // the SAME session's finish without it — publishing must never
+    // break over a disclosure flag.
+    $finishBody = ['access_token' => $token, 'upload_phase' => 'finish', 'video_id' => $videoId, 'video_state' => 'PUBLISHED', 'description' => $caption, 'is_ai_generated' => 'true'];
     $finish = socialHttp('POST', "https://graph.facebook.com/{$v}/{$pageId}/video_reels", [
-        'body' => ['access_token' => $token, 'upload_phase' => 'finish', 'video_id' => $videoId, 'video_state' => 'PUBLISHED', 'description' => $caption],
+        'body' => $finishBody,
     ]);
+    if (empty($finish['json']['success']) && stripos((string)($finish['json']['error']['message'] ?? ''), 'is_ai_generated') !== false) {
+        unset($finishBody['is_ai_generated']);
+        $finish = socialHttp('POST', "https://graph.facebook.com/{$v}/{$pageId}/video_reels", [
+            'body' => $finishBody,
+        ]);
+        if (!empty($finish['json']['success'])) {
+            error_log('[social] facebook reel published WITHOUT the AI label — Graph rejected is_ai_generated on version ' . $v);
+        }
+    }
     if (empty($finish['json']['success'])) {
         return ['ok' => false, 'retryable' => socialReelFailureRetryable($finish),
             'error' => socialGraphError($finish, 'Facebook Reel finish')];
@@ -308,7 +333,21 @@ function socialPublishInstagram(array $account, array $post, string $caption, ?s
         } else {
             $params['image_url'] = $url;
         }
+        // AI self-disclosure (Syed's order, 2026-11-28): every
+        // scheduler video is AI-generated, so the container carries
+        // Meta's "AI info" label via is_ai_generated. Defensive: if
+        // the configured Graph version rejects the flag by name,
+        // retry the create once without it — publishing must never
+        // break over a disclosure flag.
+        $params['is_ai_generated'] = 'true';
         $create = socialHttp('POST', "https://graph.facebook.com/{$v}/{$igId}/media", ['body' => $params, 'timeout' => 120]);
+        if ((string)($create['json']['id'] ?? '') === '' && stripos((string)($create['json']['error']['message'] ?? ''), 'is_ai_generated') !== false) {
+            unset($params['is_ai_generated']);
+            $create = socialHttp('POST', "https://graph.facebook.com/{$v}/{$igId}/media", ['body' => $params, 'timeout' => 120]);
+            if ((string)($create['json']['id'] ?? '') !== '') {
+                error_log('[social] instagram container created WITHOUT the AI label — Graph rejected is_ai_generated on version ' . $v);
+            }
+        }
         $creationId = (string)($create['json']['id'] ?? '');
         if ($creationId === '') return ['ok' => false, 'error' => socialGraphError($create, 'Instagram media container')];
     }
@@ -359,7 +398,11 @@ function socialPublishYouTube(array $account, array $post, string $caption): arr
     if ($title === '') $title = 'Shia Rishta';
     $snippet = ['title' => $title, 'description' => mb_substr($caption, 0, 5000), 'categoryId' => '22'];
     // #Shorts marker when the caller flagged a short via caption override key.
-    $status = ['privacyStatus' => 'public', 'selfDeclaredMadeForKids' => false];
+    // AI self-disclosure (Syed's order, 2026-11-28): every scheduler
+    // video is AI-generated, so the upload declares YouTube's
+    // synthetic-media flag (status.containsSyntheticMedia, in the
+    // Data API since 2024-10-30) and YouTube shows its AI label.
+    $status = ['privacyStatus' => 'public', 'selfDeclaredMadeForKids' => false, 'containsSyntheticMedia' => true];
     $scheduledAt = !empty($post['scheduled_at']) ? strtotime((string)$post['scheduled_at']) : 0;
     if ($scheduledAt && $scheduledAt > time() + 60) {
         // Native YouTube scheduling: upload as private with publishAt.
