@@ -768,3 +768,4 @@ CREATE TABLE IF NOT EXISTS social_state (
   state_value TEXT        DEFAULT NULL,
   updated_at  DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+-- Marker bump 2026-11-29: blog topic batch 2 (89 fresh topics) - reseeds blog_queue via migrateAddBlogQueueTable.
