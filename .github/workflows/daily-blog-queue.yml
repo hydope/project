@@ -51,7 +51,16 @@ jobs:
 
           # 3. Generate and save posts until the deficit is filled
           GENERATED=0
+          FAILURES=0
           while [ "$GENERATED" -lt "$DEFICIT" ]; do
+            # A failure storm must never burn the topic queue: on
+            # 2026-11-29 a reasoning-model truncation made every parse
+            # fail and the uncapped loop cycled topics for 2.5 hours,
+            # pushing ~49 topics to their attempt limit with 0 saved.
+            if [ "$FAILURES" -ge 12 ]; then
+              echo "TOO_MANY_FAILURES ($FAILURES) — stopping this run to protect the queue"
+              break
+            fi
             echo "--- generating post $((GENERATED + 1)) of $DEFICIT ---"
 
             # 3a. Next topic
@@ -86,6 +95,7 @@ jobs:
               # queue (attempts increment server-side) and a later run
               # retries it. An empty slot is better than a fake article.
               echo "SKIPPING topic $TOPIC_ID — no usable post, nothing saved"
+              FAILURES=$((FAILURES + 1))
               continue
             fi
 
@@ -98,6 +108,7 @@ jobs:
             POST_JSON=$(echo "$POST_JSON" | python3 .github/scripts/inject_image.py "$IMAGE_URL")
             if ! echo "$POST_JSON" | grep -q '"title"'; then
               echo "NO_USABLE_POST for topic $TOPIC_ID, moving on"
+              FAILURES=$((FAILURES + 1))
               continue
             fi
 
@@ -109,6 +120,7 @@ jobs:
             echo "Save result: $SAVE_JSON"
             if ! echo "$SAVE_JSON" | grep -q '"ok":true'; then
               echo "SAVE_FAILED for topic $TOPIC_ID, moving on to next topic"
+              FAILURES=$((FAILURES + 1))
               continue
             fi
 

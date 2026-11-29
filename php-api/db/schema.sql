@@ -769,3 +769,4 @@ CREATE TABLE IF NOT EXISTS social_state (
   updated_at  DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 -- Marker bump 2026-11-29: blog topic batch 2 (89 fresh topics) - reseeds blog_queue via migrateAddBlogQueueTable.
+-- Marker bump 2026-11-29b: reset batch-2 blog topics burned by the truncation storm (migrateResetBlogQueueBatch2).

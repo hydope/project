@@ -58,6 +58,7 @@ function migrateSchema(): void
     migrateAddAppSettingsTable();
     migrateAddDisappearingAndMatchmaker();
     migrateAddBlogQueueTable();
+    migrateResetBlogQueueBatch2();
     migrateAddBiodataDraftsTable();
     migrateAuditMetaToMediumtext();
     migrateAddPageviewsTable();
@@ -1301,6 +1302,19 @@ function migrateAddBlogQueueTable(): void
         }
     } catch (Throwable $e) {
         error_log('[api] migration (blog_queue seed) issue: ' . $e->getMessage());
+    }
+}
+
+// 2026-11-29: the reasoning-model truncation storm (see build_payload.py)
+// pushed the fresh batch-2 topics to their attempt limit (status 'failed')
+// without a single saved post. Batch-2 rows are the ones created on/after
+// 2026-11-29 — resurrect exactly those. Older failed topics stay failed.
+function migrateResetBlogQueueBatch2(): void
+{
+    try {
+        db()->exec("UPDATE blog_queue SET status = 'queued', attempts = 0 WHERE status = 'failed' AND created_at >= '2026-11-29 00:00:00'");
+    } catch (Throwable $e) {
+        error_log('[api] migration (blog_queue batch2 reset) issue: ' . $e->getMessage());
     }
 }
 
