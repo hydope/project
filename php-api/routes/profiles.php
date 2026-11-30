@@ -2380,11 +2380,17 @@ function profileInterest(string $id): void
         je('Profile not found.', 404);
     }
 
-    // Verification gates CONTACT: an unverified member can browse and read
-    // profiles, but expressing interest is a real action that requires a
-    // verified email. A direct API call used to bypass the client-side
-    // gate entirely and return 200.
-    if (!viewerIsEmailVerified($user)) {
+    // Verification gates MESSAGING, not interest (changed 2026-11-30 on
+    // Syed's order, from live funnel evidence: 30 of 62 real members were
+    // unverified and could not send a single interest, while 38 real-to-real
+    // interests had produced zero mutuals — the eligible sender pool was
+    // too small to ever match). An unverified member may now express
+    // interest; messaging still requires a verified email (messages.php),
+    // a member can still refuse unverified senders individually
+    // (block_unverified, below), and the per-user spam limits still apply.
+    // Admins can restore the old gate from Admin → Settings
+    // (interest_require_verified) without a deploy.
+    if (siteSettingBool('interest_require_verified', false) && !viewerIsEmailVerified($user)) {
         je('Verify your email to express interest.', 403);
     }
 

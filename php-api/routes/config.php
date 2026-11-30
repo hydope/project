@@ -50,6 +50,10 @@ function handleUiConfig(): void
         'heroSearch' => siteSettingBool('hero_search_enabled', true),
         'trustStrip' => siteSettingBool('trust_strip_enabled', true),
         'verifyBanner' => siteSettingBool('verify_banner_enabled', true),
+        // Matches & interests (2026-11-30): clients phrase the verify
+        // step from this flag so copy stays honest if an admin restores
+        // the interest gate from the panel.
+        'interestRequireVerified' => siteSettingBool('interest_require_verified', false),
     ];
 
     json([
@@ -61,6 +65,6 @@ function handleUiConfig(): void
             'display' => $display,
         ],
         // Bump when the shape changes so apps can invalidate caches.
-        'version' => 2,
+        'version' => 3,
     ]);
 }

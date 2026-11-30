@@ -10,8 +10,10 @@ import { http } from './api/transport';
 // Defaults are TRUE while loading and on any fetch failure: the surfaces
 // these flags gate (hero search, trust strip, verify banner) are the
 // site's current behaviour, so a slow or broken config read must never
-// make them vanish.
-const DEFAULTS = { heroSearch: true, trustStrip: true, verifyBanner: true };
+// make them vanish. The one exception is interestRequireVerified, whose
+// shipped default is FALSE (the 2026-11-30 softened interest gate), so
+// it defaults false here too and only reads true when the server says so.
+const DEFAULTS = { heroSearch: true, trustStrip: true, verifyBanner: true, interestRequireVerified: false };
 
 let cache = null;
 let inflight = null;
@@ -26,6 +28,7 @@ function load() {
           heroSearch: d.heroSearch !== false,
           trustStrip: d.trustStrip !== false,
           verifyBanner: d.verifyBanner !== false,
+          interestRequireVerified: d.interestRequireVerified === true,
         };
         return cache;
       })

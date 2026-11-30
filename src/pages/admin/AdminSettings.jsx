@@ -5,7 +5,7 @@ import { http } from '@/lib/api/transport';
 import AiSettingsPanel from './AiSettingsPanel';
 import {
   Settings, Users, Target, Sprout, BookOpen, Zap, Share2,
-  Loader2, CheckCircle2, AlertCircle, ArrowRight, TrendingUp,
+  Loader2, CheckCircle2, AlertCircle, ArrowRight, TrendingUp, Heart,
 } from 'lucide-react';
 
 /**
@@ -133,6 +133,10 @@ export default function AdminSettings() {
         heroSearchEnabled: res?.heroSearchEnabled !== false,
         trustStripEnabled: res?.trustStripEnabled !== false,
         verifyBannerEnabled: res?.verifyBannerEnabled !== false,
+        // interestRequireVerified defaults OFF (the 2026-11-30 softened
+        // gate), so it loads with === true, not !== false.
+        interestRequireVerified: res?.interestRequireVerified === true,
+        interestNudgeEnabled: res?.interestNudgeEnabled !== false,
       });
       setUpdatedAt(res?.updatedAt || null);
     } catch (e) {
@@ -241,6 +245,30 @@ export default function AdminSettings() {
                   body="The reminder banner signed-in members see until they verify their email. Turning it off stops the nagging everywhere at once."
                   checked={s.verifyBannerEnabled}
                   onChange={(v) => set('verifyBannerEnabled', v)}
+                />
+              </div>
+            </Card>
+
+            <Card
+              icon={Heart}
+              title="Matches & interests"
+              blurb="The 2026-11-30 zero-mutual fix: interests are the top of the match funnel, so the gate and the reminders live here — not in code."
+              onSave={() => saveCard('matches', ['interestRequireVerified', 'interestNudgeEnabled'])}
+              saving={cs('matches').saving}
+              msg={cs('matches').msg}
+            >
+              <div className="space-y-4">
+                <ToggleField
+                  label="Require verified email to send interests"
+                  body="OFF (the current rule): any signed-in member can express interest; email verification is still required before messaging, and members can refuse unverified senders in their own settings. ON restores the pre-2026-11-30 gate, under which half of all members could not send a single interest."
+                  checked={s.interestRequireVerified}
+                  onChange={(v) => set('interestRequireVerified', v)}
+                />
+                <ToggleField
+                  label="Interest-waiting reminder emails"
+                  body="The daily recovery run emails members who received an interest from a real member and never responded — naming who is waiting (day 1, day 3, then weekly) until they respond or pass. Respects each member's own email preferences."
+                  checked={s.interestNudgeEnabled}
+                  onChange={(v) => set('interestNudgeEnabled', v)}
                 />
               </div>
             </Card>

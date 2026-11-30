@@ -177,6 +177,10 @@ function siteSettingsPayload(): array
         'heroSearchEnabled' => siteSettingBool('hero_search_enabled', true),
         'trustStripEnabled' => siteSettingBool('trust_strip_enabled', true),
         'verifyBannerEnabled' => siteSettingBool('verify_banner_enabled', true),
+        // Matches & interests (2026-11-30): the interest gate and the
+        // interest-waiting reminder drip are panel-controlled too.
+        'interestRequireVerified' => siteSettingBool('interest_require_verified', false),
+        'interestNudgeEnabled' => siteSettingBool('interest_nudge_enabled', true),
     ];
 }
 
@@ -253,6 +257,8 @@ function adminSiteSettingsUpdate(): void
     $boolField('heroSearchEnabled', 'hero_search_enabled');
     $boolField('trustStripEnabled', 'trust_strip_enabled');
     $boolField('verifyBannerEnabled', 'verify_banner_enabled');
+    $boolField('interestRequireVerified', 'interest_require_verified');
+    $boolField('interestNudgeEnabled', 'interest_nudge_enabled');
 
     if (!$wrote) {
         je('Nothing to save.', 400);

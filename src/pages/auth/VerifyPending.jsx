@@ -4,6 +4,7 @@ import { Mail, ArrowRight, RefreshCw, CheckCircle2 } from 'lucide-react';
 import Layout from '../../layouts/MainLayout';
 import { useAuth } from '../../lib/auth/AuthContext';
 import { http } from '../../lib/api/transport';
+import { useDisplaySettings } from '../../lib/displaySettings';
 
 // Shown right after registration (2026-11-01 fix for the stuck-signup funnel).
 // Before this, Register sent new members straight to /onboard with no verify
@@ -15,6 +16,9 @@ import { http } from '../../lib/api/transport';
 export default function VerifyPending() {
   const { user, refreshUser } = useAuth();
   const navigate = useNavigate();
+  // The interest gate is an admin-panel setting (2026-11-30): copy below
+  // follows it, so this screen never promises what the server won't do.
+  const display = useDisplaySettings();
   const [sending, setSending] = useState(false);
   const [msg, setMsg] = useState('');
   const [verifyUrl, setVerifyUrl] = useState('');
@@ -97,21 +101,24 @@ export default function VerifyPending() {
           The link works for 72 hours.
         </p>
 
-        {/* What is and isn't locked (conversion batch, 2026-11-29): half of
-            new members never verified, and the old copy implied their
-            profile was invisible until they did — which is not how the
-            site works and made verifying feel like a wall instead of one
-            tap. Stated plainly, from the server's actual rules: browsing
-            and profiles are open to unverified members; sending an
-            interest or a message is what verification unlocks. */}
+        {/* What is and isn't locked (conversion batch, 2026-11-29; updated
+            2026-11-30): half of new members never verified, and the old
+            copy implied their profile was invisible until they did — which
+            is not how the site works and made verifying feel like a wall
+            instead of one tap. Stated plainly, from the server's actual
+            rules: browsing, profiles and (since the 2026-11-30 fix)
+            sending interests are open to unverified members; messaging a
+            match is what verification unlocks. If an admin restores the
+            interest gate in Settings, this copy follows the flag. */}
         <div className="mt-6 text-left rounded-xl p-4 space-y-2 text-sm leading-relaxed" style={{ background: 'var(--color-elevated)', border: '1px solid var(--color-border)', color: 'var(--color-ink-secondary)' }}>
           <p>
             <strong style={{ color: 'var(--color-ink)' }}>Right now you can:</strong>{' '}
-            finish your profile, browse members, and be found by other families.
+            finish your profile, browse members, be found by other families
+            {display.interestRequireVerified ? '.' : ', and send interests.'}
           </p>
           <p>
             <strong style={{ color: 'var(--color-ink)' }}>After you verify:</strong>{' '}
-            send interests and message your matches.
+            {display.interestRequireVerified ? 'send interests and message your matches.' : 'message your matches.'}
           </p>
         </div>
 

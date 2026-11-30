@@ -29,6 +29,19 @@
  *   complete_2 — 1+ day after complete_1 ("You're almost there")
  *   complete_3 — 2+ days after complete_2 ("Last step to be seen")
  *   complete_weekly — every 7+ days after complete_3, until complete
+ *
+ * INTEREST drip (added 2026-11-30, Syed's order — the zero-mutual fix):
+ * members who RECEIVED an interest from a real member and never responded
+ * (no reciprocal interest, no conversation). The one-shot notification at
+ * interest time clearly wasn't enough — 38 real-to-real interests, zero
+ * mutuals, most recipients dormant. This drip names the sender(s):
+ *   interest_1 — first run a member has unanswered interest waiting
+ *   interest_2 — 3+ days after interest_1, still unanswered
+ *   interest_weekly — every 7+ days after interest_2, while any remains
+ * Stops on its own: the query only selects members with unanswered
+ * interest, so responding, declining or matching ends the drip. Respects
+ * the recipient's emailInterests notification preference and the admin
+ * panel switch (interest_nudge_enabled, Admin → Settings).
  */
 
 header('Content-Type: application/json');
@@ -65,6 +78,7 @@ require __DIR__ . '/lib/bootstrap.php';
 require __DIR__ . '/lib/db.php';
 require __DIR__ . '/lib/util.php';
 require __DIR__ . '/lib/mail.php';
+require_once __DIR__ . '/lib/siteSettings.php';
 
 // Self-sufficient: this standalone script does NOT go through index.php, so
 // migrateSchema() never runs for it. Ensure our table exists (idempotent).
@@ -134,6 +148,33 @@ $completeTemplates = [
         'body' => fn($name) => "Assalamu Alaikum {$name},\n\nQuick reminder: your Shia Rishta profile is still missing a location and bio, so other members can't find you yet. Two minutes finishes it:\n\nhttps://shiarishta.com/onboard",
     ],
 ];
+
+$interestTemplates = [
+    'interest_1' => [
+        'subject' => 'Someone expressed interest in your Shia Rishta profile',
+        'body' => fn($name, $who, $verified) => "Assalamu Alaikum {$name},\n\n{$who} expressed interest in your profile on Shia Rishta — and is still waiting for your response.\n\nSee their profile and respond here: https://shiarishta.com/messages\n\nIf it's a match, one tap sends interest back. If it's not for you, a respectful pass takes one tap too — either way, they won't be left waiting." . ($verified ? '' : "\n\nOne note: you can respond right away, but messaging unlocks once you verify your email — the link is waiting in your account."),
+    ],
+    'interest_2' => [
+        'subject' => 'A reminder — someone is still waiting for your reply',
+        'body' => fn($name, $who, $verified) => "Assalamu Alaikum {$name},\n\nJust a reminder: {$who} expressed interest in your Shia Rishta profile and hasn't heard back yet.\n\nTake a look and respond here: https://shiarishta.com/messages\n\nSerious members don't wait forever — a yes or a respectful no both take one tap." . ($verified ? '' : "\n\nOne note: you can respond right away, but messaging unlocks once you verify your email — the link is waiting in your account."),
+    ],
+    'interest_weekly' => [
+        'subject' => 'Quick reminder — you have interest waiting on Shia Rishta',
+        'body' => fn($name, $who, $verified) => "Assalamu Alaikum {$name},\n\nQuick reminder: {$who} expressed interest in your profile on Shia Rishta and is still waiting.\n\nRespond here: https://shiarishta.com/messages" . ($verified ? '' : "\n\nOne note: you can respond right away, but messaging unlocks once you verify your email — the link is waiting in your account."),
+    ],
+];
+
+// "Fatima" / "Fatima and Ahmed" / "Fatima, Ahmed and 1 more member" /
+// "Fatima, Ahmed and 3 more members" — from sender first names.
+function whoPhrase(array $firstNames): string
+{
+    $n = count($firstNames);
+    if ($n === 0) return 'A member';
+    if ($n === 1) return $firstNames[0];
+    if ($n === 2) return $firstNames[0] . ' and ' . $firstNames[1];
+    $rest = $n - 2;
+    return $firstNames[0] . ', ' . $firstNames[1] . ' and ' . $rest . ' more member' . ($rest > 1 ? 's' : '');
+}
 
 // --- Helpers ---------------------------------------------------------------
 function sentStages(string $userId): array
@@ -244,8 +285,80 @@ foreach ($incomplete as $u) {
     $completeSent++;
 }
 
+// --- INTEREST drip -------------------------------------------------------
+$interestSent = 0;
+$interestSkipped = 0;
+$waiting = [];
+if (siteSettingBool('interest_nudge_enabled', true)) {
+    $realS = str_replace('u.', 's.', $real);
+    $waiting = db()->query(
+        "SELECT u.id, u.email, u.display_name, u.email_verified, p.notification_prefs
+         FROM users u
+         LEFT JOIN profiles p ON p.user_id = u.id
+         WHERE {$real}
+           AND EXISTS (
+             SELECT 1 FROM interests i
+             JOIN users s ON s.id = i.from_user_id
+             WHERE i.to_user_id = u.id AND {$realS}
+               AND NOT EXISTS (SELECT 1 FROM interests m WHERE m.from_user_id = i.to_user_id AND m.to_user_id = i.from_user_id)
+               AND NOT EXISTS (SELECT 1 FROM conversations c WHERE (c.user_a = i.from_user_id AND c.user_b = i.to_user_id) OR (c.user_a = i.to_user_id AND c.user_b = i.from_user_id))
+               AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker_id = i.to_user_id AND b.blocked_id = i.from_user_id) OR (b.blocker_id = i.from_user_id AND b.blocked_id = i.to_user_id))
+           )
+         ORDER BY u.created_at ASC"
+    )->fetchAll(PDO::FETCH_ASSOC);
+}
+
+foreach ($waiting as $u) {
+    // Respect the member's own email preference for interest mail.
+    $prefs = json_decode((string)($u['notification_prefs'] ?? ''), true);
+    if (is_array($prefs) && ($prefs['emailInterests'] ?? true) === false) {
+        $interestSkipped++;
+        continue;
+    }
+    $sent = sentStages($u['id']);
+    $next = null;
+    if (!isset($sent['interest_1'])) {
+        $next = 'interest_1';
+    } elseif (!isset($sent['interest_2']) && daysSince($sent['interest_1']) >= 3) {
+        $next = 'interest_2';
+    } elseif (isset($sent['interest_2']) && daysSince($sent['interest_weekly'] ?? $sent['interest_2']) >= 7) {
+        $next = 'interest_weekly';
+    }
+    if (!$next) {
+        $interestSkipped++;
+        continue;
+    }
+    // Sender first names, oldest first — the people actually waiting.
+    $names = db()->prepare(
+        "SELECT sp.display_name FROM interests i
+         JOIN users s ON s.id = i.from_user_id
+         LEFT JOIN profiles sp ON sp.user_id = s.id
+         WHERE i.to_user_id = ? AND " . str_replace('u.', 's.', $real) . "
+           AND NOT EXISTS (SELECT 1 FROM interests m WHERE m.from_user_id = i.to_user_id AND m.to_user_id = i.from_user_id)
+         ORDER BY i.created_at ASC"
+    );
+    $names->execute([$u['id']]);
+    $firstNames = [];
+    foreach ($names->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $parts = preg_split('/\s+/', trim((string)($row['display_name'] ?? '')));
+        $first = $parts[0] ?? '';
+        if ($first !== '') $firstNames[] = $first;
+    }
+    $tpl = $interestTemplates[$next];
+    if (mailEnabled()) {
+        mailSend([
+            'to' => $u['email'],
+            'subject' => $tpl['subject'],
+            'text' => $tpl['body']($u['display_name'], whoPhrase($firstNames), (bool)$u['email_verified']),
+        ]);
+    }
+    recordSent($u['id'], $next);
+    $interestSent++;
+}
+
 echo json_encode([
     'ok' => true,
     'verify' => ['sent' => $verifySent, 'skipped' => $verifySkipped, 'total_unverified' => count($unverified)],
     'complete' => ['sent' => $completeSent, 'skipped' => $completeSkipped, 'total_incomplete' => count($incomplete)],
+    'interest' => ['sent' => $interestSent, 'skipped' => $interestSkipped, 'total_waiting' => count($waiting)],
 ]);
