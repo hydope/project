@@ -204,11 +204,11 @@ function RecentlyActiveCard({ profile }) {
         style={{ background: 'linear-gradient(150deg, #1a5c40 0%, #0d1f16 55%, #0a0f1a 100%)', border: '1px solid rgba(212,175,105,0.35)' }}
       >
         {photoUrl ? (
-          <img src={photoUrl} alt={profile.displayName} loading="lazy" decoding="async" className="w-full h-full object-cover" style={{ objectPosition: 'center top' }} />
+          <img src={photoUrl} alt={profile.displayName} loading="lazy" decoding="async" className="w-full h-full object-cover" style={{ objectPosition: '50% 30%' }} />
         ) : photoLocked && profile.photoBlur ? (
           /* Blurred real photo (2026-11-29): the server derivative at
              avatar size — silhouette and colours, no detail. */
-          <img src={profile.photoBlur} alt="" aria-hidden="true" loading="lazy" decoding="async" className="w-full h-full object-cover" style={{ objectPosition: 'center top', filter: 'blur(3px) saturate(1.05)', transform: 'scale(1.12)' }} />
+          <img src={profile.photoBlur} alt="" aria-hidden="true" loading="lazy" decoding="async" className="w-full h-full object-cover" style={{ objectPosition: '50% 30%', filter: 'blur(3px) saturate(1.05)', transform: 'scale(1.12)' }} />
         ) : (
           <span className="absolute inset-0 flex items-center justify-center text-lg font-bold" style={{ color: '#d4af69', fontFamily: 'var(--font-display)' }}>
             {initials || <User className="w-6 h-6" aria-hidden="true" />}

@@ -289,16 +289,16 @@ export default function Profile() {
         <div className="grid grid-cols-1 lg:grid-cols-[340px_1fr] gap-6 lg:gap-8">
           <div className="space-y-4 lg:sticky lg:top-24 self-start">
             <div className="rounded-2xl overflow-hidden shadow-lg" style={{ background: 'var(--color-elevated)', border: '1px solid var(--color-border)' }}>
-              <div className="aspect-[4/3] sm:aspect-[3/4] relative" style={{ background: 'var(--color-surface)' }}>
+              <div className="aspect-[3/4] relative" style={{ background: 'var(--color-surface)' }}>
                  {(profile.gallery || []).length > 0 ? (
-                  <img src={apiUrl((profile.gallery || [])[activePhoto])} alt={profile.displayName} className="w-full h-full object-cover" onError={e => { e.currentTarget.style.display = 'none'; }} />
+                  <img src={apiUrl((profile.gallery || [])[activePhoto])} alt={profile.displayName} className="w-full h-full object-cover" style={{ objectPosition: '50% 30%' }} onError={e => { e.currentTarget.style.display = 'none'; }} />
                  ) : profile.photosLocked && profile.photoBlur ? (
                   /* Blurred real photo (2026-11-29, Shaadi-style): the
                      server-generated derivative fills the frame — the
                      person is visibly there, no detail survives — with
                      the private note over a bottom scrim. */
                   <>
-                    <img src={apiUrl(profile.photoBlur)} alt="" aria-hidden="true" className="w-full h-full object-cover" style={{ filter: 'blur(6px) saturate(1.05)', transform: 'scale(1.05)' }} onError={e => { e.currentTarget.style.display = 'none'; }} />
+                    <img src={apiUrl(profile.photoBlur)} alt="" aria-hidden="true" className="w-full h-full object-cover" style={{ objectPosition: '50% 30%', filter: 'blur(6px) saturate(1.05)', transform: 'scale(1.05)' }} onError={e => { e.currentTarget.style.display = 'none'; }} />
                     <div className="absolute inset-x-0 bottom-0 p-4 pt-10 text-center" style={{ background: 'linear-gradient(to top, rgba(6,20,15,0.78), transparent)' }}>
                       <p className="text-sm font-medium text-white">Photos are private</p>
                       <p className="text-xs leading-relaxed" style={{ color: 'rgba(255,255,255,0.82)' }}>
@@ -336,7 +336,7 @@ export default function Profile() {
               </div>
               {(profile.gallery || []).length > 1 && (
                 <div className="flex gap-2 p-3">
-                   {(profile.gallery || []).map((photo, i) => (<button key={i} onClick={() => setActivePhoto(i)} aria-label={`View photo ${i + 1} of ${profile.displayName}`} className="flex-1 aspect-square rounded-lg overflow-hidden" style={{ outline: i === activePhoto ? '2px solid var(--color-primary)' : 'none', opacity: i === activePhoto ? 1 : 0.6 }}><img src={apiUrl(photo)} alt="" className="w-full h-full object-cover" loading="lazy" decoding="async" onError={e => { e.currentTarget.style.display = 'none'; }} /></button>))}
+                   {(profile.gallery || []).map((photo, i) => (<button key={i} onClick={() => setActivePhoto(i)} aria-label={`View photo ${i + 1} of ${profile.displayName}`} className="flex-1 aspect-square rounded-lg overflow-hidden" style={{ outline: i === activePhoto ? '2px solid var(--color-primary)' : 'none', opacity: i === activePhoto ? 1 : 0.6 }}><img src={apiUrl(photo)} alt="" className="w-full h-full object-cover" style={{ objectPosition: '50% 30%' }} loading="lazy" decoding="async" onError={e => { e.currentTarget.style.display = 'none'; }} /></button>))}
                 </div>
               )}
             </div>

@@ -178,7 +178,7 @@ export default function ProfileCard({ profile, className = '' }) {
     >
       <Link to={'/profiles/' + profile.id} className="block flex-1">
         {/* Photo */}
-        <div className="relative aspect-[4/3.2] sm:aspect-[4/4.6] overflow-hidden" style={{ background: 'var(--color-surface)' }}>
+        <div className="relative aspect-[4/4.6] overflow-hidden" style={{ background: 'var(--color-surface)' }}>
           {/* Only ever render a real photo. The old `|| stock-unsplash-url`
               fallback put the same stranger's face on every card and
               misrepresented every member shown. */}
@@ -190,7 +190,7 @@ export default function ProfileCard({ profile, className = '' }) {
               loading="lazy"
               decoding="async"
               onError={e => { e.currentTarget.style.display = 'none'; }}
-              style={{ objectPosition: 'center top', position: 'relative', zIndex: 1 }}
+              style={{ objectPosition: '50% 30%', position: 'relative', zIndex: 1 }}
             />
           )}
           {/* Blurred real photo for locked viewers — covers the monogram
@@ -206,7 +206,7 @@ export default function ProfileCard({ profile, className = '' }) {
               loading="lazy"
               decoding="async"
               onError={e => { e.currentTarget.style.display = 'none'; }}
-              style={{ objectPosition: 'center top', position: 'absolute', inset: 0, zIndex: 1, filter: 'blur(5px) saturate(1.05)', transform: 'scale(1.05)' }}
+              style={{ objectPosition: '50% 30%', position: 'absolute', inset: 0, zIndex: 1, filter: 'blur(5px) saturate(1.05)', transform: 'scale(1.05)' }}
             />
           )}
           {/* Elegant fallback monogram — two initials, brand gradient, decorative ring.

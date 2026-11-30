@@ -185,7 +185,7 @@ export default function CuratedMatchFeed({ profiles = [], onExpressInterest }) {
                   className="w-full h-full object-cover"
                   loading="lazy"
                   decoding="async"
-                  style={{ objectPosition: 'center top' }}
+                  style={{ objectPosition: '50% 30%' }}
                 />
               ) : current.photoBlur ? (
                 /* Blurred real photo for locked viewers (2026-11-29):
@@ -198,7 +198,7 @@ export default function CuratedMatchFeed({ profiles = [], onExpressInterest }) {
                     className="w-full h-full object-cover"
                     loading="lazy"
                     decoding="async"
-                    style={{ objectPosition: 'center top', filter: 'blur(6px) saturate(1.05)', transform: 'scale(1.05)' }}
+                    style={{ objectPosition: '50% 30%', filter: 'blur(6px) saturate(1.05)', transform: 'scale(1.05)' }}
                   />
                   <span className="absolute top-4 right-4 text-xs font-semibold flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-white" style={{ background: 'rgba(11,15,23,0.65)', border: '1px solid rgba(255,255,255,0.18)' }}>
                     <Lock className="w-3.5 h-3.5" /> Photos private
