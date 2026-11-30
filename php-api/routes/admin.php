@@ -171,6 +171,12 @@ function siteSettingsPayload(): array
         'blogQueueTarget' => siteSettingInt('blog_queue_target', 90, 0, 300),
         'weeklyDigestEnabled' => siteSettingBool('weekly_digest_enabled', true),
         'communitySeederEnabled' => siteSettingBool('community_seeder_enabled', true),
+        // Conversion & growth surfaces (Syed's batch, 2026-11-29): every
+        // new visitor-facing behaviour ships with its switch HERE, so it
+        // can be changed from this panel instead of a code deploy.
+        'heroSearchEnabled' => siteSettingBool('hero_search_enabled', true),
+        'trustStripEnabled' => siteSettingBool('trust_strip_enabled', true),
+        'verifyBannerEnabled' => siteSettingBool('verify_banner_enabled', true),
     ];
 }
 
@@ -244,6 +250,9 @@ function adminSiteSettingsUpdate(): void
     $intField('blogQueueTarget', 'blog_queue_target', 0, 300);
     $boolField('weeklyDigestEnabled', 'weekly_digest_enabled');
     $boolField('communitySeederEnabled', 'community_seeder_enabled');
+    $boolField('heroSearchEnabled', 'hero_search_enabled');
+    $boolField('trustStripEnabled', 'trust_strip_enabled');
+    $boolField('verifyBannerEnabled', 'verify_banner_enabled');
 
     if (!$wrote) {
         je('Nothing to save.', 400);
@@ -1149,6 +1158,34 @@ function adminAnalytics(): void
         $visitorCounts = [];
     }
 
+    // ── Acquisition (trailing 30 days) ────────────────────────────────
+    // The pre-signup half of the funnel — visitors → register views →
+    // register starts → registrations — so the visitor→signup conversion
+    // rate is a measured number in this panel (Syed's conversion batch,
+    // 2026-11-29). Views/starts come from the client event log
+    // (Register.jsx beacons register_view / register_start, distinct
+    // visitor hashes); visitors are distinct pageview hashes;
+    // registrations reuse the REAL predicate so the rate is consistent
+    // with the activation funnel below. A missing client_events table
+    // (no events logged yet) degrades to 0 via $count's catch.
+    $acqSince = 'UTC_TIMESTAMP() - INTERVAL 30 DAY';
+    $acqVisitors = $count("SELECT COUNT(DISTINCT visitor_hash) AS n FROM pageviews WHERE created_at >= {$acqSince}");
+    $acqViews = $count("SELECT COUNT(DISTINCT visitor_hash) AS n FROM client_events WHERE kind = 'onboarding' AND name = 'register_view' AND created_at >= {$acqSince}");
+    $acqStarts = $count("SELECT COUNT(DISTINCT visitor_hash) AS n FROM client_events WHERE kind = 'onboarding' AND name = 'register_start' AND created_at >= {$acqSince}");
+    $acqSignups = $count("SELECT COUNT(*) AS n FROM users u {$joinP} WHERE {$real} AND u.created_at >= {$acqSince}");
+    $acqRate = static fn(int $num, int $den): float => $den > 0 ? round($num * 100 / $den, 1) : 0.0;
+    $acquisition = [
+        'window' => 'Last 30 days',
+        'visitors' => $acqVisitors,
+        'registerViews' => $acqViews,
+        'registerStarts' => $acqStarts,
+        'registrations' => $acqSignups,
+        'viewRate' => $acqRate($acqViews, $acqVisitors),
+        'startRate' => $acqRate($acqStarts, $acqViews),
+        'completionRate' => $acqRate($acqSignups, $acqStarts),
+        'visitorToSignup' => $acqRate($acqSignups, $acqVisitors),
+    ];
+
     json([
         'range' => $range,
         'granularity' => $hourly ? 'hour' : 'day',
@@ -1168,6 +1205,7 @@ function adminAnalytics(): void
             'window' => 'All time — everyone who ever joined',
             'steps' => $funnelSteps,
         ],
+        'acquisition' => $acquisition,
         'engagement' => [
             'interestsTotal' => $interestsTotal,
             'mutualPairs' => $mutualPairs,

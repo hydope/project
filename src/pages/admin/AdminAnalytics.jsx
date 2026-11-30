@@ -293,6 +293,43 @@ export default function AdminAnalytics() {
           </section>
         )}
 
+        {/* Acquisition — visitors to signups (last 30 days). Register
+            views/starts are beacons from the register form itself, so
+            they read 0 until the events have been live for a while. */}
+        {data?.acquisition && (
+          <section className="mb-6">
+            <div className="flex flex-wrap items-baseline justify-between gap-2 mb-3">
+              <h2 className="text-base font-bold text-ink">How visitors become signups</h2>
+              <p className="text-xs text-muted">{data.acquisition.window}</p>
+            </div>
+            <div className="rounded-xl border border-line/20 bg-elevated p-5">
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 text-center">
+                <div>
+                  <p className="text-2xl font-extrabold text-ink">{data.acquisition.visitors.toLocaleString()}</p>
+                  <p className="text-xs text-muted mt-1">Visitors</p>
+                </div>
+                <div>
+                  <p className="text-2xl font-extrabold text-ink">{data.acquisition.registerViews.toLocaleString()}</p>
+                  <p className="text-xs text-muted mt-1">Saw the register page · {data.acquisition.viewRate}% of visitors</p>
+                </div>
+                <div>
+                  <p className="text-2xl font-extrabold text-ink">{data.acquisition.registerStarts.toLocaleString()}</p>
+                  <p className="text-xs text-muted mt-1">Started the form · {data.acquisition.startRate}% of views</p>
+                </div>
+                <div>
+                  <p className="text-2xl font-extrabold text-ink">{data.acquisition.registrations.toLocaleString()}</p>
+                  <p className="text-xs text-muted mt-1">Signed up · {data.acquisition.completionRate}% of starts</p>
+                </div>
+              </div>
+              <p className="text-xs text-muted mt-4">
+                Visitor → signup conversion:{' '}
+                <strong className="text-ink">{data.acquisition.visitorToSignup}%</strong>.
+                This is the number the conversion work moves — if it does not move, the change did not work.
+              </p>
+            </div>
+          </section>
+        )}
+
         {/* The funnel — where people drop off (all time) */}
         <section className="mb-6">
           <div className="flex flex-wrap items-baseline justify-between gap-2 mb-3">

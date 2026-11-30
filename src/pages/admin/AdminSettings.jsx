@@ -5,7 +5,7 @@ import { http } from '@/lib/api/transport';
 import AiSettingsPanel from './AiSettingsPanel';
 import {
   Settings, Users, Target, Sprout, BookOpen, Zap, Share2,
-  Loader2, CheckCircle2, AlertCircle, ArrowRight,
+  Loader2, CheckCircle2, AlertCircle, ArrowRight, TrendingUp,
 } from 'lucide-react';
 
 /**
@@ -128,6 +128,11 @@ export default function AdminSettings() {
         blogQueueTarget: String(res?.blogQueueTarget ?? 90),
         weeklyDigestEnabled: !!res?.weeklyDigestEnabled,
         communitySeederEnabled: !!res?.communitySeederEnabled,
+        // !== false: a server that predates these fields must read as ON
+        // (the surfaces' shipped default), never as silently off.
+        heroSearchEnabled: res?.heroSearchEnabled !== false,
+        trustStripEnabled: res?.trustStripEnabled !== false,
+        verifyBannerEnabled: res?.verifyBannerEnabled !== false,
       });
       setUpdatedAt(res?.updatedAt || null);
     } catch (e) {
@@ -207,6 +212,36 @@ export default function AdminSettings() {
                     </span>
                   </label>
                 ))}
+              </div>
+            </Card>
+
+            <Card
+              icon={TrendingUp}
+              title="Conversion & growth"
+              blurb="The visitor-facing surfaces from the 2026-11-29 conversion batch. Each one can be switched off here — no code, no deploy."
+              onSave={() => saveCard('conversion', ['heroSearchEnabled', 'trustStripEnabled', 'verifyBannerEnabled'])}
+              saving={cs('conversion').saving}
+              msg={cs('conversion').msg}
+            >
+              <div className="space-y-4">
+                <ToggleField
+                  label="Hero search (search-first entry)"
+                  body="The 'Start with who you are looking for' search on the homepage and landing pages. It lands guests on browse already filtered to their search."
+                  checked={s.heroSearchEnabled}
+                  onChange={(v) => set('heroSearchEnabled', v)}
+                />
+                <ToggleField
+                  label="Trust strip"
+                  body="The photo-privacy / family / verified-members strip on the homepage and landing pages."
+                  checked={s.trustStripEnabled}
+                  onChange={(v) => set('trustStripEnabled', v)}
+                />
+                <ToggleField
+                  label="Verify-email banner"
+                  body="The reminder banner signed-in members see until they verify their email. Turning it off stops the nagging everywhere at once."
+                  checked={s.verifyBannerEnabled}
+                  onChange={(v) => set('verifyBannerEnabled', v)}
+                />
               </div>
             </Card>
 

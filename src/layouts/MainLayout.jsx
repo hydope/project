@@ -15,6 +15,7 @@ const AIAssistant = lazy(() => import('../components/AIAssistant'));
 const FeedbackWidget = lazy(() => import('../components/FeedbackWidget'));
 import BrandLockup from '../components/BrandLockup';
 import VerifyEmailBanner from '../components/VerifyEmailBanner';
+import { useDisplaySettings } from '../lib/displaySettings';
 import NotificationsMenu from '../components/NotificationsMenu';
 
 // ── Command Palette — Full-text search across navigation + actions ───────────
@@ -332,6 +333,7 @@ function getMatchmakerNavItems(pendingCount) {
 // ── Main Layout ──────────────────────────────────────────────────────────────
 export default function MainLayout({ children }) {
   const { isLoggedIn, isAdmin, user, logout } = useAuth();
+  const display = useDisplaySettings();
   const location = useLocation();
   // /admin/login and /admin are public entry points, not the console itself.
   // Everything else under /admin swaps the sidebar to the admin tree.
@@ -556,6 +558,7 @@ export default function MainLayout({ children }) {
           except the ones with their own richer banner (Dashboard,
           Onboard), the verify flow itself, and admin screens. */}
       {isLoggedIn && user && user.emailVerified === false
+        && display.verifyBanner
         && !inAdmin
         && location.pathname !== '/dashboard'
         && location.pathname !== '/onboard'

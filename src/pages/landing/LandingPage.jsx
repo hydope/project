@@ -2,6 +2,9 @@ import { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { ArrowRight, ChevronRight } from 'lucide-react';
 import Layout from '../../layouts/LandingLayout';
+import HeroSearch from '../../components/HeroSearch.jsx';
+import TrustStrip from '../../components/TrustStrip.jsx';
+import { useDisplaySettings } from '../../lib/displaySettings';
 import FaqSection from '../../components/FaqSection.jsx';
 import NotFound from '../NotFound';
 import { useStats } from '../../lib/api/client';
@@ -37,6 +40,7 @@ function renderRich(text, keyPrefix) {
 }
 
 export default function LandingPage() {
+  const display = useDisplaySettings();
   // NOTE: landing routes are static paths (/shia-matrimony-usa, /shia-brides,
   // …), not a :slug param — derive the slug from the pathname. (useParams
   // returns {} here; using it 404s every landing page.)
@@ -120,6 +124,9 @@ export default function LandingPage() {
         {page.intro.map((p, i) => (
           <p key={i} style={{ color: 'var(--color-ink-secondary)', lineHeight: 1.8, fontSize: '1.0625rem', marginBottom: '1.25rem' }}>{renderRich(p, `intro-${i}`)}</p>
         ))}
+
+        {display.trustStrip && <TrustStrip />}
+        {display.heroSearch && <HeroSearch />}
 
         {page.download && (
           <div className="my-8 p-6 rounded-2xl text-center" style={{ background: 'var(--color-surface)', border: '1px dashed var(--color-border)' }}>

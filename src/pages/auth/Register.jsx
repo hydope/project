@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../lib/auth/AuthContext';
 import { analytics } from '../../lib/analytics';
@@ -6,7 +6,7 @@ import { useRemote } from '../../lib/api/transport';
 import { Eye, EyeOff, Mail, Lock, User, Sparkles, X } from 'lucide-react';
 import SocialLogin from '../../components/SocialLogin';
 import { daysInMonth, applyDobPart, dobIso, dobPartsFromDraft } from '../../lib/dobParts';
-import { logSubmit, logValidation } from '../../lib/eventLog';
+import { logEvent, logSubmit, logValidation } from '../../lib/eventLog';
 
 // ── In-progress signup draft (2026-11-13 fix) ─────────────────────────────
 // A reload used to wipe the whole form and force a full retype. The four
@@ -93,6 +93,21 @@ export default function Register() {
   const [tosAccepted, setTosAccepted] = useState(false);
   const [loading, setLoading] = useState(false);
 
+  // Acquisition funnel beacons (conversion batch, 2026-11-29): the admin
+  // Analytics page reports visitors → register views → register starts →
+  // registrations, and these two events are the middle steps. A "view" is
+  // the form being shown; a "start" is the first field the visitor
+  // touches — the difference between the two is how many people the form
+  // itself turns away before they type anything. No field values are
+  // ever sent (eventLog's contract, enforced again server-side).
+  const startedRef = useRef(false);
+  useEffect(() => { logEvent('onboarding', 'register_view', { form: 'register' }); }, []);
+  const markStart = () => {
+    if (startedRef.current) return;
+    startedRef.current = true;
+    logEvent('onboarding', 'register_start', { form: 'register' });
+  };
+
   // Persist the draft as the member types (non-secret fields only, DOB
   // parts included so a half-entered date survives a reload). When
   // everything is empty the key is removed instead, so a cleared form
@@ -118,6 +133,7 @@ export default function Register() {
   const maxDobDay = daysInMonth(dobYear, dobMonth);
 
   const handleDobChange = (part) => (e) => {
+    markStart();
     const next = applyDobPart(dobParts, part, e.target.value);
     setDobParts(next);
     setFormData(prev => ({ ...prev, dateOfBirth: dobIso(next) }));
@@ -131,6 +147,7 @@ export default function Register() {
   };
 
   const handleChange = (e) => {
+    markStart();
     setFormData(prev => ({ ...prev, [e.target.name]: e.target.value }));
     setError('');
     setFieldErrors(prev => ({ ...prev, [e.target.name]: '' }));
@@ -371,7 +388,7 @@ export default function Register() {
             </div>
 
             <label className="flex items-start gap-3 text-sm cursor-pointer" style={{ color: 'var(--color-ink-secondary)' }}>
-              <input type="checkbox" checked={tosAccepted} onChange={e => { setTosAccepted(e.target.checked); setFieldErrors(prev => ({ ...prev, tos: '' })); }}
+              <input type="checkbox" checked={tosAccepted} onChange={e => { markStart(); setTosAccepted(e.target.checked); setFieldErrors(prev => ({ ...prev, tos: '' })); }}
                 className="mt-1 w-4 h-4 flex-shrink-0" style={{ accentColor: 'var(--color-primary)' }} aria-describedby="tos-error" />
               <span>I agree to the <Link to="/terms" className="link-primary font-medium">Terms of Service</Link> and <Link to="/privacy" className="link-primary font-medium">Privacy Policy</Link>.</span>
             </label>

@@ -42,14 +42,25 @@ function handleUiConfig(): void
         'biodata_maker' => true,
     ];
 
+    // Display behaviour flags (Admin → Settings → Conversion & growth;
+    // Syed's rule, 2026-11-29: behaviour changes belong in the panel, not
+    // in a code deploy). The web app reads this same block. Defaults here
+    // match the settings' defaults, so a missing row changes nothing.
+    $display = [
+        'heroSearch' => siteSettingBool('hero_search_enabled', true),
+        'trustStrip' => siteSettingBool('trust_strip_enabled', true),
+        'verifyBanner' => siteSettingBool('verify_banner_enabled', true),
+    ];
+
     json([
         'ok' => true,
         'config' => [
             'genderOptions' => $genderOptions,
             'searchFilters' => $searchFilters,
             'features' => $features,
+            'display' => $display,
         ],
         // Bump when the shape changes so apps can invalidate caches.
-        'version' => 1,
+        'version' => 2,
     ]);
 }

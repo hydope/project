@@ -90,13 +90,30 @@ export default function VerifyPending() {
         <p className="mt-3 text-sm leading-relaxed" style={{ color: 'var(--color-ink-secondary)' }}>
           We sent a verification link to{' '}
           <strong style={{ color: 'var(--color-ink)' }}>{user?.email || 'your email address'}</strong>.
-          One tap verifies your account and unlocks messaging — your profile
-          becomes visible to other Shia families.
+          One tap verifies your account and unlocks contacting other members.
         </p>
         <p className="mt-2 text-xs" style={{ color: 'var(--color-ink-faint)' }}>
           Don&apos;t see it? Check spam and promotions — it comes from no-reply@shiarishta.com.
           The link works for 72 hours.
         </p>
+
+        {/* What is and isn't locked (conversion batch, 2026-11-29): half of
+            new members never verified, and the old copy implied their
+            profile was invisible until they did — which is not how the
+            site works and made verifying feel like a wall instead of one
+            tap. Stated plainly, from the server's actual rules: browsing
+            and profiles are open to unverified members; sending an
+            interest or a message is what verification unlocks. */}
+        <div className="mt-6 text-left rounded-xl p-4 space-y-2 text-sm leading-relaxed" style={{ background: 'var(--color-elevated)', border: '1px solid var(--color-border)', color: 'var(--color-ink-secondary)' }}>
+          <p>
+            <strong style={{ color: 'var(--color-ink)' }}>Right now you can:</strong>{' '}
+            finish your profile, browse members, and be found by other families.
+          </p>
+          <p>
+            <strong style={{ color: 'var(--color-ink)' }}>After you verify:</strong>{' '}
+            send interests and message your matches.
+          </p>
+        </div>
 
         {msg && (
           <p className="mt-4 text-sm rounded-xl px-4 py-3" style={{ background: 'var(--color-primary-soft)', color: 'var(--color-ink)' }}>
@@ -165,8 +182,7 @@ export default function VerifyPending() {
 
         <p className="mt-5 text-xs leading-relaxed" style={{ color: 'var(--color-ink-faint)' }}>
           <CheckCircle2 className="w-3.5 h-3.5 inline mr-1 -mt-0.5" />
-          You can finish your profile now and verify later — but messaging stays
-          locked until your email is verified. Already verified on another device?{' '}
+          Already verified on another device?{' '}
           <button type="button" onClick={() => refreshUser?.()} className="underline font-semibold" style={{ color: 'var(--color-primary)' }}>
             Refresh status
           </button>{' '}

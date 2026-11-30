@@ -283,7 +283,40 @@ export function BrowseProfiles() {
   // found" was the page size, not the roster.
   const [serverTotal, setServerTotal] = useState(null);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [filters, setFilters] = useState(DEFAULT_FILTERS);
+  // Initial filters can arrive in the URL (conversion batch, 2026-11-29):
+  // the hero search on the homepage and landing pages links here as
+  // /profiles/?gender=…&country=…&minAge=…&maxAge=…&sect=…&search=… so a
+  // guest lands on their search already run. Values are validated
+  // against the same lists the filter UI offers; anything unrecognised
+  // is dropped rather than sent to the API as a filter that matches
+  // nothing.
+  const [filters, setFilters] = useState(() => {
+    const init = { ...DEFAULT_FILTERS };
+    const g = searchParams.get('gender');
+    if (g === 'Male' || g === 'Female') init.gender = g;
+    const c = searchParams.get('country');
+    if (c && c.length <= 60) init.country = c;
+    const s = searchParams.get('sect');
+    if (s && SECT_FILTERS.includes(s)) init.sect = s;
+    const q = searchParams.get('search');
+    if (q && q.length <= 80) init.search = q;
+    const ageParam = (v) => {
+      const n = parseInt(v, 10);
+      return Number.isFinite(n) && n >= 18 && n <= 99 ? String(n) : '';
+    };
+    const mn = ageParam(searchParams.get('minAge'));
+    if (mn) init.minAge = mn;
+    const mx = ageParam(searchParams.get('maxAge'));
+    if (mx) init.maxAge = mx;
+    if (init.minAge && init.maxAge && Number(init.minAge) > Number(init.maxAge)) {
+      const t = init.minAge; init.minAge = init.maxAge; init.maxAge = t;
+    }
+    return init;
+  });
+  // The gender the page was opened with (URL or nothing). The
+  // auto-gender effect below must never override a search the visitor
+  // explicitly arrived with.
+  const initialGenderRef = useRef(filters.gender);
   const [filtersOpen, setFiltersOpen] = useState(false);
   // Filter options (2026-11-09): the citizenships/incomes actually present
   // in the live roster, from /api/profiles/filter-options. Loaded once;
@@ -309,12 +342,13 @@ export function BrowseProfiles() {
   // Only applies when the member hasn't chosen a gender filter themselves.
   useEffect(() => {
     if (!isLoggedIn) return;
+    if (initialGenderRef.current) return;
     let cancelled = false;
     api.getProfile('me')
       .then(me => {
         if (cancelled || !me?.seekingGender) return;
-        // Runs once on mount while filters are still DEFAULT_FILTERS, so the
-        // gender slot is always free here — no need to read previous state.
+        // Runs once on mount while the gender slot is still free (no URL
+        // search, no manual choice yet) — no need to read previous state.
         setFilters(prev => (prev.gender ? prev : { ...prev, gender: me.seekingGender }));
         setAutoGender(true);
       })

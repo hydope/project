@@ -7,6 +7,9 @@ import {
   Lock, Sparkles, Users,
 } from 'lucide-react';
 import Layout from '../layouts/LandingLayout';
+import HeroSearch from '../components/HeroSearch.jsx';
+import TrustStrip from '../components/TrustStrip.jsx';
+import { useDisplaySettings } from '../lib/displaySettings';
 import ProfileCard from '../components/ProfileCard.jsx';
 import FaqSection from '../components/FaqSection.jsx';
 import LeadCapture from '../components/LeadCapture.jsx';
@@ -67,6 +70,7 @@ const HERO_IMAGE = '/hero-nikah.webp';
 
 export default function Home() {
   const reduceMotion = useReducedMotion();
+  const display = useDisplaySettings();
   const { isLoggedIn, user } = useAuth();
   const { data, isLoading: profilesLoading } = useProfiles({});
   // Homepage members: the latest profiles, seeded included (Syed's order,
@@ -107,13 +111,15 @@ export default function Home() {
               <p className="hp-eyebrow"><span aria-hidden="true" /> Private Shia matchmaking</p>
               <h1>{isLoggedIn ? `Welcome back, ${user?.displayName || "friend"}` : "Shia Rishta"}</h1>
               <p className="hp-lede">
-                A refined nikah-first platform where serious families can discover
-                privacy-protected profiles with clarity, dignity, and intention.
+                Nikah-first matchmaking built on trust: your photo stays hidden
+                until you allow it, your wali can be part of the conversation,
+                and only email-verified members can contact you.
               </p>
               <div className="hp-cta-row">
                 {isLoggedIn ? (<Link to="/dashboard" className="hp-btn-primary">Go to your dashboard <ArrowRight className="w-4 h-4" aria-hidden="true" /></Link>) : (<Link to="/profiles/" className="hp-btn-primary">Browse profiles <ArrowRight className="w-4 h-4" aria-hidden="true" /></Link>)}
                 {isLoggedIn ? (<Link to="/profiles/" className="hp-btn-ghost">Continue browsing</Link>) : (<Link to="/auth/register" className="hp-btn-ghost">Create free account</Link>)}
               </div>
+              {!isLoggedIn && display.heroSearch && <HeroSearch />}
             </Reveal>
 
             <Reveal
@@ -159,6 +165,12 @@ export default function Home() {
             Photo access, guardian contact, and contact details can unlock only when both sides agree.
           </p>
         </section>
+
+        {display.trustStrip && (
+          <div style={{ maxWidth: 1100, margin: '0 auto', padding: '0 24px' }}>
+            <TrustStrip />
+          </div>
+        )}
 
         {/* ── Community proof ──
             Real numbers only. If the endpoint fails this band renders nothing,
