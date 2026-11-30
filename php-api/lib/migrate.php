@@ -87,6 +87,7 @@ function migrateSchema(): void
     migrateAddSocialThumbnailColumn();
     migrateAddSocialFirstCommentColumn();
     migrateAddSocialReliability();
+    migrateAddPhotoFocusColumns();
 
     // Cheap "already migrated" probe. Must check a LATE table too: probing only
     // users.* would skip migration forever after a partial run (a lesson learned
@@ -2038,6 +2039,28 @@ function migrateAddSocialThumbnailColumn(): void
  * caption's hook question when NULL. Also declared in db/schema.sql,
  * whose digest change reopens the migration pass.
  */
+/**
+ * Photo focal point (2026-11-29): photo_focus_x / photo_focus_y on
+ * profiles — the member's drag-to-position choice from the photo
+ * editor (percentages 0-100, NULL = automatic framing). Also declared
+ * in db/schema.sql, whose digest change reopens the migration pass.
+ */
+function migrateAddPhotoFocusColumns(): void
+{
+    try {
+        $cols = db()->query("SHOW COLUMNS FROM profiles LIKE 'photo_focus_x'")->fetchAll();
+        if (!$cols) {
+            db()->exec("ALTER TABLE profiles ADD COLUMN photo_focus_x INT DEFAULT NULL AFTER photo_url");
+        }
+        $cols = db()->query("SHOW COLUMNS FROM profiles LIKE 'photo_focus_y'")->fetchAll();
+        if (!$cols) {
+            db()->exec("ALTER TABLE profiles ADD COLUMN photo_focus_y INT DEFAULT NULL AFTER photo_focus_x");
+        }
+    } catch (Throwable $e) {
+        error_log('[api] migration (photo focus columns) issue: ' . substr($e->getMessage(), 0, 120));
+    }
+}
+
 function migrateAddSocialFirstCommentColumn(): void
 {
     try {

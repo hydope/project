@@ -161,6 +161,11 @@ CREATE TABLE IF NOT EXISTS profiles (
   height_cm          INT          DEFAULT NULL,
   timeline           VARCHAR(80)  DEFAULT NULL,
   photo_url          VARCHAR(500) DEFAULT NULL,
+  -- Photo focal point (2026-11-29): the member's drag-to-position
+  -- choice in the photo editor, percentages 0-100. NULL = automatic
+  -- framing. Reset to NULL whenever the photo is replaced or removed.
+  photo_focus_x      INT          DEFAULT NULL,
+  photo_focus_y      INT          DEFAULT NULL,
   -- Profile depth (2026-11-10): education detail, employer, residency/visa
   -- status, build, hobbies (comma-joined like languages), convert status,
   -- structured partner preferences, one profile video. All nullable —

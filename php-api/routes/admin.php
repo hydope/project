@@ -2913,7 +2913,9 @@ function adminUserPhoto(string $userId): void
     $prev->execute([$userId]);
     $old = (string)($prev->fetch()['photo_url'] ?? '');
 
-    $upd = db()->prepare('UPDATE profiles SET photo_url = ?, updated_at = UTC_TIMESTAMP() WHERE user_id = ?');
+    // Admin replacement also resets the member's focal point
+    // (2026-11-29) — the old anchor was chosen for the old photo.
+    $upd = db()->prepare('UPDATE profiles SET photo_url = ?, photo_focus_x = NULL, photo_focus_y = NULL, updated_at = UTC_TIMESTAMP() WHERE user_id = ?');
     $upd->execute([$path, $userId]);
     // No profile row: the file would sit orphaned on disk with nothing ever
     // serving it. Fail loudly instead of reporting a success that is not real.

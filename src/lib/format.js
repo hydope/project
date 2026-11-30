@@ -11,6 +11,18 @@
 // Abbreviations that must always render fully uppercased.
 const UPPER_ABBREVIATIONS = new Set(['usa', 'uk', 'uae', 'ksa', 'qatar']);
 
+// CSS object-position for a profile photo (2026-11-29): the member's
+// own drag-to-position focal point when they set one in the photo
+// editor (photoFocus {x, y} percentages from the API), otherwise the
+// automatic face-biased anchor — faces in portrait selfies sit in the
+// upper-middle band, so 50% 30% survives a cover crop far better than
+// the top edge or dead centre did.
+export function photoObjectPosition(profile) {
+  const f = profile?.photoFocus;
+  if (f && Number.isFinite(f.x) && Number.isFinite(f.y)) return `${f.x}% ${f.y}%`;
+  return '50% 30%';
+}
+
 export function formatCountry(raw) {
   const s = String(raw || '').trim();
   if (!s) return '';

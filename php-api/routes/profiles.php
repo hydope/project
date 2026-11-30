@@ -222,7 +222,10 @@ function photoUpload(): void
     $prev = db()->prepare('SELECT photo_url FROM profiles WHERE user_id = ? LIMIT 1');
     $prev->execute([$user['uid']]);
     $old = (string)($prev->fetch()['photo_url'] ?? '');
-    $upd = db()->prepare('UPDATE profiles SET photo_url = ?, updated_at = UTC_TIMESTAMP() WHERE user_id = ?');
+    // A new photo invalidates the old focal point — reset it to
+    // automatic framing (2026-11-29) so a stale anchor never skews
+    // the replacement photo's crop.
+    $upd = db()->prepare('UPDATE profiles SET photo_url = ?, photo_focus_x = NULL, photo_focus_y = NULL, updated_at = UTC_TIMESTAMP() WHERE user_id = ?');
     $upd->execute([$path, $user['uid']]);
     // If no profile row exists the UPDATE silently affects 0 rows — the file
     // would be on disk but nothing would ever serve it. Fail loudly instead
@@ -245,7 +248,7 @@ function photoDelete(): void
     $stmt->execute([$user['uid']]);
     $old = (string)($stmt->fetch()['photo_url'] ?? '');
 
-    db()->prepare('UPDATE profiles SET photo_url = NULL, updated_at = UTC_TIMESTAMP() WHERE user_id = ?')
+    db()->prepare('UPDATE profiles SET photo_url = NULL, photo_focus_x = NULL, photo_focus_y = NULL, updated_at = UTC_TIMESTAMP() WHERE user_id = ?')
         ->execute([$user['uid']]);
     if ($old !== '') {
         @unlink($old);
@@ -1878,6 +1881,29 @@ function profileUpdate(): void
     if (!empty($b['bio']) && strlen((string)$b['bio']) > 2000) {
         je('Bio must be under 2000 characters.', 400);
     }
+    // Photo focal point (2026-11-29): the drag-to-position editor sends
+    // photoFocusX / photoFocusY as percentages 0-100, or both null for
+    // automatic framing. A lone axis is meaningless — normalize a
+    // half-set pair to both-null instead of storing a skewed anchor.
+    if (array_key_exists('photoFocusX', $b) || array_key_exists('photoFocusY', $b)) {
+        $fx = $b['photoFocusX'] ?? null;
+        $fy = $b['photoFocusY'] ?? null;
+        if ($fx === null || $fy === null) {
+            $b['photoFocusX'] = null;
+            $b['photoFocusY'] = null;
+        } else {
+            if (!is_numeric($fx) || !is_numeric($fy)) {
+                je('Invalid photoFocus.', 400);
+            }
+            $fx = (int)round((float)$fx);
+            $fy = (int)round((float)$fy);
+            if ($fx < 0 || $fx > 100 || $fy < 0 || $fy > 100) {
+                je('Invalid photoFocus.', 400);
+            }
+            $b['photoFocusX'] = $fx;
+            $b['photoFocusY'] = $fy;
+        }
+    }
 
     // Profile depth (2026-11-10): the audit's Layer 2 fields. Fixed lists
     // are validated against the same values the onboarding wizard offers —
@@ -2088,7 +2114,9 @@ function profileUpdate(): void
         // localStorage and only the bio reached the API.
         'contactPhone', 'blockUnverified', 'allowFamilyView',
         // First Connections opt-in (2026-11-11): the Settings toggle.
-        'openToIntroductions'];
+        'openToIntroductions',
+        // Photo focal point (2026-11-29): validated + normalized above.
+        'photoFocusX', 'photoFocusY'];
 
     // Accept the same key under both shapes. The browse filter sends `education`
     // (that is the query-param name) while the onboarding form sends
@@ -2151,6 +2179,8 @@ function profileUpdate(): void
             'familyInvolvement' => 'family_involvement',
             'heightCm' => 'height_cm',
             'photoUrl' => 'photo_url',
+            'photoFocusX' => 'photo_focus_x',
+            'photoFocusY' => 'photo_focus_y',
             'syedStatus' => 'syed_status',
             'seekingGender' => 'seeking_gender',
             'subEthnicity' => 'sub_ethnicity',

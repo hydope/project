@@ -8,7 +8,7 @@ import VerifiedBadge from './VerifiedBadge';
 import { useAuthedImage } from '../lib/api/useAuthedImage';
 import { apiUrl } from '../lib/api/transport';
 import { computeCompatibility, getMyProfile } from '../lib/compatibility';
-import { formatCity, formatCountry, formatDateShort, isStaleActivity, SHOW_LAST_SEEN } from '../lib/format';
+import { formatCity, formatCountry, formatDateShort, isStaleActivity, SHOW_LAST_SEEN, photoObjectPosition } from '../lib/format';
 import { useAuth } from '../lib/auth/AuthContext';
 import LoginGate from './LoginGate';
 import SampleProfileBadge from './SampleProfileBadge';
@@ -190,7 +190,7 @@ export default function ProfileCard({ profile, className = '' }) {
               loading="lazy"
               decoding="async"
               onError={e => { e.currentTarget.style.display = 'none'; }}
-              style={{ objectPosition: '50% 30%', position: 'relative', zIndex: 1 }}
+              style={{ objectPosition: photoObjectPosition(profile), position: 'relative', zIndex: 1 }}
             />
           )}
           {/* Blurred real photo for locked viewers — covers the monogram
@@ -206,7 +206,7 @@ export default function ProfileCard({ profile, className = '' }) {
               loading="lazy"
               decoding="async"
               onError={e => { e.currentTarget.style.display = 'none'; }}
-              style={{ objectPosition: '50% 30%', position: 'absolute', inset: 0, zIndex: 1, filter: 'blur(5px) saturate(1.05)', transform: 'scale(1.05)' }}
+              style={{ objectPosition: photoObjectPosition(profile), position: 'absolute', inset: 0, zIndex: 1, filter: 'blur(5px) saturate(1.05)', transform: 'scale(1.05)' }}
             />
           )}
           {/* Elegant fallback monogram — two initials, brand gradient, decorative ring.

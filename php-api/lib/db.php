@@ -698,6 +698,13 @@ function visibleProfile(array $row, ?array $viewer): ?array
             'photoBlur' => ($photosLocked && $tier !== 'private' && (string)($row['photo_url'] ?? '') !== '')
                 ? '/api/profiles/' . $ownerId . '/photo-blur'
                 : null,
+            // Photo focal point (2026-11-29): the member's own
+            // drag-to-position choice from the photo editor, as
+            // percentages. Renderers use it as the cover-crop anchor;
+            // null = automatic (face-biased 50% 30% default).
+            'photoFocus' => ((string)($row['photo_url'] ?? '') !== '' && ($row['photo_focus_x'] ?? null) !== null && ($row['photo_focus_y'] ?? null) !== null)
+                ? ['x' => (int)$row['photo_focus_x'], 'y' => (int)$row['photo_focus_y']]
+                : null,
             // Profile video (2026-11-10): same tier gating as the photo —
             // the same $photosLocked decides it, so a video URL is never
             // handed out to a viewer who would 404 on it.
@@ -818,6 +825,12 @@ function visibleProfile(array $row, ?array $viewer): ?array
             // which stays fully withheld.
             'photoBlur' => ($photosLocked && $photosVisibility !== 'private' && (string)($row['photo_url'] ?? '') !== '')
                 ? '/api/profiles/' . $ownerId . '/photo-blur'
+                : null,
+            // Photo focal point (2026-11-29): same rule as the
+            // anonymous branch — the member's drag-to-position choice,
+            // null = automatic framing.
+            'photoFocus' => ((string)($row['photo_url'] ?? '') !== '' && ($row['photo_focus_x'] ?? null) !== null && ($row['photo_focus_y'] ?? null) !== null)
+                ? ['x' => (int)$row['photo_focus_x'], 'y' => (int)$row['photo_focus_y']]
                 : null,
             // Profile video (2026-11-10): same tier gating as the photo.
             'video' => ($photosLocked || (string)($row['video_url'] ?? '') === '')
