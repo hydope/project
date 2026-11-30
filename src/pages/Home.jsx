@@ -304,11 +304,15 @@ export default function Home() {
           <div className="hp-featured-cta">
             {isLoggedIn ? (<Link to="/dashboard" className="hp-btn-primary">Go to your dashboard <ArrowRight className="w-4 h-4" aria-hidden="true" /></Link>) : (<Link to="/profiles/" className="hp-btn-primary">Browse all profiles <ArrowRight className="w-4 h-4" aria-hidden="true" /></Link>)}
             {/* Reserve two lines of height (Phase 2, 2026-11-24, diagnosis
-                F4): the text swaps from "Finding members…" to the longer
-                "N curated members" when stats land, which can wrap to a
-                second line on narrow screens and push everything below it
-                down. The reserved min-height makes the swap height-neutral. */}
-            <span style={{ minHeight: '2.5em' }}>{profilesLoading || !hasStats ? 'Finding members…' : `${memberCount} curated members`} · {isLoggedIn ? "welcome back" : "free to join"}</span>
+                F4): the text swaps to the longer "N curated members" when
+                stats land, which can wrap to a second line on narrow
+                screens and push everything below it down. The reserved
+                min-height makes the swap height-neutral. The loading text
+                itself changed 2026-11-29 (external CRO audit): the old
+                "Finding members…" read as an empty room to a first-time
+                visitor during the ~1-2s the stats take to land, so the
+                loading state now states the offer instead of the wait. */}
+            <span style={{ minHeight: '2.5em' }}>{profilesLoading || !hasStats ? 'Curated member profiles' : `${memberCount} curated members`} · {isLoggedIn ? "welcome back" : "free to join"}</span>
           </div>
         </section>
 
