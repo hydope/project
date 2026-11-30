@@ -40,6 +40,7 @@ export default function AIAssistant() {
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
+  const [slow, setSlow] = useState(false);
   const endRef = useRef(null);
   // Which backend actually produced the last reply: 'model' (live),
   // 'facts' (retrieved platform guidance), 'guardrail' or 'offline'. Shown to
@@ -76,6 +77,8 @@ export default function AIAssistant() {
     setMessages(p => [...p, turn]);
     setInput('');
     setLoading(true);
+    setSlow(false);
+    const slowTimer = setTimeout(() => setSlow(true), 5000);
 
     // Ask the server. The model call and the retrieval both live behind
     // /api/ai/* so the NVIDIA key never reaches this bundle.
@@ -91,7 +94,7 @@ export default function AIAssistant() {
       const res = await http.post('/api/ai/chat', {
         question: text,
         history: messages.slice(-6),
-      }, { timeout: 40000 });
+      }, { timeout: 20000 });
       const { getReply } = await import('../lib/aiAssistantBrain');
       const answer = res?.answer || getReply(text);
       setMessages(p => [...p, { role: 'assistant', content: answer }]);
@@ -101,6 +104,8 @@ export default function AIAssistant() {
       setMessages(p => [...p, { role: 'assistant', content: getReply(text) }]);
       setLastSource('offline');
     } finally {
+      clearTimeout(slowTimer);
+      setSlow(false);
       setLoading(false);
     }
   };
@@ -196,6 +201,11 @@ export default function AIAssistant() {
                 <div className="ai-bubble ai-typing"><span /><span /><span /></div>
               </div>
             )}
+            {loading && slow && (
+              <p className="text-[11px]" style={{ color: 'var(--color-ink-tertiary)', paddingLeft: '2.4rem' }}>
+                Still thinking — the assistant is slower when the model is busy. Your answer is on its way.
+              </p>
+            )}
             <div ref={endRef} />
           </div>
 
@@ -222,7 +232,7 @@ export default function AIAssistant() {
               value={input}
               onChange={e => setInput(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); send(e); } }}
-              placeholder="Ask about verification, wali, privacy, halal rizz…"
+              placeholder="Ask about verification, wali, privacy, safety…"
               aria-label="Ask the assistant"
             />
             <button type="submit" className="ai-send" disabled={!input.trim() || loading} aria-label="Send">

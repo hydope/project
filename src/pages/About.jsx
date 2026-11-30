@@ -24,7 +24,11 @@ export default function About() {
   const { data: stats } = useStats();
   const memberCount = Number(stats?.browsable ?? stats?.members ?? 0);
   const cityCount = Number(stats?.cities ?? 0);
-  const verifiedCount = Number(stats?.verified ?? 0);
+  // The ID-verified count is deliberately NOT shown here (Syed's live
+  // audit, 2026-11-29): with only a handful of members ID-verified so
+  // far, printing the raw count next to the member total argues
+  // against the verification story instead of for it. It returns when
+  // the ratio is one worth advertising.
 
   return (
     <Layout>
@@ -45,8 +49,7 @@ export default function About() {
             className="text-center mb-14">
             <p className="text-sm text-muted">
               <span className="font-bold text-ink text-lg">{memberCount}</span> browsable members ·{' '}
-              <span className="font-bold text-ink text-lg">{cityCount}</span> cities ·{' '}
-              <span className="font-bold text-ink text-lg">{verifiedCount}</span> ID-verified
+              <span className="font-bold text-ink text-lg">{cityCount}</span> cities
             </p>
             <p className="text-xs text-muted mt-1">Counted live from the member database — the same figures shown on the homepage.</p>
           </motion.div>

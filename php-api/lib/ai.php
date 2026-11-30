@@ -553,7 +553,13 @@ function aiAnswerQuestion(string $question, array $history = [], array $context 
     // output bounds generation time without touching the model, the
     // timeout, or the facts fallback below: this endpoint's reliability
     // matters more than its verbosity (2026-11-11).
-    $answer = aiComplete($messages, ['max_tokens' => 1024]);
+    // A chat question also gets a hard 15s model budget (2026-11-29,
+    // Syed's live audit: the assistant sat on its typing indicator with
+    // no answer). aiComplete's 45s default — times its empty-response
+    // retry — could hold this endpoint for ~90s while the client waited.
+    // At 15s the model either answers or the facts fallback below
+    // answers immediately; nobody watches dots for a minute.
+    $answer = aiComplete($messages, ['max_tokens' => 1024, 'timeout' => 15]);
     if ($answer !== null) {
         return ['answer' => $answer, 'grounded' => true, 'source' => 'model'];
     }

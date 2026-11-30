@@ -164,7 +164,12 @@ function normalizePost(row, repliesList) {
     author: row.author || 'Member', avatar: String(row.author || 'M').trim().charAt(0).toUpperCase() || 'M',
     replies: row.replies ?? (repliesList ? repliesList.length : 0),
     likes: row.likes ?? 0,
-    time: row.created_at ? timeAgo(row.created_at) : (row.time || ''),
+    // The posts API carries the timestamp in `time` (a raw MySQL
+    // datetime), not `created_at` — the old either/or read the raw
+    // string as the fallback and printed "2026-11-23 19:25:00" on the
+    // card (Syed's live audit, 2026-11-29). Both fields now go through
+    // timeAgo, which parses the MySQL format via parseServerTime.
+    time: timeAgo(row.created_at || row.time || ''),
     tags: row.tags || [], pinned: row.pinned || false,
     _repliesList: repliesList,
   };

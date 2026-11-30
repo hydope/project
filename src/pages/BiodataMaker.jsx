@@ -148,6 +148,28 @@ const SECTIONS = [
   },
 ];
 
+// Example placeholders for the biodata form (2026-11-29, Syed's live
+// audit): the fields used to open blank — or worse, holding a restored
+// draft's sample text the visitor had to delete first. A placeholder
+// shows the shape of a good answer and is never part of the document.
+const PLACEHOLDERS = {
+  name: 'e.g. Fatima Zahra',
+  dob: 'e.g. 12 Mar 1999',
+  height: 'e.g. 5 ft 4 in',
+  education: 'e.g. B.Com, University of Karachi',
+  profession: 'e.g. School teacher',
+  father: "e.g. Father's full name",
+  fatherOcc: 'e.g. Retired bank officer',
+  mother: "e.g. Mother's full name",
+  motherOcc: 'e.g. Homemaker',
+  siblings: 'e.g. One elder brother (married), one younger sister',
+  contactPerson: 'e.g. Father / Wali',
+  phone: 'e.g. +92 300 1234567',
+  email: 'e.g. family@example.com',
+  address: 'e.g. Gulshan-e-Iqbal, Karachi',
+  preference: 'e.g. Practising Shia groom, educated, settled in…',
+};
+
 const DRAFT_KEY = 'shiarishta_biodata_draft_v1';
 
 // Script webfonts for the non-Latin biodata languages. The preview and
@@ -241,6 +263,17 @@ export default function BiodataMaker() {
   const zoomIn = () => { setZoomMode('custom'); setCustomZoom(z => Math.min(2, +(z + 0.25).toFixed(2))); };
   const zoomOut = () => { setZoomMode('custom'); setCustomZoom(z => Math.max(0.25, +(z - 0.25).toFixed(2))); };
   const zoomFit = () => setZoomMode('fit');
+  // The expand button used to only re-apply "fit" zoom — which is the
+  // default mode, so clicking it visibly did nothing and read as broken
+  // (Syed's live audit, 2026-11-29). It now toggles the browser's real
+  // fullscreen on the preview pane, falling back to fit where the
+  // Fullscreen API is unavailable.
+  const toggleFullscreen = () => {
+    if (document.fullscreenElement) { document.exitFullscreen?.(); return; }
+    const el = wrapRef.current;
+    if (el?.requestFullscreen) el.requestFullscreen().catch(() => zoomFit());
+    else zoomFit();
+  };
 
   useEffect(() => {
     const load = async () => {
@@ -610,9 +643,9 @@ export default function BiodataMaker() {
                     <div key={f.key}>
                       <label htmlFor={`biodata-${f.key}`} className="text-xs font-semibold block mb-1" style={{ color: 'var(--color-ink-secondary)' }}>{I18N[lang].fields[f.key]}</label>
                       {f.type === 'textarea' ? (
-                        <textarea id={`biodata-${f.key}`} value={data[f.key] || ''} onChange={e => set(f.key, e.target.value)} rows={2} className="input w-full text-sm" />
+                        <textarea id={`biodata-${f.key}`} value={data[f.key] || ''} onChange={e => set(f.key, e.target.value)} rows={2} className="input w-full text-sm" placeholder={PLACEHOLDERS[f.key] || ''} />
                       ) : (
-                        <input id={`biodata-${f.key}`} value={data[f.key] || ''} onChange={e => set(f.key, e.target.value)} className="input w-full text-sm" />
+                        <input id={`biodata-${f.key}`} value={data[f.key] || ''} onChange={e => set(f.key, e.target.value)} className="input w-full text-sm" placeholder={PLACEHOLDERS[f.key] || ''} />
                       )}
                     </div>
                   ))}
@@ -688,14 +721,14 @@ export default function BiodataMaker() {
                   className="btn btn-ghost btn-xs p-1.5">
                   <ZoomIn className="w-3.5 h-3.5" />
                 </button>
-                <button onClick={zoomFit} aria-label="Fit to screen"
-                  className={`btn btn-xs p-1.5 ${zoomMode === 'fit' ? 'btn-primary' : 'btn-ghost'}`}
-                  title="Fit to screen">
+                <button onClick={toggleFullscreen} aria-label="Toggle fullscreen preview"
+                  className="btn btn-ghost btn-xs p-1.5"
+                  title="Expand preview to fullscreen">
                   <Maximize2 className="w-3.5 h-3.5" />
                 </button>
               </div>
             </div>
-            <div ref={wrapRef} className="overflow-auto rounded-xl bg-white"
+            <div ref={wrapRef} className="biodata-preview-scroll overflow-auto rounded-xl bg-white"
               style={{ border: '1px solid var(--color-border)', maxHeight: '82vh', touchAction: 'pan-x pan-y pinch-zoom' }}>
               <div style={{ width: Math.max(wrapWidth, PREVIEW_W * scale), display: 'flex', justifyContent: 'center' }}>
                 <div style={{ width: PREVIEW_W * scale, height: previewH * scale, position: 'relative', flexShrink: 0 }}>
@@ -905,11 +938,11 @@ const BiodataPreview = forwardRef(function BiodataPreview({ template: t, data, p
       {/* Corner invocations */}
       <div style={{ position: 'absolute', top: 28, left: 36, textAlign: 'center', pointerEvents: 'none' }}>
         <p style={{ fontSize: 19, color: t.accent, margin: 0, fontWeight: 600 }}>یَا عَلِي</p>
-        <p style={{ fontSize: 10, color: t.muted, margin: '2px 0 0', letterSpacing: 1 }}>Ya Ali (a.s.)</p>
+        <p style={{ fontSize: 10, color: '#46685c', margin: '2px 0 0', letterSpacing: 1 }}>Ya Ali (a.s.)</p>
       </div>
       <div style={{ position: 'absolute', top: 28, right: 36, textAlign: 'center', pointerEvents: 'none' }}>
         <p style={{ fontSize: 19, color: t.accent, margin: 0, fontWeight: 600 }}>یَا فَاطِمَة</p>
-        <p style={{ fontSize: 10, color: t.muted, margin: '2px 0 0', letterSpacing: 1 }}>Ya Fatima (s.a.)</p>
+        <p style={{ fontSize: 10, color: '#46685c', margin: '2px 0 0', letterSpacing: 1 }}>Ya Fatima (s.a.)</p>
       </div>
       {/* Soft double frame */}
       <div style={{ position: 'absolute', inset: 16, border: `1px solid ${t.accent}`, opacity: 0.35, pointerEvents: 'none' }} />

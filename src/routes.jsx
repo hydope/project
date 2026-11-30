@@ -314,3 +314,34 @@ const router = createBrowserRouter([
 ]);
 
 export default router;
+
+// Top progress bar for client-side navigations (2026-11-29, Syed's live
+// audit): on this host a lazy route chunk can take a moment, and the old
+// page used to sit on screen with no sign of life while the URL had
+// already changed. The bar is driven by the router's own navigation
+// state and painted directly on a fixed div — no React state — so it
+// appears the instant a navigation starts. The same subscription is
+// scroll insurance: ScrollToTop handles the common path, but when a
+// slow chunk kept the old page mounted past the pathname change, a
+// completed PUSH/REPLACE to a new path also lands at the top here.
+// POP (back/forward) is left to the browser's scroll restoration.
+if (typeof document !== 'undefined' && document.body && !document.getElementById('route-progress')) {
+  const bar = document.createElement('div');
+  bar.id = 'route-progress';
+  bar.setAttribute('aria-hidden', 'true');
+  bar.style.cssText = 'position:fixed;top:0;left:0;height:3px;width:0;background:linear-gradient(90deg,#416b5b,#b98334);z-index:400;opacity:0;transition:width .25s ease,opacity .3s ease;pointer-events:none;';
+  document.body.appendChild(bar);
+  let lastPath = window.location.pathname;
+  router.subscribe((state) => {
+    if (state.navigation.state === 'loading') {
+      bar.style.opacity = '1';
+      bar.style.width = '72%';
+      return;
+    }
+    bar.style.width = '100%';
+    window.setTimeout(() => { bar.style.opacity = '0'; bar.style.width = '0'; }, 180);
+    const path = state.location.pathname;
+    if (path !== lastPath && state.historyAction !== 'POP') window.scrollTo(0, 0);
+    lastPath = path;
+  });
+}

@@ -5,10 +5,11 @@ import { Mail, Clock, Send, CheckCircle2, AlertCircle, Loader2, MessageSquareHea
 
 const CONTACT_METHODS = [
   { icon: Mail, title: 'Email Support', desc: 'Send us a message', links: [
-    { label: 'Use the form below', href: '#contact-form' },
+    { label: 'Use the form', href: '#contact-form' },
+    { label: 'support@shiarishta.com', href: 'mailto:support@shiarishta.com' },
   ]},
   { icon: Clock, title: 'Response Time', desc: 'We read every message', links: [
-    { label: 'We reply as soon as we can', href: '#contact-form' },
+    { label: 'We usually reply within a few hours', href: '#contact-form' },
   ]},
 ];
 
@@ -82,7 +83,6 @@ export default function Contact() {
 
           <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.15 }}
             className="bg-elevated rounded-3xl border border-line/20 shadow-lg p-6 sm:p-10 relative overflow-hidden">
-            <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-primary via-emerald-400 to-amber-300" />
 
             <AnimatePresence mode="wait">
               {status === 'sent' ? (

@@ -211,13 +211,16 @@ export default function Matchmaker() {
                 Sign in
               </Link>
             </div>
-            <p className="text-[11px] mt-4" style={{ color: 'var(--color-ink-tertiary)' }}>
-              After signing in you'll be able to fill the form below and submit it for review.
-            </p>
           </div>
         ) : (
           <form onSubmit={submit} className="card p-6 space-y-4 mb-8">
             <h2 className="font-semibold" style={{ color: 'var(--color-ink)' }}>Add a profile</h2>
+            {femaleOnly && (
+              <p className="text-xs leading-relaxed" style={{ color: 'var(--color-ink-secondary)' }}>
+                Why brides only? On Shia Rishta a matchmaker represents the bride and her family, with their
+                consent — grooms join with their own accounts, so every matchmaker listing is a bride's profile.
+              </p>
+            )}
             {fields.map(f => (
               <div key={f.key}>
                 <label htmlFor={`mm-${f.key}`} className="text-xs font-semibold block mb-1" style={{ color: 'var(--color-ink-secondary)' }}>

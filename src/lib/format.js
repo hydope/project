@@ -37,28 +37,54 @@ const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'S
 // true restores the label exactly as it was.
 export const SHOW_LAST_SEEN = false;
 
+/** Parse a server timestamp to epoch ms. The API returns MySQL
+ * datetimes ("2026-11-23 19:25:00", UTC) in some payloads — a format
+ * Safari refuses to parse at all and Chrome reads as LOCAL time.
+ * Normalising to ISO-UTC here keeps every formatter below honest in
+ * every browser (2026-11-29: community posts showed the raw string
+ * because the field that carried it never parsed). */
+export function parseServerTime(value) {
+  if (!value) return NaN;
+  const s = String(value);
+  const norm = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(s) ? `${s.replace(' ', 'T')}Z` : s;
+  return new Date(norm).getTime();
+}
+
 /** "8 Nov 2026" — the actual calendar date of an ISO timestamp, in the
  * viewer's local timezone. Fixed English month abbreviations so the label
  * reads identically for every viewer. Null for missing/invalid input. */
 export function formatDateShort(iso) {
   if (!iso) return null;
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return null;
+  const t = parseServerTime(iso);
+  if (Number.isNaN(t)) return null;
+  const d = new Date(t);
   return `${d.getDate()} ${SHORT_MONTHS[d.getMonth()]} ${d.getFullYear()}`;
+}
+
+/** "Nov 29, 2026" — the blog's one date format (2026-11-29, Syed's
+ * audit: cards mixed the static articles' "Aug 20, 2026" with raw
+ * "2026-11-29" sliced out of the API timestamp). Read in UTC so the
+ * printed day is the publish day everywhere. */
+export function formatBlogDate(value) {
+  if (!value) return '';
+  const t = parseServerTime(value);
+  if (Number.isNaN(t)) return '';
+  const d = new Date(t);
+  return `${SHORT_MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}, ${d.getUTCFullYear()}`;
 }
 
 /** True when a last-active instant is more than a week old — the stale
  * (muted) styling a profile not seen recently has always carried. */
 export function isStaleActivity(iso) {
   if (!iso) return false;
-  const t = new Date(iso).getTime();
+  const t = parseServerTime(iso);
   if (Number.isNaN(t)) return false;
   return Date.now() - t > 7 * 24 * 3600 * 1000;
 }
 
 /** Relative time ("2h ago", "3d ago") — falls back to a short date for old items. */
 export function timeAgo(iso) {
-  const t = new Date(iso).getTime();
+  const t = parseServerTime(iso);
   if (Number.isNaN(t)) return '';
   const s = Math.max(0, Math.floor((Date.now() - t) / 1000));
   if (s < 60) return 'just now';

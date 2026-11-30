@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import Layout from '../layouts/LandingLayout';
 import { Clock, ArrowRight, TrendingUp, Bookmark, Sparkles } from 'lucide-react';
 import { articles as staticArticles } from '../data/articles.js';
+import { formatBlogDate } from '../lib/format';
 
 const categories = ['All', 'Guidance', 'Family', 'Tips', 'Safety', 'Guardians'];
 
@@ -40,8 +41,8 @@ export default function Blog() {
             title: p.title,
             excerpt: p.excerpt,
             category: p.category || 'Guidance',
-            image: p.image_url || '/og-cover.jpg',
-            date: (p.published_at || p.created_at || '').slice(0, 10),
+            image: p.image_url || null,
+            date: formatBlogDate(p.published_at || p.created_at),
             readTime: normalizeReadTime(p.read_time),
           })));
         })
@@ -87,8 +88,20 @@ export default function Blog() {
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
               {filtered.map((article) => (
                 <Link key={article.id} to={`/blog/${article.slug}`} className="group rounded-2xl overflow-hidden shadow-sm hover:shadow-xl hover:-translate-y-1 transition-all cursor-pointer" style={{ background: 'var(--color-elevated)', border: '1px solid var(--color-border)' }}>
-                  <div className="relative aspect-[16/10] overflow-hidden">
-                    <img src={article.image} alt={article.title} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" loading="lazy" decoding="async" width="900" height="562" />
+                  <div className="relative aspect-[16/10] overflow-hidden" style={{ background: 'linear-gradient(135deg, #0f3d2e 0%, #416b5b 58%, #b98334 135%)' }}>
+                    {article.image && article.image !== '/og-cover.jpg' ? (
+                      <img src={article.image} alt={article.title} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" loading="lazy" decoding="async" width="900" height="562" />
+                    ) : (
+                      /* No cover of its own: a designed cover in the site's
+                         palette instead of the same logo banner repeated
+                         on every post (Syed's live audit, 2026-11-29).
+                         The gradient above is also the loading backdrop,
+                         so a slow cover never leaves a white void. */
+                      <div className="w-full h-full flex flex-col items-center justify-center gap-2" aria-hidden="true">
+                        <span style={{ fontFamily: 'var(--font-display)', fontSize: '3.25rem', lineHeight: 1, color: 'rgba(255,250,244,0.92)' }}>{(article.title || 'S').charAt(0)}</span>
+                        <span className="text-[10px] font-bold uppercase" style={{ letterSpacing: '0.22em', color: 'rgba(255,250,244,0.75)' }}>Shia Rishta Guidance</span>
+                      </div>
+                    )}
                     {article.trending && (<div className="absolute top-3 left-3 flex items-center gap-1 text-[10px] font-bold text-white px-2 py-1 rounded-full" style={{ background: 'var(--color-accent)' }}><TrendingUp className="w-3 h-3" /> Trending</div>)}
                     <div className="absolute bottom-3 left-3 flex items-center gap-2 text-[10px] font-medium">
                       <button className="button ghost btn-xs" onClick={(e) => { e.preventDefault(); toggleBookmark(article.id); }} aria-label={bookmarked.has(article.id) ? 'Remove bookmark' : 'Bookmark article'}>

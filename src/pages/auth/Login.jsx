@@ -117,7 +117,7 @@ export default function Login() {
                   onChange={handleChange}
                   required
                   minLength={6}
-                  placeholder="••••••••"
+                  placeholder="Enter your password"
                   className="input w-full input-with-icon input-with-action"
                   style={{ background: 'var(--color-surface)', borderColor: 'var(--color-border)' }}
                 />

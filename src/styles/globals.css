@@ -31,6 +31,16 @@
   --color-border: #eadfd4;
   --color-border-strong: #d9c9b4;
   --color-border-subtle: #f1e8db;
+  /* Aliases the markup already speaks (2026-11-29, Syed's P2 audit):
+     pages were written against `line`, `base` and `muted` tokens that
+     were never defined here, so Tailwind generated NOTHING for classes
+     like border-line/20 or bg-base — and a border with a width but no
+     color falls back to currentColor, i.e. the harsh near-black 1px
+     borders on Safety, Contact, About and the forms. Defining the
+     aliases once fixes every one of those classes in both themes. */
+  --color-line: var(--color-border);
+  --color-base: var(--color-canvas);
+  --color-muted: var(--color-ink-secondary);
 
   /* Text — faint tier kept at >=4.5:1 on canvas for AA small-text contrast */
   --color-ink: #17130f;
@@ -966,6 +976,14 @@ body.nav-open [data-feedback-widget] {
    grid (the page's own bottom padding does the rest). */
 body.route-profiles .ai-fab {
   bottom: 5.5rem;
+}
+
+/* Biodata preview in true fullscreen (audit round 2, 2026-11-29): the
+   pane's 82vh cap comes off so the document fills the screen. */
+.biodata-preview-scroll:fullscreen {
+  max-height: none !important;
+  height: 100%;
+  border-radius: 0;
 }
 
 /* Filter multi-select chips (Profiles filter panel): a real pill

@@ -1,6 +1,6 @@
 // Assistant brain — platform guidance + halal conversation skills.
 export const SUGGESTIONS = [
-  'Halal rizz 💬','How do I get verified?','How is my privacy protected?',
+  'How do I get verified?','How is my privacy protected?','Is Shia Rishta free?',
   'How does onboarding work?','How do I report a concern?','Great first chat tips?',
 ];
 export const WELCOME = 'Assalamu alaikum! I am your Shia Rishta guidance assistant. I can help you navigate the platform — verification, privacy, safety, onboarding, community spaces, and respectful conversation skills.';
@@ -15,7 +15,7 @@ const R = {
   onboard: 'Onboarding is dignified and complete.\n\n1. Create account + confirm email.\n2. Set intentions, faith practice, what you seek.\n3. Add halal-appropriate photos — clarity helps matching.\n4. Complete verification when ready.\n5. Browse /profiles with filters: sect, religiosity, education, verified-only.\n\nPause anytime — nothing is forced.',
   chat: 'First messages: specific, kind, low-pressure.\n\n• "Assalamu alaikum — what inspired your city?"\n• "I noticed you love [hobby]. I share that too!"\n• "Your intentions resonated. How do you picture year one?"\n\nAsk open questions, mirror respect, move deeper chats into chaperoned calls once trust is built.',
   community: 'Community spaces for respectful sharing.\n\n• Join subreddit-style groups: /hyderabad, /dallas, /london, /toronto, /reverts, /parents.\n• Post anonymously — your name hidden, post visible.\n• Guests read everything; to comment/post, register or log in.\n• Keep it kind and on-topic.',
-  rizz: 'Halal rizz — respectful conversation skills 🌙\n\nBest "rizz": sincerity, attentiveness, dignity.\n\n• "Salam! Your profile made me smile — what do you never get asked?"\n• Compliment a value: "Your take on family stood out."\n• "Tea or coffee? Compatibility question, obviously."\n• Be specific — reference a real detail from their profile.\n• Let family in when right, bring a chaperone once serious.\n\nNo pressure, no love-bombing, no rushing, dignity first.',
+  rizz: 'Respectful conversation skills\n\nThe best approach is sincerity, attentiveness and dignity.\n\n• "Assalamu alaikum — your profile stood out to me. What do you never get asked?"\n• Compliment a value: "Your take on family stood out."\n• Be specific — reference a real detail from their profile.\n• Ask open questions and listen to the answers.\n• Let family in when right, and move to a chaperoned call once things are serious.\n\nNo pressure, no rushing — dignity first.',
   match: 'Better matches on Shia Rishta:\n\n• Complete your profile — boosts visibility and ranking.\n• Be specific about intentions, lifestyle, religiosity.\n• Upload clear, halal-appropriate photos.\n• Use /profiles filters: sect, religiosity, education, verified-only, location.\n• Read before reaching out — thoughtful > generic.\n\nCompatibility blends faith, lifestyle, timeline.',
 };
 const FALLBACK = 'I can help with: verification, privacy, safety, onboarding, community spaces, first-message skills, or respectful conversation tips. What would you like to know?';
