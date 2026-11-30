@@ -6,6 +6,7 @@ import { whatsappShareUrl } from '../lib/shareProfile';
 import { cmToFeetInches } from '../lib/height';
 import VerifiedBadge from './VerifiedBadge';
 import { useAuthedImage } from '../lib/api/useAuthedImage';
+import { apiUrl } from '../lib/api/transport';
 import { computeCompatibility, getMyProfile } from '../lib/compatibility';
 import { formatCity, formatCountry, formatDateShort, isStaleActivity, SHOW_LAST_SEEN } from '../lib/format';
 import { useAuth } from '../lib/auth/AuthContext';
@@ -150,6 +151,13 @@ export default function ProfileCard({ profile, className = '' }) {
   // Authorization header, so a members/private tier would 401 and render broken.
   const { url: photoUrl } = useAuthedImage(photoLocked ? null : profile.photo);
   const hasPhoto = Boolean(photoUrl);
+  // Shaadi-style blurred preview (2026-11-29): when the photo is locked
+  // for this viewer, the server offers photoBlur — a heavily blurred
+  // derivative of the REAL photo, generated server-side so the detail
+  // is destroyed, not CSS-hidden. The original is never sent to a
+  // locked viewer. Needs no auth header: the derivative itself is the
+  // protection, so a plain <img> is correct here.
+  const blurUrl = photoLocked && profile.photoBlur ? apiUrl(profile.photoBlur) : null;
   // The API returns `bio` (and `expectations` / `aboutFamily`). There is no
   // `about` field on the payload — reading it made excerptText() fall through
   // to "No profile summary yet." for EVERY member, no matter what they wrote.
@@ -183,6 +191,22 @@ export default function ProfileCard({ profile, className = '' }) {
               decoding="async"
               onError={e => { e.currentTarget.style.display = 'none'; }}
               style={{ objectPosition: 'center top', position: 'relative', zIndex: 1 }}
+            />
+          )}
+          {/* Blurred real photo for locked viewers — covers the monogram
+              backdrop exactly like the clear photo does. A whisper of
+              extra CSS blur on top of the server's crush-and-blur keeps
+              edges soft at card size; the privacy comes from the server. */}
+          {blurUrl && (
+            <img
+              className="w-full h-full object-cover"
+              src={blurUrl}
+              alt=""
+              aria-hidden="true"
+              loading="lazy"
+              decoding="async"
+              onError={e => { e.currentTarget.style.display = 'none'; }}
+              style={{ objectPosition: 'center top', position: 'absolute', inset: 0, zIndex: 1, filter: 'blur(5px) saturate(1.05)', transform: 'scale(1.05)' }}
             />
           )}
           {/* Elegant fallback monogram — two initials, brand gradient, decorative ring.

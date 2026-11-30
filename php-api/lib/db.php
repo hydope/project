@@ -688,6 +688,16 @@ function visibleProfile(array $row, ?array $viewer): ?array
             'photo' => ($photosLocked || (string)($row['photo_url'] ?? '') === '')
                 ? null
                 : '/api/profiles/' . $ownerId . '/photo',
+            // Blurred preview (2026-11-29, Syed's order — Shaadi-style):
+            // when the photo is locked for this viewer, the card shows a
+            // heavily blurred DERIVATIVE of the real photo instead of a
+            // monogram — a real person is visibly there, but the detail
+            // is destroyed server-side (photoBlurServe), never hidden by
+            // CSS over the original. 'private'-tier photos stay fully
+            // withheld: that tier means nobody sees the photo at all.
+            'photoBlur' => ($photosLocked && $tier !== 'private' && (string)($row['photo_url'] ?? '') !== '')
+                ? '/api/profiles/' . $ownerId . '/photo-blur'
+                : null,
             // Profile video (2026-11-10): same tier gating as the photo —
             // the same $photosLocked decides it, so a video URL is never
             // handed out to a viewer who would 404 on it.
@@ -802,6 +812,13 @@ function visibleProfile(array $row, ?array $viewer): ?array
             'photo' => ($photosLocked || (string)($row['photo_url'] ?? '') === '')
                 ? null
                 : '/api/profiles/' . $ownerId . '/photo',
+            // Blurred preview (2026-11-29, Syed's order — Shaadi-style):
+            // same rule as the anonymous branch — a locked photo offers
+            // its server-blurred derivative, except the 'private' tier,
+            // which stays fully withheld.
+            'photoBlur' => ($photosLocked && $photosVisibility !== 'private' && (string)($row['photo_url'] ?? '') !== '')
+                ? '/api/profiles/' . $ownerId . '/photo-blur'
+                : null,
             // Profile video (2026-11-10): same tier gating as the photo.
             'video' => ($photosLocked || (string)($row['video_url'] ?? '') === '')
                 ? null

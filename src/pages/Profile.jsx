@@ -292,6 +292,20 @@ export default function Profile() {
               <div className="aspect-[4/3] sm:aspect-[3/4] relative" style={{ background: 'var(--color-surface)' }}>
                  {(profile.gallery || []).length > 0 ? (
                   <img src={apiUrl((profile.gallery || [])[activePhoto])} alt={profile.displayName} className="w-full h-full object-cover" onError={e => { e.currentTarget.style.display = 'none'; }} />
+                 ) : profile.photosLocked && profile.photoBlur ? (
+                  /* Blurred real photo (2026-11-29, Shaadi-style): the
+                     server-generated derivative fills the frame — the
+                     person is visibly there, no detail survives — with
+                     the private note over a bottom scrim. */
+                  <>
+                    <img src={apiUrl(profile.photoBlur)} alt="" aria-hidden="true" className="w-full h-full object-cover" style={{ filter: 'blur(6px) saturate(1.05)', transform: 'scale(1.05)' }} onError={e => { e.currentTarget.style.display = 'none'; }} />
+                    <div className="absolute inset-x-0 bottom-0 p-4 pt-10 text-center" style={{ background: 'linear-gradient(to top, rgba(6,20,15,0.78), transparent)' }}>
+                      <p className="text-sm font-medium text-white">Photos are private</p>
+                      <p className="text-xs leading-relaxed" style={{ color: 'rgba(255,255,255,0.82)' }}>
+                        This member keeps their photos private until they choose to share.
+                      </p>
+                    </div>
+                  </>
                  ) : (
                   /* No photo to show. Never substitute a stock face here — that
                      misrepresents the member and puts a stranger's likeness on
