@@ -14,7 +14,7 @@ import { motion, AnimatePresence } from '../lib/motion';
 import { cmToFeetInches, heightPartsToCm } from '../lib/height';
 import HeightChooser from '../components/HeightChooser';
 import {
-  Search, SlidersHorizontal, LayoutGrid, Heart, AlertCircle, Shield, Bookmark, Users
+  Search, SlidersHorizontal, LayoutGrid, Heart, AlertCircle, Shield, Bookmark, Users, X, User
 } from 'lucide-react';
 
 const SECT_FILTERS = ['Any sect', 'Ithna Ashari (Twelver)', 'Ismaili', 'Bohra', 'Zaydi'];
@@ -193,7 +193,10 @@ export function Favourites() {
 function RecentlyActiveCard({ profile }) {
   const photoLocked = profile.photosLocked === true;
   const { url: photoUrl } = useAuthedImage(photoLocked ? null : profile.photo);
-  const initials = (profile.displayName || '?').trim().split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase();
+  const rawInitials = (profile.displayName || '?').trim().split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase();
+  // Non-Latin initials (Arabic/Urdu names) rendered as tofu in a Latin
+  // serif — fall back to the neutral silhouette (Syed's audit, 2026-11-29).
+  const initials = /[A-Za-z]/.test(rawInitials) ? rawInitials : null;
   return (
     <Link to={'/profiles/' + profile.id} className="flex flex-col items-center gap-2 shrink-0 w-24 text-center">
       <span
@@ -203,8 +206,8 @@ function RecentlyActiveCard({ profile }) {
         {photoUrl ? (
           <img src={photoUrl} alt={profile.displayName} loading="lazy" decoding="async" className="w-full h-full object-cover" style={{ objectPosition: 'center top' }} />
         ) : (
-          <span className="absolute inset-0 flex items-center justify-center text-lg font-bold" style={{ color: '#d4af69', fontFamily: 'Georgia, serif' }}>
-            {initials}
+          <span className="absolute inset-0 flex items-center justify-center text-lg font-bold" style={{ color: '#d4af69', fontFamily: 'var(--font-display)' }}>
+            {initials || <User className="w-6 h-6" aria-hidden="true" />}
           </span>
         )}
       </span>
@@ -520,7 +523,12 @@ export function BrowseProfiles() {
   // exception is the auto-applied gender default, which the member never
   // chose (see the seekingGender effect above).
   const onlyAutoGender = autoGender && activeFilterEntries.length === 1 && activeFilterEntries[0][0] === 'gender';
-  const showRecentlyActive = view === 'grid' && (activeFilterCount === 0 || onlyAutoGender);
+  // A name/city search alone also keeps the rail (Syed's live audit,
+  // 2026-11-29): typing in the search box used to make the rail vanish
+  // mid-keystroke, which read as the page breaking. It stays, dimmed,
+  // while the search runs.
+  const onlySearch = activeFilterEntries.length === 1 && activeFilterEntries[0][0] === 'search';
+  const showRecentlyActive = view === 'grid' && (activeFilterCount === 0 || onlyAutoGender || onlySearch);
 
   return (
     <Layout>
@@ -563,9 +571,20 @@ export function BrowseProfiles() {
                 value={filters.search}
                 onChange={e => setFilter('search', e.target.value)}
                 className="input input-with-icon"
-                style={{ background: 'var(--color-surface)' }}
+                style={{ background: 'var(--color-surface)', paddingRight: filters.search ? '2.25rem' : undefined }}
                 aria-label="Search profiles"
               />
+              {filters.search && (
+                <button
+                  type="button"
+                  onClick={() => setFilter('search', '')}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-full"
+                  style={{ color: 'var(--color-ink-faint)' }}
+                  aria-label="Clear search"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
             </div>
           </div>
 
@@ -684,7 +703,7 @@ export function BrowseProfiles() {
                         {filterOptions.citizenships.map(c => {
                           const on = filters.citizenship.includes(c);
                           return (
-                            <button key={c} type="button" onClick={() => setFilter('citizenship', on ? filters.citizenship.filter(x => x !== c) : [...filters.citizenship, c])} className={`px-2.5 py-1 rounded-full text-xs font-medium border ${on ? 'btn btn-primary' : 'btn btn-ghost'}`} aria-pressed={on}>
+                            <button key={c} type="button" onClick={() => setFilter('citizenship', on ? filters.citizenship.filter(x => x !== c) : [...filters.citizenship, c])} className="filter-chip" aria-pressed={on}>
                               {c}
                             </button>
                           );
@@ -708,7 +727,7 @@ export function BrowseProfiles() {
                         {filterOptions.hobbies.map(h => {
                           const on = filters.hobbies.includes(h);
                           return (
-                            <button key={h} type="button" onClick={() => setFilter('hobbies', on ? filters.hobbies.filter(x => x !== h) : [...filters.hobbies, h])} className={`px-2.5 py-1 rounded-full text-xs font-medium border ${on ? 'btn btn-primary' : 'btn btn-ghost'}`} aria-pressed={on}>
+                            <button key={h} type="button" onClick={() => setFilter('hobbies', on ? filters.hobbies.filter(x => x !== h) : [...filters.hobbies, h])} className="filter-chip" aria-pressed={on}>
                               {h}
                             </button>
                           );
@@ -725,7 +744,7 @@ export function BrowseProfiles() {
                         {filterOptions.languages.map(l => {
                           const on = filters.language.includes(l);
                           return (
-                            <button key={l} type="button" onClick={() => setFilter('language', on ? filters.language.filter(x => x !== l) : [...filters.language, l])} className={`px-2.5 py-1 rounded-full text-xs font-medium border ${on ? 'btn btn-primary' : 'btn btn-ghost'}`} aria-pressed={on}>
+                            <button key={l} type="button" onClick={() => setFilter('language', on ? filters.language.filter(x => x !== l) : [...filters.language, l])} className="filter-chip" aria-pressed={on}>
                               {l}
                             </button>
                           );
@@ -802,7 +821,11 @@ export function BrowseProfiles() {
           </p>
         </div>
 
-        {showRecentlyActive && <RecentlyActiveRail />}
+        {showRecentlyActive && (
+          <div style={loading ? { opacity: 0.45, pointerEvents: 'none' } : undefined} aria-busy={loading || undefined}>
+            <RecentlyActiveRail />
+          </div>
+        )}
 
         {/* Content */}
         {loading ? (
@@ -868,6 +891,7 @@ export function BrowseProfiles() {
               {visible.map((p, i) => (
                 <motion.div
                   key={p.id}
+                  className="h-full"
                   initial={{ opacity: 0, y: 16 }}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ delay: i * 0.04, duration: 0.2, ease: [0.16, 1, 0.3, 1] }}

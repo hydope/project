@@ -353,6 +353,15 @@ export default function MainLayout({ children }) {
     setMobileNavOpen(false);
   }, [location.pathname]);
 
+  // Browse routes: globals.css lifts the AI assistant FAB clear of the
+  // profile grid's bottom-right corner while this class is on <body>
+  // (Syed's live audit, 2026-11-29).
+  useEffect(() => {
+    const onBrowse = location.pathname === '/profiles' || location.pathname.startsWith('/profiles/');
+    document.body.classList.toggle('route-profiles', onBrowse);
+    return () => document.body.classList.remove('route-profiles');
+  }, [location.pathname]);
+
   // Mobile drawer a11y (2026-11-09, P0 batch — copied from LandingLayout):
   // Escape closes, Tab cycles inside the panel, the body cannot scroll
   // behind it, focus returns to the hamburger on close, and the floating

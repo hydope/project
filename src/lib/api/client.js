@@ -96,10 +96,23 @@ export const useSuggestions = () => useSWR(keys.suggestions(), api.getSuggestion
 export const useTickets = () => useSWR(keys.tickets(), api.getTickets);
 // Public community counts. Cached for 10 minutes: these numbers move slowly, and
 // they sit above the fold, so a visitor scrolling back up should not re-fetch.
+// The homepage's prerendered HTML carries the same counts as
+// window.__SR_STATS__ (fetched live at build time by prerender-routes.mjs);
+// they seed the first render so the hero shows the real member count on
+// frame one instead of a "Members and growing" placeholder, and SWR
+// revalidates against the live endpoint immediately after boot.
+const bootStats = () => {
+  try {
+    const s = typeof window !== 'undefined' ? window.__SR_STATS__ : null;
+    if (s && Number(s.browsable) > 0) return s;
+  } catch { /* a malformed boot payload must never break the hook */ }
+  return undefined;
+};
 export const useStats = () =>
   useSWR(keys.stats(), () => api.getStats(), {
     refreshInterval: 10 * 60 * 1000,
     revalidateOnFocus: false,
+    fallbackData: bootStats(),
   });
 
 export default api;

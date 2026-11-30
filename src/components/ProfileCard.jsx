@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
 import { useState, useMemo } from 'react';
 import { motion } from '../lib/motion';
-import { Heart, Bookmark, MapPin, Briefcase, Lock, Sparkles, MessageCircle } from 'lucide-react';
+import { Heart, Bookmark, MapPin, Briefcase, Lock, Sparkles, MessageCircle, User } from 'lucide-react';
 import { whatsappShareUrl } from '../lib/shareProfile';
 import { cmToFeetInches } from '../lib/height';
 import VerifiedBadge from './VerifiedBadge';
@@ -11,6 +11,32 @@ import { formatCity, formatCountry, formatDateShort, isStaleActivity, SHOW_LAST_
 import { useAuth } from '../lib/auth/AuthContext';
 import LoginGate from './LoginGate';
 import SampleProfileBadge from './SampleProfileBadge';
+
+// Display name, gently normalised (Syed's live audit, 2026-11-29): a
+// name typed all-lowercase ("fatima yousuf") renders title-cased, while
+// a name the member already styled ("McDonald", "al-Sayyid") and any
+// non-Latin script (Arabic/Urdu names have no case to fix) pass through
+// untouched. Render-time only — the stored name is never rewritten.
+function prettyName(name) {
+  const n = String(name || '').trim();
+  if (!n) return n;
+  if ([...n].some(ch => ch.codePointAt(0) > 127)) return n;
+  if (n !== n.toLowerCase() && n !== n.toUpperCase()) return n;
+  return n.toLowerCase().replace(/(^|\s|-)(\p{L})/gu, (m, sep, ch) => sep + ch.toUpperCase());
+}
+
+// Two-letter monogram from a display name, or null when the initials
+// carry no Latin letter (an Arabic/Urdu name's initials rendered in a
+// Latin serif showed as tofu boxes — Syed's live audit, 2026-11-29).
+// Null means the card draws a neutral silhouette instead.
+function monogramFor(name) {
+  const n = String(name || '?').trim();
+  const parts = n.split(/\s+/);
+  const initials = parts.length > 1
+    ? (parts[0][0] + parts[parts.length - 1][0]).toUpperCase()
+    : n.slice(0, 2).toUpperCase();
+  return /[A-Za-z]/.test(initials) ? initials : null;
+}
 
 function excerptText(value, maxLength = 90) {
   const text = String(value || '').trim();
@@ -133,10 +159,12 @@ export default function ProfileCard({ profile, className = '' }) {
   // The API marks the minimal signed-out payload with teaser:true. Everything
   // below the name is withheld in that mode, so the card must not try to draw it.
   const isTeaser = profile.teaser === true;
+  const displayName = prettyName(profile.displayName);
+  const monogram = monogramFor(displayName);
 
   return (
     <motion.article
-      className={'premium-card overflow-hidden flex flex-col group ' + className}
+      className={'premium-card overflow-hidden flex flex-col h-full group ' + className}
       whileHover={{ y: -4 }}
       transition={{ duration: 0.15, ease: [0.16, 1, 0.3, 1] }}
     >
@@ -150,42 +178,50 @@ export default function ProfileCard({ profile, className = '' }) {
             <img
               className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.06]"
               src={photoUrl}
-              alt={profile.displayName}
+              alt={displayName}
               loading="lazy"
               decoding="async"
               onError={e => { e.currentTarget.style.display = 'none'; }}
               style={{ objectPosition: 'center top', position: 'relative', zIndex: 1 }}
             />
           )}
-          {/* Elegant fallback monogram — two initials, brand gradient, decorative ring */}
+          {/* Elegant fallback monogram — two initials, brand gradient, decorative ring.
+              The backdrop carries a soft silhouette and a warm glow so a grid of
+              photoless cards does not read as identical dark rectangles, and it
+              warms toward plum for women, stays emerald for men (Syed's live
+              audit, 2026-11-29). A name whose initials carry no Latin letter
+              (Arabic/Urdu scripts) gets the neutral silhouette alone — never
+              tofu glyphs in a Latin serif. */}
           <div
             aria-hidden={hasPhoto || undefined}
             role={hasPhoto ? undefined : 'img'}
             aria-label={
               photoLocked
-                ? `Photos of ${profile.displayName} are private`
-                : `${profile.displayName} has not added a photo`
+                ? `Photos of ${displayName} are private`
+                : `${displayName} has not added a photo`
             }
-            className="absolute inset-0 flex items-center justify-center select-none"
+            className="absolute inset-0 flex items-center justify-center select-none overflow-hidden"
             style={{
-              background: 'linear-gradient(150deg, #1a5c40 0%, #0d1f16 55%, #0a0f1a 100%)',
+              background: (profile.gender || '').toLowerCase() === 'female'
+                ? 'linear-gradient(150deg, #6d3a4d 0%, #2a1622 55%, #120a12 100%)'
+                : 'linear-gradient(150deg, #1a5c40 0%, #0d1f16 55%, #0a0f1a 100%)',
               zIndex: 0,
             }}
           >
+            <div className="absolute inset-0" style={{ background: 'radial-gradient(ellipse 85% 55% at 50% 0%, rgba(212,175,105,0.16), transparent 70%)' }} />
+            <User className="absolute w-44 h-44" style={{ color: 'rgba(212,175,105,0.07)', transform: 'translateY(18%)' }} aria-hidden="true" />
             {/* Decorative concentric rings */}
             <div className="absolute w-28 h-28 rounded-full" style={{ border: '1px solid rgba(212,175,105,0.25)' }} />
             <div className="absolute w-32 h-32 rounded-full" style={{ border: '1px solid rgba(212,175,105,0.12)' }} />
             <div className="absolute w-24 h-24 rounded-full flex items-center justify-center"
               style={{ background: 'rgba(212,175,105,0.08)', border: '1px solid rgba(212,175,105,0.35)' }}>
-              <span className="text-3xl font-bold tracking-wide" style={{ color: '#d4af69', fontFamily: 'Georgia, serif' }}>
-                {(() => {
-                  const name = (profile.displayName || '?').trim();
-                  const parts = name.split(/\s+/);
-                  return parts.length > 1
-                    ? (parts[0][0] + parts[parts.length - 1][0]).toUpperCase()
-                    : name.slice(0, 2).toUpperCase();
-                })()}
-              </span>
+              {monogram ? (
+                <span className="text-3xl font-bold tracking-wide" style={{ color: '#d4af69', fontFamily: 'var(--font-display)' }}>
+                  {monogram}
+                </span>
+              ) : (
+                <User className="w-9 h-9" style={{ color: '#d4af69' }} aria-hidden="true" />
+              )}
             </div>
           </div>
           {/* Bottom gradient scrim */}
@@ -252,7 +288,7 @@ export default function ProfileCard({ profile, className = '' }) {
         <div className="p-3.5 space-y-2">
           <div className="flex items-center justify-between">
             <h3 className="font-semibold text-sm truncate" style={{ color: 'var(--color-ink)' }}>
-              {profile.displayName}{profile.age ? ', ' + profile.age : ''}
+              {displayName}{profile.age ? ', ' + profile.age : ''}
             </h3>
             <Sparkles className="w-3.5 h-3.5 flex-shrink-0" style={{ color: 'var(--color-primary)', opacity: 0.7 }} />
           </div>
@@ -367,7 +403,7 @@ export default function ProfileCard({ profile, className = '' }) {
           className={'flex-1 py-2.5 min-h-[38px] text-xs font-semibold flex items-center justify-center gap-1 rounded-lg transition-all disabled:opacity-60 ' + (showInterested ? '' : 'btn-primary')}
           style={{ minHeight: '38px', ...(showInterested ? { background: 'var(--color-primary-subtle)', color: 'var(--color-primary)', border: '1px solid var(--color-primary-subtle)' } : undefined) }}
           title={interestError || (showInterested ? 'Click to withdraw interest' : undefined)}
-          aria-label={showInterested ? `Withdraw interest in ${profile.displayName}` : `Express interest in ${profile.displayName}`}
+          aria-label={showInterested ? `Withdraw interest in ${displayName}` : `Express interest in ${displayName}`}
         >
           <Heart className={'w-3.5 h-3.5 ' + (showInterested ? 'fill-current' : '')} />
           {interestBusy ? (showInterested ? 'Withdrawing…' : 'Sending…') : showInterested ? 'Interested' : profile.isDemo === true ? 'Sample' : 'Interest'}
@@ -377,7 +413,7 @@ export default function ProfileCard({ profile, className = '' }) {
           disabled={saveBusy}
           className="btn-secondary p-2.5"
           aria-pressed={saved}
-          aria-label={saved ? `Remove ${profile.displayName} from favourites` : `Save ${profile.displayName} to favourites`}
+          aria-label={saved ? `Remove ${displayName} from favourites` : `Save ${displayName} to favourites`}
           title={saveError || (saved ? 'Remove from favourites' : 'Save to favourites')}
           style={{ minWidth: '38px', minHeight: '38px' }}
         >
@@ -397,7 +433,7 @@ export default function ProfileCard({ profile, className = '' }) {
             target="_blank"
             rel="noreferrer"
             className="btn-secondary p-2.5 flex items-center justify-center"
-            aria-label={`Share ${profile.displayName} on WhatsApp`}
+            aria-label={`Share ${displayName} on WhatsApp`}
             title="Share on WhatsApp"
             style={{ minWidth: '38px', minHeight: '38px' }}
           >

@@ -83,6 +83,9 @@ export default function Login() {
             </div>
           )}
 
+          {/* Social first, same as Register (2026-11-29 audit batch). */}
+          <SocialLogin mode="signin" placement="top" />
+
           <form onSubmit={handleSubmit} className="space-y-5">
             <div>
               <label htmlFor="email" className="block mb-1.5 text-sm font-medium" style={{ color: 'var(--color-ink-secondary)' }}>Email</label>
@@ -139,7 +142,6 @@ export default function Login() {
             </button>
           </form>
 
-          <SocialLogin mode="signin" />
 
           <p className="text-center text-sm">
             <Link to="/auth/forgot" className="link-primary font-medium">Forgot password?</Link>

@@ -80,7 +80,6 @@ export default function Register() {
       displayName: draft ? draft.displayName : '',
       email: draft ? draft.email : '',
       password: '',
-      confirmPassword: '',
       sect: draft ? draft.sect : '',
       // Derived from the parts (a legacy draft's complete dateOfBirth is
       // split into parts by dobPartsFromDraft, so nothing is lost).
@@ -143,7 +142,6 @@ export default function Register() {
 
   const passwordChecks = {
     length: formData.password.length >= 8,
-    match: formData.password !== '' && formData.password === formData.confirmPassword,
   };
 
   const handleChange = (e) => {
@@ -159,7 +157,6 @@ export default function Register() {
     if (!formData.email.trim()) errs.email = 'Please enter your email address.';
     else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formData.email.trim())) errs.email = 'That email address does not look valid.';
     if (formData.password.length < 8) errs.password = 'Password must be at least 8 characters.';
-    if (formData.confirmPassword !== formData.password) errs.confirmPassword = 'Passwords do not match.';
     if (!formData.sect) errs.sect = 'Please select your sect.';
     // 18+ enforcement (2026-11-10, external-audit fixes): the Terms require
     // members to be 18 or older. The server re-checks this — the client
@@ -267,6 +264,15 @@ export default function Register() {
             </div>
           )}
 
+          {/* Social first (Syed's live audit, 2026-11-29): the Google
+              button used to sit below the whole form, narrower than the
+              submit button. It now leads, full width — one tap instead
+              of six fields for the visitors who prefer it. The email
+              form follows under its "or" divider. Confirm Password is
+              gone too: the password field's own show/hide toggle made
+              the repeat field pure friction. */}
+          <SocialLogin mode="signup" placement="top" />
+
           <form onSubmit={handleSubmit} className="space-y-5">
             <div>
               <label htmlFor="displayName" className="block mb-1.5 text-sm font-medium" style={{ color: 'var(--color-ink-secondary)' }}>Full Name</label>
@@ -309,20 +315,6 @@ export default function Register() {
                 {passwordChecks.length ? '✓ At least 8 characters' : 'At least 8 characters'}
               </p>
               {fieldErrors.password && <p role="alert" className="mt-1 text-xs" style={{ color: 'var(--color-danger)' }}>{fieldErrors.password}</p>}
-            </div>
-
-            <div>
-              <label htmlFor="confirmPassword" className="block mb-1.5 text-sm font-medium" style={{ color: 'var(--color-ink-secondary)' }}>Confirm Password</label>
-              <div className="relative">
-                <Lock className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5" style={{ color: 'var(--color-ink-faint)' }} />
-                <input type={showPassword ? 'text' : 'password'} id="confirmPassword" name="confirmPassword" value={formData.confirmPassword} onChange={handleChange} required minLength={8} placeholder="Repeat password" className={inputClass} style={{ background: 'var(--color-surface)', borderColor: 'var(--color-border)' }} />
-              </div>
-              {formData.confirmPassword && (
-                <p className="mt-1 text-xs" style={{ color: passwordChecks.match ? 'var(--color-success, #1a7f4e)' : 'var(--color-danger)' }}>
-                  {passwordChecks.match ? '✓ Passwords match' : 'Passwords do not match yet'}
-                </p>
-              )}
-              {fieldErrors.confirmPassword && <p role="alert" className="mt-1 text-xs" style={{ color: 'var(--color-danger)' }}>{fieldErrors.confirmPassword}</p>}
             </div>
 
             <div>
@@ -398,8 +390,6 @@ export default function Register() {
               {loading ? 'Creating account…' : 'Create Account'}
             </button>
           </form>
-
-          <SocialLogin mode="signup" />
 
           <p className="text-center text-sm" style={{ color: 'var(--color-ink-secondary)' }}>
             Already have an account?{' '}

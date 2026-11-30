@@ -165,11 +165,19 @@ export default function CuratedMatchFeed({ profiles = [], onExpressInterest }) {
               border: '1px solid var(--color-border)',
               boxShadow: 'var(--shadow-lg)',
               zIndex: 1,
+              // Cap the whole card to the viewport (Syed's live audit,
+              // 2026-11-29): the tall photo + body used to push the
+              // Interest / Pass actions below the fold on standard
+              // desktop heights. The body scrolls internally and the
+              // actions stay pinned under it.
+              display: 'flex',
+              flexDirection: 'column',
+              maxHeight: 'calc(100vh - 180px)',
             }}
           >
             {/* Photo — shorter on phones so the name and actions sit above
                 the fold (2026-11-09, P0 batch). */}
-            <div className="relative curated-photo" style={{ background: 'var(--color-surface)' }}>
+            <div className="relative curated-photo" style={{ background: 'var(--color-surface)', height: 'min(44vh, 430px)', flexShrink: 0 }}>
               {current.photo ? (
                 <img
                   src={current.photo}
@@ -212,19 +220,30 @@ export default function CuratedMatchFeed({ profiles = [], onExpressInterest }) {
                 className="absolute top-4 right-4"
               />
 
-              {/* Identity overlay */}
+              {/* Identity overlay — every separator is earned: a missing
+                  age, city, country or profession must not leave a
+                  dangling ", " or " · " behind (Syed's live audit,
+                  2026-11-29). */}
               <div className="absolute bottom-4 left-4 right-4">
                 <h3 className="text-white font-bold text-2xl leading-tight">
-                  {current.displayName}, {current.age}
+                  {current.displayName}{current.age ? `, ${current.age}` : ''}
                 </h3>
-                <p className="text-white/80 text-sm flex items-center gap-1.5 mt-1">
-                  <MapPin className="w-3.5 h-3.5" /> {current.city}, {current.country} · {current.profession}
-                </p>
+                {(() => {
+                  const place = [current.city, current.country].filter(Boolean).join(', ');
+                  const line = [place, current.profession].filter(Boolean).join(' · ');
+                  return line ? (
+                    <p className="text-white/80 text-sm flex items-center gap-1.5 mt-1">
+                      <MapPin className="w-3.5 h-3.5" /> {line}
+                    </p>
+                  ) : null;
+                })()}
               </div>
             </div>
 
-            {/* Body */}
-            <div className="p-5 space-y-4">
+            {/* Body — the content region scrolls inside the capped card;
+                the actions below it stay pinned (2026-11-29). */}
+            <div className="p-5 flex flex-col gap-4" style={{ flex: 1, minHeight: 0 }}>
+              <div className="space-y-4 overflow-y-auto" style={{ minHeight: 0 }}>
               {/* Tags */}
               <div className="flex flex-wrap gap-2">
                 {[current.sect, current.religiosity, current.intentions].filter(Boolean).map(chip => (
@@ -251,8 +270,9 @@ export default function CuratedMatchFeed({ profiles = [], onExpressInterest }) {
                 Photo privacy respected — full access after mutual interest
               </div>
 
+              </div>
               {/* Actions */}
-              <div className="flex items-center gap-3 pt-2">
+              <div className="flex items-center gap-3 pt-2" style={{ flexShrink: 0 }}>
                 <button
                   onClick={() => handleDecision('pass')}
                   disabled={busy}

@@ -367,7 +367,7 @@ export default function Profile() {
               <div className="flex items-start justify-between gap-4 flex-wrap">
                 <div>
                   <h1 className="text-2xl font-bold flex items-center gap-2" style={{ color: 'var(--color-ink)' }}>
-                    {profile.displayName}, {profile.age}
+                    {profile.displayName}{profile.age ? `, ${profile.age}` : ''}
                     <VerifiedBadge verifiedKind={profile.verified_kind} iconClassName="w-5 h-5" />
                   </h1>
                   <p className="text-[15px] mt-1.5 flex items-center gap-2" style={{ color: 'var(--color-ink-secondary)' }}>

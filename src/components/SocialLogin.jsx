@@ -40,7 +40,7 @@ function loadScript(src, id) {
   });
 }
 
-export default function SocialLogin({ mode = 'signin' }) {
+export default function SocialLogin({ mode = 'signin', placement = 'bottom' }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const googleBtnRef = useRef(null);
@@ -96,7 +96,12 @@ export default function SocialLogin({ mode = 'signin' }) {
           size: 'large',
           text: mode === 'signup' ? 'signup_with' : 'continue_with',
           shape: 'rectangular',
-          width: 320,
+          // At the top of the auth forms the button spans the form's
+          // full width like the submit button does (Syed's live audit,
+          // 2026-11-29); below the form it keeps its compact width.
+          width: placement === 'top'
+            ? Math.min(400, Math.max(240, googleBtnRef.current.clientWidth || 320))
+            : 320,
         });
       })
       .catch(() => {});
@@ -133,18 +138,22 @@ export default function SocialLogin({ mode = 'signin' }) {
   if (!googleReady && !fbReady) return null;
 
   const label = mode === 'signup' ? 'Sign up' : 'Continue';
+  const top = placement === 'top';
+  const divider = (
+    <div className="flex items-center gap-3">
+      <div className="flex-1 h-px" style={{ background: 'var(--color-border)' }} />
+      <span className="text-xs" style={{ color: 'var(--color-ink-faint)' }}>or</span>
+      <div className="flex-1 h-px" style={{ background: 'var(--color-border)' }} />
+    </div>
+  );
 
   return (
     <div className="space-y-3">
-      <div className="flex items-center gap-3">
-        <div className="flex-1 h-px" style={{ background: 'var(--color-border)' }} />
-        <span className="text-xs" style={{ color: 'var(--color-ink-faint)' }}>or</span>
-        <div className="flex-1 h-px" style={{ background: 'var(--color-border)' }} />
-      </div>
+      {!top && divider}
 
       {googleReady && (
-        <div className="flex justify-center" aria-busy={busy}>
-          <div ref={googleBtnRef} />
+        <div className={top ? 'w-full' : 'flex justify-center'} aria-busy={busy}>
+          <div ref={googleBtnRef} style={top ? { width: '100%' } : undefined} />
         </div>
       )}
 
@@ -172,6 +181,8 @@ export default function SocialLogin({ mode = 'signin' }) {
           Facebook login also works with your Instagram-linked Meta account.
         </p>
       )}
+
+      {top && divider}
     </div>
   );
 }

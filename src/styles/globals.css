@@ -12,8 +12,8 @@
    ============================================================ */
 @theme {
   /* Font families */
-  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --font-display: 'Cormorant Garamond', 'Iowan Old Style', Georgia, serif;
+  --font-sans: 'Inter', 'Noto Sans Arabic', 'Noto Sans Devanagari', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-display: 'Cormorant Garamond', 'Noto Naskh Arabic', 'Iowan Old Style', Georgia, serif;
   /* Mono ships no webfont — the only consumer is the ⌘K hint in the sidebar.
      This stack is exactly what the browser fell back to before; the point is
      that we stop declaring 'JetBrains Mono', a family no page ever downloaded. */
@@ -959,6 +959,39 @@ select.input {
 body.nav-open .ai-fab,
 body.nav-open [data-feedback-widget] {
   display: none !important;
+}
+/* On the browse pages the FAB otherwise sits on the bottom-right
+   profile card's corner (Syed's live audit, 2026-11-29). MainLayout
+   tags <body> with route-profiles there; the FAB lifts clear of the
+   grid (the page's own bottom padding does the rest). */
+body.route-profiles .ai-fab {
+  bottom: 5.5rem;
+}
+
+/* Filter multi-select chips (Profiles filter panel): a real pill
+   toggle — bordered at rest, primary on hover, filled when selected.
+   The old buttons borrowed btn-ghost, whose transparent border made
+   the options read as plain text (Syed's live audit, 2026-11-29). */
+.filter-chip {
+  padding: 0.3rem 0.65rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1.35;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-ink-secondary);
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+}
+.filter-chip:hover {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+.filter-chip[aria-pressed="true"] {
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  color: #fff;
 }
 /* Curated feed photo: full 3:4 on desktop, shorter on phones so the name
    and actions sit above the fold (2026-11-09, P0 batch). */
@@ -3634,19 +3667,21 @@ button, a, input, select, textarea {
 }
 
 /* ============================================================
-   HEADER CTA — reference gradient pill. With the warm editorial
-   palette now global, this styling applies site-wide.
+   HEADER CTA — solid deep emerald pill. The old dark-to-gold
+   gradient put white text over a light olive-gold right edge and
+   failed contrast (Syed's live audit, 2026-11-29); a solid fill
+   keeps white text crisp at every width.
    ============================================================ */
 .landing-cta-header {
-  background: linear-gradient(135deg, #1a1714, #2c433e 52%, #b98334);
+  background: #0f3d2e;
   border-color: transparent;
   border-radius: 999px;
-  box-shadow: 0 14px 30px rgba(33, 27, 23, 0.22);
+  box-shadow: 0 14px 30px rgba(15, 61, 46, 0.28);
   font-weight: 700;
   overflow: hidden;
 }
 .landing-cta-header:hover {
-  background: linear-gradient(135deg, #241f1a, #33524a 52%, #c8933f);
+  background: #14503a;
   border-color: transparent;
 }
 /* ── Home scaffolding ── */

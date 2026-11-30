@@ -268,7 +268,12 @@ async function fetchSiteStats() {
       const d = await res.json();
       const browsable = Number(d.browsable ?? d.members ?? 0);
       if (!Number.isFinite(browsable) || browsable <= 0) return null;
-      return { members: browsable, cities: Number(d.cities ?? 0) };
+      return {
+        members: browsable,
+        cities: Number(d.cities ?? 0),
+        verified: Number(d.verified ?? 0),
+        topCities: Array.isArray(d.topCities) ? d.topCities : [],
+      };
     } finally {
       clearTimeout(timer);
     }
@@ -793,6 +798,23 @@ async function buildRouteHtml(route, meta, baseHtml) {
       nodes.length === 1 ? nodes[0] : { '@graph': nodes },
     )}</script>`,
   );
+
+  // Boot stats for the homepage (2026-11-29, Syed's live audit): the hero
+  // float card and the featured line used to wait on the stats fetch and
+  // flash "Members / and growing" meanwhile. The counts already fetched
+  // above for the SEO copy ride along as window.__SR_STATS__; useStats
+  // takes them as SWR fallbackData and revalidates live after boot, so
+  // the first paint shows the real count and it cannot stay stale.
+  if (route === '/' && SITE_STATS) {
+    const boot = JSON.stringify({
+      browsable: SITE_STATS.members,
+      members: SITE_STATS.members,
+      cities: SITE_STATS.cities,
+      verified: SITE_STATS.verified ?? 0,
+      topCities: SITE_STATS.topCities ?? [],
+    }).replace(/<\//g, '<\\/');
+    html = html.replace('</head>', `    <script>window.__SR_STATS__=${boot}</script>\n  </head>`);
+  }
 
   // Swap the body wholesale: the homepage's own shell is discarded, so the
   // served document contains ONLY this route's content. That is the whole point.
