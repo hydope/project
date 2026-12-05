@@ -237,9 +237,32 @@ function socialStoreThumbnail(array $file): string
     return $rel;
 }
 
-/** Next free hourly slot (UTC) for autopilot-fed content, honouring caps. */
-function socialNextAutopilotSlot(): string
+/**
+ * Next free hourly slot (UTC) for autopilot-fed content, honouring caps.
+ *
+ * Platform ladders: when $platforms is given, a slot only counts as
+ * taken when a post already sitting there targets one of the SAME
+ * platforms. YouTube-only posts (the daily top-6 reposts) therefore
+ * run on their own ladder and never consume Facebook/Instagram hours,
+ * and FB/IG posts never wait behind them — each family gets its full
+ * set of hourly slots per day. With no $platforms, the legacy shared
+ * ladder applies (any autopilot post takes the slot).
+ */
+function socialNextAutopilotSlot(array $platforms = []): string
 {
+    $takenSql = "SELECT 1 FROM social_posts WHERE source IN ('autopilot','autopilot_reel') AND scheduled_at = ? AND status IN ('scheduled','publishing') LIMIT 1";
+    $takenParams = [];
+    if ($platforms !== []) {
+        $in = implode(',', array_fill(0, count($platforms), '?'));
+        $takenSql = "SELECT 1 FROM social_posts p WHERE p.source IN ('autopilot','autopilot_reel') AND p.scheduled_at = ? AND p.status IN ('scheduled','publishing')
+                     AND EXISTS (SELECT 1 FROM social_post_targets t WHERE t.post_id = p.id AND t.platform IN ($in)) LIMIT 1";
+        $takenParams = array_values($platforms);
+    }
+    $slotTaken = static function (string $slot) use ($takenSql, $takenParams): bool {
+        $stmt = db()->prepare($takenSql);
+        $stmt->execute(array_merge([$slot], $takenParams));
+        return (bool)$stmt->fetch();
+    };
     // Settings slot times (UTC 'HH:MM') when the panel defines them:
     // the next free configured slot wins over the hourly ladder.
     if (function_exists('socialSchedulerSettings') && function_exists('socialNextSlotTs')) {
@@ -248,9 +271,7 @@ function socialNextAutopilotSlot(): string
             $ts = socialNextSlotTs(time(), $times);
             for ($i = 0; $i < 16 && $ts !== null; $i++) {
                 $slot = gmdate('Y-m-d H:i:s', $ts);
-                $stmt = db()->prepare("SELECT 1 FROM social_posts WHERE source IN ('autopilot','autopilot_reel') AND scheduled_at = ? AND status IN ('scheduled','publishing') LIMIT 1");
-                $stmt->execute([$slot]);
-                if (!$stmt->fetch()) return $slot;
+                if (!$slotTaken($slot)) return $slot;
                 $ts = socialNextSlotTs($ts, $times);
             }
         }
@@ -258,9 +279,7 @@ function socialNextAutopilotSlot(): string
     $ts = (int)(floor(time() / 3600) * 3600) + 3600;
     for ($i = 0; $i < 48; $i++) {
         $slot = gmdate('Y-m-d H:i:s', $ts + $i * 3600);
-        $stmt = db()->prepare("SELECT 1 FROM social_posts WHERE source IN ('autopilot','autopilot_reel') AND scheduled_at = ? AND status IN ('scheduled','publishing') LIMIT 1");
-        $stmt->execute([$slot]);
-        if (!$stmt->fetch()) return $slot;
+        if (!$slotTaken($slot)) return $slot;
     }
     return gmdate('Y-m-d H:i:s', $ts + 48 * 3600);
 }
@@ -1240,7 +1259,11 @@ function routeSocialIngest(): void
         if ($ts === false) json(['error' => 'scheduledAt is not a valid date/time'], 400);
         $slot = gmdate('Y-m-d H:i:s', $ts);
     } else {
-        $slot = socialNextAutopilotSlot();
+        // Slot ladder follows the platforms this post will target: a
+        // platform-restricted ingest uses its own list; a fresh ingest
+        // targets Facebook/Instagram only (YouTube is reserved for the
+        // top-6 rule below), so YouTube-only posts never eat its hours.
+        $slot = socialNextAutopilotSlot($onlyPlatforms ?? ['facebook', 'instagram']);
     }
 
     // Optional per-post first comment (the story loop's contrarian
