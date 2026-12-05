@@ -53,8 +53,8 @@ export default function HeroSearch() {
         <label className="block">
           <span className="sr-only">Looking for</span>
           <select value={gender} onChange={(e) => setGender(e.target.value)} className="input w-full" style={selectStyle}>
-            <option value="Female">A bride</option>
-            <option value="Male">A groom</option>
+            <option value="Female">Female</option>
+            <option value="Male">Male</option>
           </select>
         </label>
         <label className="block">
