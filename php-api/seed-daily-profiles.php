@@ -3,7 +3,9 @@
  * Daily Profile Seeder for ShiaRishta
  *
  * Creates 5 new member profiles every day (4 female, 1 male) with
- * realistic Shia names, cities, and complete profile data.
+ * realistic Shia names, cities, and complete profile data. Cities are
+ * chosen by need from a 148-city world Shia pool: empty cities first,
+ * and each city is kept gender-balanced (2026-12-05).
  *
  * Run via: php seed-daily-profiles.php
  * Or via GitHub Actions cron (see .github/workflows/daily-profiles.yml)
@@ -50,19 +52,165 @@ $MALE_SURNAMES = [
   'Jafri', 'Abidi', 'Mehdi', 'Hasnain', 'Askari', 'Taqvi', 'Mirza', 'Baig',
 ];
 
-$CITIES_INDO_PAK = [
-  ['Karachi', 'Pakistan'], ['Lahore', 'Pakistan'], ['Islamabad', 'Pakistan'],
-  ['Hyderabad', 'India'], ['Mumbai', 'India'], ['Delhi', 'India'],
-  ['Lucknow', 'India'], ['Bangalore', 'India'], ['Chennai', 'India'],
+// World Shia city pool (2026-12-05, Syed's order: cover most Shia cities
+// in the world, balanced). Source: the site's curated location list
+// (src/data/locationSeo.js CITIES — the same list the /city pages are
+// built from) plus the legacy diaspora cities the old pools carried
+// (Dallas, Los Angeles, Atlanta, Seattle, Dearborn, Washington DC).
+// Region tag: 'ip' = India/Pakistan, 'ab' = abroad/Gulf — the 60/40
+// regional split (Syed's rule, 2026-10-10) is applied per gender in the
+// slot plan below. Selection is need-based, not random: see the batch
+// plan in main. Regenerate this array if the curated list grows.
+$CITIES_WORLD = [
+  ["Karachi", "Pakistan", "ip"],
+  ["Lahore", "Pakistan", "ip"],
+  ["Sargodha", "Pakistan", "ip"],
+  ["Islamabad", "Pakistan", "ip"],
+  ["Rawalpindi", "Pakistan", "ip"],
+  ["Dubai", "UAE", "ab"],
+  ["London", "United Kingdom", "ab"],
+  ["Toronto", "Canada", "ab"],
+  ["Chicago", "USA", "ab"],
+  ["Houston", "USA", "ab"],
+  ["New York", "USA", "ab"],
+  ["Silver Spring", "USA", "ab"],
+  ["Detroit", "USA", "ab"],
+  ["Tehran", "Iran", "ab"],
+  ["Qom", "Iran", "ab"],
+  ["Mashhad", "Iran", "ab"],
+  ["Isfahan", "Iran", "ab"],
+  ["Shiraz", "Iran", "ab"],
+  ["Tabriz", "Iran", "ab"],
+  ["Karaj", "Iran", "ab"],
+  ["Yazd", "Iran", "ab"],
+  ["Ahvaz", "Iran", "ab"],
+  ["Kerman", "Iran", "ab"],
+  ["Najaf", "Iraq", "ab"],
+  ["Karbala", "Iraq", "ab"],
+  ["Baghdad", "Iraq", "ab"],
+  ["Basra", "Iraq", "ab"],
+  ["Kufa", "Iraq", "ab"],
+  ["Hillah", "Iraq", "ab"],
+  ["Kirkuk", "Iraq", "ab"],
+  ["Multan", "Pakistan", "ip"],
+  ["Faisalabad", "Pakistan", "ip"],
+  ["Hyderabad", "Pakistan", "ip"],
+  ["Quetta", "Pakistan", "ip"],
+  ["Peshawar", "Pakistan", "ip"],
+  ["Gilgit", "Pakistan", "ip"],
+  ["Skardu", "Pakistan", "ip"],
+  ["Sialkot", "Pakistan", "ip"],
+  ["Gujranwala", "Pakistan", "ip"],
+  ["Jhang", "Pakistan", "ip"],
+  ["Parachinar", "Pakistan", "ip"],
+  ["Lucknow", "India", "ip"],
+  ["Hyderabad", "India", "ip"],
+  ["Mumbai", "India", "ip"],
+  ["Delhi", "India", "ip"],
+  ["Srinagar", "India", "ip"],
+  ["Kargil", "India", "ip"],
+  ["Chennai", "India", "ip"],
+  ["Bangalore", "India", "ip"],
+  ["Kolkata", "India", "ip"],
+  ["Patna", "India", "ip"],
+  ["Amroha", "India", "ip"],
+  ["Bhopal", "India", "ip"],
+  ["Manama", "Bahrain", "ab"],
+  ["Sitra", "Bahrain", "ab"],
+  ["Muharraq", "Bahrain", "ab"],
+  ["Beirut", "Lebanon", "ab"],
+  ["Baalbek", "Lebanon", "ab"],
+  ["Tyre", "Lebanon", "ab"],
+  ["Nabatiyeh", "Lebanon", "ab"],
+  ["Baku", "Azerbaijan", "ab"],
+  ["Ganja", "Azerbaijan", "ab"],
+  ["Sanaa", "Yemen", "ab"],
+  ["Saada", "Yemen", "ab"],
+  ["Qatif", "Saudi Arabia", "ab"],
+  ["Al-Ahsa", "Saudi Arabia", "ab"],
+  ["Dammam", "Saudi Arabia", "ab"],
+  ["Medina", "Saudi Arabia", "ab"],
+  ["Kuwait City", "Kuwait", "ab"],
+  ["Salmiya", "Kuwait", "ab"],
+  ["Abu Dhabi", "UAE", "ab"],
+  ["Sharjah", "UAE", "ab"],
+  ["Doha", "Qatar", "ab"],
+  ["Muscat", "Oman", "ab"],
+  ["Damascus", "Syria", "ab"],
+  ["Aleppo", "Syria", "ab"],
+  ["Istanbul", "Turkey", "ab"],
+  ["Ankara", "Turkey", "ab"],
+  ["Izmir", "Turkey", "ab"],
+  ["Kabul", "Afghanistan", "ab"],
+  ["Herat", "Afghanistan", "ab"],
+  ["Mazar-i-Sharif", "Afghanistan", "ab"],
+  ["Boston", "USA", "ab"],
+  ["San Francisco", "USA", "ab"],
+  ["Miami", "USA", "ab"],
+  ["Philadelphia", "USA", "ab"],
+  ["Minneapolis", "USA", "ab"],
+  ["Denver", "USA", "ab"],
+  ["Phoenix", "USA", "ab"],
+  ["San Diego", "USA", "ab"],
+  ["Sacramento", "USA", "ab"],
+  ["Portland", "USA", "ab"],
+  ["Austin", "USA", "ab"],
+  ["San Antonio", "USA", "ab"],
+  ["Baltimore", "USA", "ab"],
+  ["Columbus", "USA", "ab"],
+  ["Birmingham", "United Kingdom", "ab"],
+  ["Manchester", "United Kingdom", "ab"],
+  ["Bradford", "United Kingdom", "ab"],
+  ["Leicester", "United Kingdom", "ab"],
+  ["Glasgow", "United Kingdom", "ab"],
+  ["Leeds", "United Kingdom", "ab"],
+  ["Luton", "United Kingdom", "ab"],
+  ["Sheffield", "United Kingdom", "ab"],
+  ["Coventry", "United Kingdom", "ab"],
+  ["Vancouver", "Canada", "ab"],
+  ["Montreal", "Canada", "ab"],
+  ["Ottawa", "Canada", "ab"],
+  ["Calgary", "Canada", "ab"],
+  ["Edmonton", "Canada", "ab"],
+  ["Mississauga", "Canada", "ab"],
+  ["Hamilton", "Canada", "ab"],
+  ["Sydney", "Australia", "ab"],
+  ["Melbourne", "Australia", "ab"],
+  ["Perth", "Australia", "ab"],
+  ["Brisbane", "Australia", "ab"],
+  ["Adelaide", "Australia", "ab"],
+  ["Berlin", "Germany", "ab"],
+  ["Hamburg", "Germany", "ab"],
+  ["Munich", "Germany", "ab"],
+  ["Frankfurt", "Germany", "ab"],
+  ["Cologne", "Germany", "ab"],
+  ["Paris", "France", "ab"],
+  ["Lyon", "France", "ab"],
+  ["Marseille", "France", "ab"],
+  ["Stockholm", "Sweden", "ab"],
+  ["Gothenburg", "Sweden", "ab"],
+  ["Amsterdam", "Netherlands", "ab"],
+  ["The Hague", "Netherlands", "ab"],
+  ["Vienna", "Austria", "ab"],
+  ["Zurich", "Switzerland", "ab"],
+  ["Oslo", "Norway", "ab"],
+  ["Copenhagen", "Denmark", "ab"],
+  ["Madrid", "Spain", "ab"],
+  ["Rome", "Italy", "ab"],
+  ["Dar es Salaam", "Tanzania", "ab"],
+  ["Nairobi", "Kenya", "ab"],
+  ["Johannesburg", "South Africa", "ab"],
+  ["Auckland", "New Zealand", "ab"],
+  ["Singapore", "Singapore", "ab"],
+  ["Kuala Lumpur", "Malaysia", "ab"],
+  ["Jakarta", "Indonesia", "ab"],
+  ["Washington DC", "USA", "ab"],
+  ["Dallas", "USA", "ab"],
+  ["Los Angeles", "USA", "ab"],
+  ["Atlanta", "USA", "ab"],
+  ["Seattle", "USA", "ab"],
+  ["Dearborn", "USA", "ab"],
 ];
-$CITIES_ABROAD = [
-  ['Baltimore', 'USA'], ['Chicago', 'USA'], ['Houston', 'USA'], ['New York', 'USA'],
-  ['Dallas', 'USA'], ['Los Angeles', 'USA'], ['Atlanta', 'USA'], ['Seattle', 'USA'],
-  ['Dearborn', 'USA'], ['Washington DC', 'USA'], ['Silver Spring', 'USA'], ['London', 'UK'],
-  ['Toronto', 'Canada'], ['Dubai', 'UAE'], ['Abu Dhabi', 'UAE'], ['Doha', 'Qatar'],
-  ['Sydney', 'Australia'],
-];
-// 60% India/Pakistan, 40% abroad/Gulf — per Syed's rule (2026-10-10).
 
 $PROFESSIONS_FEMALE = [
   'Doctor', 'Teacher', 'Software Engineer', 'Nurse', 'Pharmacist', 'Accountant',
@@ -151,8 +299,66 @@ try {
   $batchFirstNames = [];
   $batchCities = [];
 
-  // 60% India/Pakistan, 40% abroad/Gulf — unique city per profile in a batch.
-  $indoPakCount = (int)round($toCreate * 0.6);
+  // Coverage + balance plan (2026-12-05, Syed's order). The old logic
+  // picked a RANDOM city from 26, so after months of runs the shelf had
+  // piled into a few cities and some were single-gender by chance —
+  // Lucknow had 14 seeded women and zero men. Selection is now driven by
+  // what each city actually lacks:
+  //   - per (city, gender): the city with the FEWEST seeded profiles of
+  //     the slot's gender wins (ties: fewest total, then random), so
+  //     empty cities fill first (coverage) and one-sided cities balance.
+  //   - regions: female slots keep the 60/40 India-Pakistan/abroad split
+  //     (Syed's rule, 2026-10-10) by day position, exactly as before.
+  //     The male slot is the exception: under the old position rule it
+  //     ALWAYS landed abroad, which is precisely how Indo-Pak cities
+  //     ended up with zero seeded men. It now goes to whichever region
+  //     currently has fewer seeded men in total, so the starved region
+  //     catches up and the two seesaw near balance from then on.
+  //   - unique city per batch, as before.
+  $cityGender = [];
+  $cityTotal = [];
+  $cstmt = $db->query("SELECT city, gender, COUNT(*) AS n FROM profiles WHERE is_seeded = 1 GROUP BY city, gender");
+  foreach ($cstmt->fetchAll(PDO::FETCH_ASSOC) as $r) {
+    $cityGender[$r['city']][$r['gender']] = (int)$r['n'];
+    $cityTotal[$r['city']] = ($cityTotal[$r['city']] ?? 0) + (int)$r['n'];
+  }
+  $regionOf = [];
+  foreach ($CITIES_WORLD as $c) $regionOf[$c[0]] = $c[2];
+  $regionMale = ['ip' => 0, 'ab' => 0];
+  foreach ($cityGender as $cityName => $g) {
+    if (isset($regionOf[$cityName]) && isset($g['male'])) {
+      $regionMale[$regionOf[$cityName]] += $g['male'];
+    }
+  }
+  $ipSlots = (int)round($targetTotal * 0.6);
+  $slotRegion = function (bool $isFemale, int $posInDay) use ($ipSlots, $regionMale): string {
+    if (!$isFemale) {
+      return $regionMale['ip'] <= $regionMale['ab'] ? 'ip' : 'ab';
+    }
+    return $posInDay < $ipSlots ? 'ip' : 'ab';
+  };
+  $pickCity = function (string $region, string $gender) use ($CITIES_WORLD, &$cityGender, &$cityTotal, &$batchCities, &$regionMale): ?array {
+    $best = null;
+    $bestKey = null;
+    $ties = [];
+    foreach ($CITIES_WORLD as $c) {
+      if ($c[2] !== $region || isset($batchCities[$c[0]])) continue;
+      $key = [$cityGender[$c[0]][$gender] ?? 0, $cityTotal[$c[0]] ?? 0];
+      if ($bestKey === null || $key[0] < $bestKey[0] || ($key[0] === $bestKey[0] && $key[1] < $bestKey[1])) {
+        $bestKey = $key;
+        $ties = [$c];
+      } elseif ($key === $bestKey) {
+        $ties[] = $c;
+      }
+    }
+    if (!$ties) return null;
+    $best = $ties[array_rand($ties)];
+    $batchCities[$best[0]] = true;
+    $cityGender[$best[0]][$gender] = ($cityGender[$best[0]][$gender] ?? 0) + 1;
+    $cityTotal[$best[0]] = ($cityTotal[$best[0]] ?? 0) + 1;
+    if ($gender === 'male') $regionMale[$best[2]]++;
+    return $best;
+  };
 
   for ($i = $existing; $i < $targetTotal; $i++) {
     $isFemale = $i < $targetFemale; // First N are female, rest are male
@@ -194,16 +400,12 @@ try {
     $displayName = "{$firstName} {$lastName}";
     $email = "seeded-{$date}-{$i}@shiarishta.com";
     $userId = uuid();
-    // 60/40 split: first $indoPakCount profiles of the batch get India/Pakistan
-    // cities, the rest get abroad/Gulf. Unique city per batch — no repeats.
-    $pool = ($i - $existing) < $indoPakCount ? $CITIES_INDO_PAK : $CITIES_ABROAD;
-    $city = null;
-    for ($t = 0; $t < 50; $t++) {
-      $c = pick($pool);
-      if (!isset($batchCities[$c[0]])) { $city = $c; break; }
-    }
-    if ($city === null) $city = pick($pool); // pool exhausted, allow repeat
-    $batchCities[$city[0]] = true;
+    // Need-based city for this slot (see the plan above): the region
+    // comes from the slot, the city from what that region's cities lack
+    // for this gender. Fallbacks keep the run alive if a region's pool
+    // is ever exhausted inside one batch.
+    $region = $slotRegion($isFemale, $i);
+    $city = $pickCity($region, $gender) ?? $pickCity($region === 'ip' ? 'ab' : 'ip', $gender) ?? pick($CITIES_WORLD);
     $age = rand(22, 35);
 
     // Create user
