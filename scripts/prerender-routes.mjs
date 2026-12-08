@@ -174,6 +174,15 @@ async function fetchDynamicLocations() {
   // noindex decision for zero-profile pages is made from these, never
   // from the stale committed snapshot, when the fetch succeeds.
   const liveCounts = { cities: new Map(), countries: new Map() };
+  // Every page of the sweep carries a unique srbuild token (2026-12-07):
+  // the API's guest cache keys on the full query string, so without it a
+  // sweep can mix cached pages from different moments and silently drop
+  // the newest profiles — 13 freshly seeded cities counted as zero and
+  // their pages shipped noindex. expectedTotal cross-checks the sweep
+  // against the API's own envelope count.
+  const sweepBust = Date.now();
+  let rowsFetched = 0;
+  let expectedTotal = null;
   try {
     let offset = 0;
     const limit = 100;
@@ -182,7 +191,7 @@ async function fetchDynamicLocations() {
       const timer = setTimeout(() => ctrl.abort(), 20000);
       let res;
       try {
-        res = await fetch(`${DYNAMIC_API}?paged=1&limit=${limit}&offset=${offset}`, {
+        res = await fetch(`${DYNAMIC_API}?paged=1&limit=${limit}&offset=${offset}&srbuild=${sweepBust}`, {
           headers: { Accept: 'application/json' },
           signal: ctrl.signal,
         });
@@ -191,7 +200,9 @@ async function fetchDynamicLocations() {
       }
       if (!res.ok) throw new Error(`${DYNAMIC_API} returned ${res.status}`);
       const data = await res.json();
+      if (expectedTotal === null && data && typeof data.total === 'number') expectedTotal = data.total;
       const rows = Array.isArray(data) ? data : (data.rows || []);
+      rowsFetched += rows.length;
       for (const p of rows) {
         const cityCountSlug = slugifyLocation(String(p.city || '').trim());
         if (cityCountSlug) {
@@ -229,6 +240,9 @@ async function fetchDynamicLocations() {
       const hasMore = !Array.isArray(data) && data.hasMore;
       if (!hasMore || rows.length === 0) break;
       offset += rows.length;
+    }
+    if (expectedTotal !== null && rowsFetched < expectedTotal) {
+      console.warn(`dynamic locations: roster sweep fetched ${rowsFetched}/${expectedTotal} profiles — location counts may understate new cities this build.`);
     }
   } catch (err) {
     console.warn(`dynamic locations: live API fetch failed (${err.message}) — prerendering curated locations only.`);
@@ -285,7 +299,7 @@ const SITE_STATS = await fetchSiteStats();
 
 const ALL = {
   ...ROUTE_SEO,
-  ...tagLandingSeo(),
+  ...tagLandingSeo(DYNAMIC_LOCATIONS.liveCounts),
   ...landingRouteSeo(LANDING_PAGE_META),
   ...locationRouteSeo(ALL_LOCATIONS),
   ...dynamicLocationRouteSeo(DYNAMIC_LOCATIONS),

@@ -460,19 +460,35 @@ export const TAG_LANDING_COUNT = TAG_PLACES.length * TAG_DEFS.length;
 // ── Prerender SEO: same shape as landingRouteSeo() output ───────────────────
 // Used by scripts/prerender-routes.mjs so every generated page gets a unique
 // title, description, H1, and body copy in its static HTML.
-export function tagLandingSeo() {
+export function tagLandingSeo(liveCounts = null) {
   const pages = buildTagLandingPages();
   const out = {};
   for (const [slug, page] of Object.entries(pages)) {
+    const sections = [
+      ...page.intro.slice(1).map(p => ({ h2: page.h1, p: [p] })),
+      ...page.sections.map(s => ({ h2: s.h2, p: s.body })),
+    ];
+    // Live member count for the place (2026-12-07): the same roster
+    // counts the location pages use, baked into the served copy so each
+    // place's page carries a real, current fact about its community
+    // instead of only a template with the place name swapped in.
+    const found = liveCounts ? placeForTagSlug(slug) : null;
+    const place = found?.place;
+    if (place) {
+      const n = (place.type === 'city' ? liveCounts.cities : liveCounts.countries).get(place.slug) || 0;
+      if (n > 0) {
+        sections.splice(1, 0, {
+          h2: `Shia members ${inPhrase(place)}`,
+          p: [`There are currently ${n} Shia ${n === 1 ? 'member' : 'members'} ${inPhrase(place)} on Shia Rishta, and every public profile is free to browse — no account is needed to view them. The community grows week by week, so check back if the right person is not here yet.`],
+        });
+      }
+    }
     out['/' + slug] = {
       title: page.title,
       desc: page.desc,
       h1: page.h1,
       lede: page.intro[0] || page.desc,
-      sections: [
-        ...page.intro.slice(1).map(p => ({ h2: page.h1, p: [p] })),
-        ...page.sections.map(s => ({ h2: s.h2, p: s.body })),
-      ],
+      sections,
       faq: page.faqs.map(f => ({ q: f.q, a: f.a })),
     };
   }

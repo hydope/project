@@ -286,6 +286,22 @@ function sitemapXml(): void
         ];
     }
 
+    // Alignment guard (2026-12-07): never list a city/country page whose
+    // served document says noindex. The prerender bakes robots from a
+    // build-time roster snapshot while this sitemap reads the live DB,
+    // so a freshly seeded city could be listed here while its page told
+    // Google not to index it. The prerendered file sits next to this API
+    // on the same host (../../city/<slug>/index.html); when it cannot be
+    // read, the URL is kept — absence of proof is not proof of noindex.
+    $urls = array_values(array_filter($urls, static function (array $u): bool {
+        if (!preg_match('#/(city|country)/([^/]+)/?$#', (string)$u['loc'], $m)) return true;
+        $file = __DIR__ . '/../../' . $m[1] . '/' . rawurldecode($m[2]) . '/index.html';
+        $head = @file_get_contents($file, false, null, 0, 8192);
+        if ($head === false) return true;
+        if (!preg_match('/<meta[^>]+name="robots"[^>]*>/i', $head, $mm)) return true;
+        return strpos($mm[0], 'noindex') === false;
+    }));
+
     $xml = '<?xml version="1.0" encoding="UTF-8"?>' . "\n";
     $xml .= '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"'
         . ' xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">' . "\n";
