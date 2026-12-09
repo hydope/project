@@ -171,6 +171,13 @@ export default function AdminAnalytics() {
   }, [load]);
 
   const headline = data?.headline || {};
+  // Headline cards follow the selected range (2026-12-09): '24h' keeps
+  // the today view; every other range reads the API's rangeTotals,
+  // which sum the same series the charts draw.
+  const rt = data?.rangeTotals || {};
+  const ranged = range !== '24h';
+  const rangeLabel = { '7d': '7 days', '30d': '30 days', '90d': '90 days', all: 'all time', custom: 'custom range' }[range] || '';
+  const signupsPerDay = rt.days > 0 && rt.signups != null ? (rt.signups / rt.days) : 0;
   const insight = data?.insight || '';
   const steps = data?.funnel?.steps || [];
   const engagement = data?.engagement || {};
@@ -250,23 +257,27 @@ export default function AdminAnalytics() {
           </section>
         )}
 
-        {/* Headline strip — today at a glance (New York day) */}
+        {/* Headline strip — today for '24h', range totals otherwise */}
         <section className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 mb-6">
-          <HeadlineCard label="Joined today" Icon={UserPlus} loading={loading}
-            value={headline.signupsToday}
-            sub={`of ${headline.signupTarget ?? 10} target · yesterday ${headline.signupsYesterday ?? 0}`} />
+          <HeadlineCard label={ranged ? `Joined · ${rangeLabel}` : 'Joined today'} Icon={UserPlus} loading={loading}
+            value={ranged ? rt.signups : headline.signupsToday}
+            sub={ranged
+              ? `≈ ${signupsPerDay.toFixed(1)}/day · target ${headline.signupTarget ?? 10}/day`
+              : `of ${headline.signupTarget ?? 10} target · yesterday ${headline.signupsYesterday ?? 0}`} />
           <HeadlineCard label="Real members" Icon={Users} loading={loading}
             value={headline.realMembers}
             sub="people, not profiles" />
-          <HeadlineCard label="Visitors today" Icon={Eye} loading={loading}
-            value={headline.visitorsToday}
-            sub={`${(headline.pageviewsToday ?? 0).toLocaleString()} pageviews today`} />
-          <HeadlineCard label="Interests today" Icon={TrendingUp} loading={loading}
-            value={headline.interestsToday}
-            sub="sent by members today" />
-          <HeadlineCard label="Messages today" Icon={MessageCircle} loading={loading}
-            value={headline.messagesToday}
-            sub="sent today" />
+          <HeadlineCard label={ranged ? `Visitors · ${rangeLabel}` : 'Visitors today'} Icon={Eye} loading={loading}
+            value={ranged ? rt.visitors : headline.visitorsToday}
+            sub={ranged
+              ? `${(rt.pageviews ?? 0).toLocaleString()} pageviews`
+              : `${(headline.pageviewsToday ?? 0).toLocaleString()} pageviews today`} />
+          <HeadlineCard label={ranged ? `Interests · ${rangeLabel}` : 'Interests today'} Icon={TrendingUp} loading={loading}
+            value={ranged ? rt.interests : headline.interestsToday}
+            sub={ranged ? 'sent by members' : 'sent by members today'} />
+          <HeadlineCard label={ranged ? `Messages · ${rangeLabel}` : 'Messages today'} Icon={MessageCircle} loading={loading}
+            value={ranged ? rt.messages : headline.messagesToday}
+            sub={ranged ? 'sent' : 'sent today'} />
         </section>
 
         {/* Guest leads — visitors who left an email instead of registering */}

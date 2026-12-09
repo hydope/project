@@ -976,8 +976,12 @@ function adminAnalytics(): void
     $interestsTotal = $count('SELECT COUNT(*) AS n FROM interests i WHERE ' . $partnerReal('i.from_user_id') . ' AND ' . $partnerReal('i.to_user_id'));
     $mutualPairs = $count('SELECT COUNT(*) AS n FROM interests i1 JOIN interests i2 ON i2.from_user_id = i1.to_user_id AND i2.to_user_id = i1.from_user_id WHERE i1.from_user_id < i1.to_user_id AND ' . $partnerReal('i1.from_user_id') . ' AND ' . $partnerReal('i1.to_user_id'));
     $conversationsTotal = $count('SELECT COUNT(*) AS n FROM conversations c WHERE ' . $partnerReal('c.user_a') . ' AND ' . $partnerReal('c.user_b'));
-    $messages7d = $count('SELECT COUNT(*) AS n FROM messages WHERE created_at >= DATE_SUB(?, INTERVAL 7 DAY)', [$nowUtc]);
-    $messages30d = $count('SELECT COUNT(*) AS n FROM messages WHERE created_at >= DATE_SUB(?, INTERVAL 30 DAY)', [$nowUtc]);
+    // Messages count only inside real↔real conversations, like every
+    // other counter in this block (2026-12-09): the raw messages table
+    // also holds test, seeded and admin threads, which made this card
+    // read "1 message (30 days)" next to "0 conversations started".
+    $messages7d = $count('SELECT COUNT(*) AS n FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE m.created_at >= DATE_SUB(?, INTERVAL 7 DAY) AND ' . $partnerReal('c.user_a') . ' AND ' . $partnerReal('c.user_b'), [$nowUtc]);
+    $messages30d = $count('SELECT COUNT(*) AS n FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE m.created_at >= DATE_SUB(?, INTERVAL 30 DAY) AND ' . $partnerReal('c.user_a') . ' AND ' . $partnerReal('c.user_b'), [$nowUtc]);
     $active7d = $count("SELECT COUNT(*) AS n FROM users u {$joinP} WHERE {$real} AND u.last_active_at >= DATE_SUB(?, INTERVAL 7 DAY)", [$nowUtc]);
     $active30d = $count("SELECT COUNT(*) AS n FROM users u {$joinP} WHERE {$real} AND u.last_active_at >= DATE_SUB(?, INTERVAL 30 DAY)", [$nowUtc]);
     $dormant = max(0, $realMembers - $active30d);
@@ -1010,7 +1014,15 @@ function adminAnalytics(): void
     // Pick the biggest funnel leak; earliest step wins ties.
     $insight = null;
     $leakTemplates = [
-        'verified' => fn(int $drop, int $base): string => "{$drop} of {$base} people who joined never confirmed their email — they cannot send interests or publish changes until they do.",
+        // What an unconfirmed email actually gates (2026-12-09): since
+        // the 2026-11-30 fix, interests are open unless the admin setting
+        // interest_require_verified is on; messaging is always gated.
+        // Profile edits are gated by DOB confirmation, not email — the
+        // old copy claimed both wrong things and contradicted the
+        // interests counter on the same screen.
+        'verified' => fn(int $drop, int $base): string => siteSettingBool('interest_require_verified', false)
+            ? "{$drop} of {$base} people who joined never confirmed their email — they cannot send interests or message a match until they do."
+            : "{$drop} of {$base} people who joined never confirmed their email — they can send interests and be found, but they cannot message a match until they confirm it.",
         'finished' => fn(int $drop, int $base): string => "Most people who join never finish their profile — {$drop} of {$base} members are missing a city, a bio or what they are looking for, so their profile looks empty and other members pass them by.",
         'visible' => fn(int $drop, int $base): string => "{$drop} members finished their profile but set it to private, so nobody can find them in browse.",
         'sentInterest' => fn(int $drop, int $base): string => "{$drop} members are visible in browse but have never sent a single interest — the profiles are up, but nobody is reaching out.",
@@ -1164,6 +1176,28 @@ function adminAnalytics(): void
         $visitorCounts = [];
     }
 
+    // ── Range totals for the headline strip ──────────────────────────
+    // The headline cards used to be today-only no matter which range
+    // was picked, so the 7/30/90-day views looked like they did nothing
+    // (2026-12-09). These totals sum the SAME bucketed series the
+    // charts draw, over the same window, so a card always equals the
+    // sum of its chart's bars. Visitors are counted distinct across
+    // the whole window (not summed per day, which would double-count
+    // people who visited on more than one day).
+    $interestsWindowCounts = $countsByNyDay(
+        "SELECT i.created_at FROM interests i JOIN users u ON u.id = i.from_user_id {$joinP}
+          WHERE {$real} AND i.created_at >= ? AND i.created_at < ?",
+        [$windowStart, $windowEnd]
+    );
+    $rangeTotals = [
+        'days' => $hourly ? 1 : $days,
+        'signups' => array_sum($realSignupCounts),
+        'visitors' => $count('SELECT COUNT(DISTINCT visitor_hash) AS n FROM pageviews WHERE created_at >= ? AND created_at < ?', [$windowStart, $windowEnd]),
+        'pageviews' => array_sum($pageviewCounts),
+        'interests' => array_sum($interestsWindowCounts),
+        'messages' => array_sum($messageCounts),
+    ];
+
     // ── Acquisition (trailing 30 days) ────────────────────────────────
     // The pre-signup half of the funnel — visitors → register views →
     // register starts → registrations — so the visitor→signup conversion
@@ -1206,6 +1240,7 @@ function adminAnalytics(): void
             'interestsToday' => $interestsToday,
             'messagesToday' => $messagesToday,
         ],
+        'rangeTotals' => $rangeTotals,
         'insight' => $insight,
         'funnel' => [
             'window' => 'All time — everyone who ever joined',
