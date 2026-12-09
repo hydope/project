@@ -2,6 +2,7 @@ import { usePageTitle } from '../lib/usePageTitle';
 import { Link } from 'react-router-dom';
 import Layout from '../layouts/MainLayout';
 import { useAuth } from '../lib/auth/AuthContext';
+import { useDisplaySettings } from '../lib/displaySettings';
 import { api } from '../lib/api/client';
 import { http } from '../lib/api/transport';
 import { useAuthedImage } from '../lib/api/useAuthedImage';
@@ -157,6 +158,14 @@ export default function Dashboard() {
   // (the server owns that rule); both cards hide when their list is empty.
   const [newThisWeek, setNewThisWeek] = useState([]);
   const [firstConnections, setFirstConnections] = useState([]);
+  // Waiting-interests banner (matching batch, 2026-12-09): how many
+  // received interests are still unanswered — the same payload the
+  // Messages Requests view reads. Unanswered = no reciprocal interest
+  // yet (declines delete the row server-side; mutual pairs already in
+  // a conversation are excluded server-side). Panel toggle:
+  // waiting_interests_banner_enabled, default on.
+  const display = useDisplaySettings();
+  const [waitingCount, setWaitingCount] = useState(0);
 
   useEffect(() => {
     // NOTE: the /api prefix is required. Production builds set VITE_API_URL
@@ -165,6 +174,7 @@ export default function Dashboard() {
     // {error: <html>} and the banner rendered "Your profile is% complete"
     // with no number. That exact bug shipped 2026-10-24.
     http.get("/api/users/me/completeness").then(setRecoveryStatus).catch(() => { /* banner hidden on error */ });
+    api.getReceivedInterests().then((rows) => { if (Array.isArray(rows)) setWaitingCount(rows.filter((r) => !r.mutual).length); }).catch(() => { /* banner hidden on error */ });
     http.get("/api/profiles/new-this-week").then((r) => { if (Array.isArray(r)) setNewThisWeek(r); }).catch(() => { /* card hidden on error */ });
     http.get("/api/profiles/first-connections").then((r) => { if (Array.isArray(r)) setFirstConnections(r); }).catch(() => { /* card hidden on error */ });
   }, []);
@@ -209,6 +219,11 @@ export default function Dashboard() {
     else targetGender = seekingGender || oppositeGender;
     return profiles
       .filter(p => String(p.id ?? p.user_id ?? p.uid ?? '') !== me)
+      // Matching batch (2026-12-09): already-contacted members are not
+      // a fresh "top match" — the browse payload carries the viewer's
+      // interest state, so a member they already reached out to drops
+      // out and the slot goes to someone new.
+      .filter(p => !p.interestSent)
       .filter(p => targetGender !== '' && normGender(p.gender) === targetGender)
       .map(p => {
         // Honest score only when the viewer has onboarded; otherwise null.
@@ -327,6 +342,26 @@ export default function Dashboard() {
   return (
     <Layout>
       <main className="max-w-6xl mx-auto px-4 sm:px-6 py-8 sm:py-10">
+        {display.waitingInterestsBanner && waitingCount > 0 && (
+          <div className="mb-6 rounded-xl px-4 py-4 flex flex-col sm:flex-row sm:items-center gap-3" style={{ background: 'var(--color-primary)' }}>
+            <div className="flex-1">
+              <p className="text-sm font-semibold" style={{ color: '#fff' }}>
+                <Heart className="w-4 h-4 inline-block mr-1.5 -mt-0.5" />
+                {waitingCount} {waitingCount === 1 ? 'person is' : 'people are'} waiting for your response
+              </p>
+              <p className="text-xs mt-1" style={{ color: 'rgba(255,255,255,0.85)' }}>
+                They expressed interest in you. Accept to open a conversation — or pass quietly; they are never told.
+              </p>
+            </div>
+            <Link
+              to="/messages"
+              className="shrink-0 px-4 py-2 rounded-lg text-sm font-semibold text-center"
+              style={{ background: '#fff', color: 'var(--color-primary)' }}
+            >
+              Review requests
+            </Link>
+          </div>
+        )}
         {user && user.emailVerified === false && (
           <div className="mb-6 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 flex flex-col sm:flex-row sm:items-center gap-3">
             <p className="text-sm flex-1" style={{ color: 'var(--color-ink)' }}>

@@ -13,7 +13,12 @@ import { http } from './api/transport';
 // make them vanish. The one exception is interestRequireVerified, whose
 // shipped default is FALSE (the 2026-11-30 softened interest gate), so
 // it defaults false here too and only reads true when the server says so.
-const DEFAULTS = { heroSearch: true, trustStrip: true, verifyBanner: true, interestRequireVerified: false };
+// The matching-batch flags (2026-12-09: waiting-interests banner,
+// active-member suggestions, photo nudge) follow the TRUE rule.
+const DEFAULTS = {
+  heroSearch: true, trustStrip: true, verifyBanner: true, interestRequireVerified: false,
+  waitingInterestsBanner: true, activeSuggestions: true, photoNudge: true,
+};
 
 let cache = null;
 let inflight = null;
@@ -29,6 +34,9 @@ function load() {
           trustStrip: d.trustStrip !== false,
           verifyBanner: d.verifyBanner !== false,
           interestRequireVerified: d.interestRequireVerified === true,
+          waitingInterestsBanner: d.waitingInterestsBanner !== false,
+          activeSuggestions: d.activeSuggestions !== false,
+          photoNudge: d.photoNudge !== false,
         };
         return cache;
       })

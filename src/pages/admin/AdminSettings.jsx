@@ -5,7 +5,7 @@ import { http } from '@/lib/api/transport';
 import AiSettingsPanel from './AiSettingsPanel';
 import {
   Settings, Users, Target, Sprout, BookOpen, Zap, Share2,
-  Loader2, CheckCircle2, AlertCircle, ArrowRight, TrendingUp, Heart,
+  Loader2, CheckCircle2, AlertCircle, ArrowRight, TrendingUp, Heart, HeartHandshake,
 } from 'lucide-react';
 
 /**
@@ -137,6 +137,11 @@ export default function AdminSettings() {
         // gate), so it loads with === true, not !== false.
         interestRequireVerified: res?.interestRequireVerified === true,
         interestNudgeEnabled: res?.interestNudgeEnabled !== false,
+        // Matching batch (2026-12-09): all three default ON, so they
+        // load with !== false like the other on-by-default surfaces.
+        waitingInterestsBannerEnabled: res?.waitingInterestsBannerEnabled !== false,
+        activeSuggestionsEnabled: res?.activeSuggestionsEnabled !== false,
+        photoNudgeEnabled: res?.photoNudgeEnabled !== false,
       });
       setUpdatedAt(res?.updatedAt || null);
     } catch (e) {
@@ -269,6 +274,36 @@ export default function AdminSettings() {
                   body="The daily recovery run emails members who received an interest from a real member and never responded — naming who is waiting (day 1, day 3, then weekly) until they respond or pass. Respects each member's own email preferences."
                   checked={s.interestNudgeEnabled}
                   onChange={(v) => set('interestNudgeEnabled', v)}
+                />
+              </div>
+            </Card>
+
+            <Card
+              icon={HeartHandshake}
+              title="Matching"
+              blurb="The 2026-12-09 matching batch: getting real members in front of each other instead of letting interests sit unanswered. Each surface can be switched off here — no code, no deploy."
+              onSave={() => saveCard('matching', ['waitingInterestsBannerEnabled', 'activeSuggestionsEnabled', 'photoNudgeEnabled'])}
+              saving={cs('matching').saving}
+              msg={cs('matching').msg}
+            >
+              <div className="space-y-4">
+                <ToggleField
+                  label="Waiting-interests banner"
+                  body="The dashboard banner that tells a signed-in member how many people are waiting for their response, linking straight to their Requests. Only shows when someone is actually waiting."
+                  checked={s.waitingInterestsBannerEnabled}
+                  onChange={(v) => set('waitingInterestsBannerEnabled', v)}
+                />
+                <ToggleField
+                  label="Active-member suggestions"
+                  body="After a member sends an interest, suggest up to three real members who were active in the last 7 days and have not been contacted yet — and rotate the First Connections / New This Week suggestions toward recently active members so the same few profiles are not always on top. Already-contacted members are excluded from suggestions either way."
+                  checked={s.activeSuggestionsEnabled}
+                  onChange={(v) => set('activeSuggestionsEnabled', v)}
+                />
+                <ToggleField
+                  label="Photo nudge before sending"
+                  body="Once per session, a member with no photo of their own who is about to send an interest is told profiles with a photo get far more responses — with an Add a photo button and a Send anyway button. It never blocks a send."
+                  checked={s.photoNudgeEnabled}
+                  onChange={(v) => set('photoNudgeEnabled', v)}
                 />
               </div>
             </Card>

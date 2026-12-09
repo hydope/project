@@ -181,6 +181,13 @@ function siteSettingsPayload(): array
         // interest-waiting reminder drip are panel-controlled too.
         'interestRequireVerified' => siteSettingBool('interest_require_verified', false),
         'interestNudgeEnabled' => siteSettingBool('interest_nudge_enabled', true),
+        // Matching batch (2026-12-09): the waiting-interests banner, the
+        // active-member suggestions (post-send steering + recommendation
+        // rotation) and the pre-send photo nudge — panel-controlled from
+        // the day they ship, like every other behaviour surface.
+        'waitingInterestsBannerEnabled' => siteSettingBool('waiting_interests_banner_enabled', true),
+        'activeSuggestionsEnabled' => siteSettingBool('active_suggestions_enabled', true),
+        'photoNudgeEnabled' => siteSettingBool('photo_nudge_enabled', true),
     ];
 }
 
@@ -259,6 +266,9 @@ function adminSiteSettingsUpdate(): void
     $boolField('verifyBannerEnabled', 'verify_banner_enabled');
     $boolField('interestRequireVerified', 'interest_require_verified');
     $boolField('interestNudgeEnabled', 'interest_nudge_enabled');
+    $boolField('waitingInterestsBannerEnabled', 'waiting_interests_banner_enabled');
+    $boolField('activeSuggestionsEnabled', 'active_suggestions_enabled');
+    $boolField('photoNudgeEnabled', 'photo_nudge_enabled');
 
     if (!$wrote) {
         je('Nothing to save.', 400);

@@ -1016,6 +1016,22 @@ function recentlyActive(): void
         $v = visibleProfile($row, $viewer);
         if ($v !== null) $out[] = $v;
     }
+    // Matching batch (2026-12-09): signed-in viewers also get their
+    // interest state on each row, attached exactly as the browse list
+    // and First Connections attach it — the post-send "active members"
+    // suggestions filter on it (never suggest someone already
+    // contacted). Signed-in responses are never guest-cached, so this
+    // per-viewer field cannot leak into the shared guest payload.
+    if ($viewer !== null && $out) {
+        $sentStmt = db()->prepare('SELECT to_user_id FROM interests WHERE from_user_id = ?');
+        $sentStmt->execute([(string)$viewer['uid']]);
+        $sentIds = [];
+        foreach ($sentStmt->fetchAll() as $s) { $sentIds[(string)$s['to_user_id']] = true; }
+        foreach ($out as &$v) {
+            $v['interestSent'] = isset($sentIds[(string)($v['id'] ?? '')]);
+        }
+        unset($v);
+    }
     $payload = ['rows' => $out];
     if ($guestCache !== null) guestBrowseCacheStore($guestCache, $payload);
     json($payload);
@@ -1468,13 +1484,24 @@ function profilesNewThisWeek(): void
     $vStmt = db()->prepare('SELECT gender, seeking_gender FROM profiles WHERE user_id = ? LIMIT 1');
     $vStmt->execute([(string)$viewer['uid']]);
     $viewerRow = $vStmt->fetch() ?: null;
+    // Matching batch (2026-12-09): already-contacted members are not a
+    // fresh suggestion — the same exclusions First Connections applies
+    // (the viewer already sent them an interest, or they declined the
+    // viewer). Without them this card kept offering the same few
+    // people the member had already reached out to, and its slots never
+    // freed up for anyone new.
+    $excludeWhere = [
+        'NOT EXISTS (SELECT 1 FROM interests i WHERE i.from_user_id = ? AND i.to_user_id = p.user_id)',
+        'NOT EXISTS (SELECT 1 FROM interest_declines d WHERE d.decliner_id = p.user_id AND d.sender_id = ?)',
+    ];
+    $excludeParams = [(string)$viewer['uid'], (string)$viewer['uid']];
     // Eligibility applies to the whole pool BEFORE the window count,
     // the widening fallback and the slice of 5 — filtering after the
     // slice could leave the card short, and filtering not at all is
     // how a woman was shown another woman here with a Send interest
     // button.
     $rows = recommendationEligibleRows(
-        firstConnectionRows($viewer, ['u.created_at >= (UTC_TIMESTAMP() - INTERVAL 14 DAY)']),
+        firstConnectionRows($viewer, array_merge(['u.created_at >= (UTC_TIMESTAMP() - INTERVAL 14 DAY)'], $excludeWhere), $excludeParams),
         $viewerRow
     );
     if (count($rows) < 3) {
@@ -1482,7 +1509,20 @@ function profilesNewThisWeek(): void
         // alone — widen to the most recent real joiners (the same pool
         // without the date cut), still finished + visible. The card
         // never pads with anyone else.
-        $rows = recommendationEligibleRows(firstConnectionRows($viewer), $viewerRow);
+        $rows = recommendationEligibleRows(firstConnectionRows($viewer, $excludeWhere, $excludeParams), $viewerRow);
+    }
+    // Rotation (admin setting active_suggestions_enabled, default on):
+    // order the eligible pool by most recent activity instead of pure
+    // newest-joiner, so the five slots follow who is actually around
+    // this week rather than freezing on join order. Rows arrive
+    // newest-first and usort is stable, so equal-activity rows keep
+    // that order.
+    if (siteSettingBool('active_suggestions_enabled', true) && count($rows) > 5) {
+        usort($rows, static function (array $a, array $b): int {
+            $ta = strtotime((string)($a['last_active_at'] ?? '')) ?: 0;
+            $tb = strtotime((string)($b['last_active_at'] ?? '')) ?: 0;
+            return $tb <=> $ta;
+        });
     }
     json(firstConnectionViews(array_slice($rows, 0, 5), $viewer));
 }
@@ -1560,17 +1600,36 @@ function profilesFirstConnections(): void
             'row' => $row, 'idx' => $idx, 'score' => $score, 'reasons' => $reasons,
             'open' => $open,
             'rank' => ($score ?? -1) + ($open ? 15 : 0),
+            // Matching batch (2026-12-09): last-activity instant, used
+            // only as a rotation tiebreak below — never as score.
+            'active' => strtotime((string)($row['last_active_at'] ?? '')) ?: 0,
         ];
     }
-    usort($scored, static function (array $a, array $b): int {
+    // Rotation (admin setting active_suggestions_enabled, default on):
+    // with it on, exact ranking ties break toward whoever was active
+    // most recently, and the final list's starting point rotates daily
+    // per viewer (below) — so the same profile does not always lead.
+    // With it off the ordering is exactly the pre-2026-12-09 behaviour.
+    $rotateSuggestions = siteSettingBool('active_suggestions_enabled', true);
+    usort($scored, static function (array $a, array $b) use ($rotateSuggestions): int {
         if ($a['rank'] !== $b['rank']) return $b['rank'] <=> $a['rank'];
         if ($a['open'] !== $b['open']) return $a['open'] ? -1 : 1;
         $sa = $a['score'] ?? -1;
         $sb = $b['score'] ?? -1;
         if ($sa !== $sb) return $sb <=> $sa;
+        if ($rotateSuggestions && $a['active'] !== $b['active']) return $b['active'] <=> $a['active'];
         return $a['idx'] <=> $b['idx'];
     });
     $top = array_slice($scored, 0, 5);
+    if ($rotateSuggestions && count($top) > 1) {
+        // Rotate the day's starting point by a per-viewer, per-day
+        // offset. The SET of five is unchanged — only who leads it
+        // rotates, so attention spreads across the card over the week.
+        $shift = abs((int)crc32((string)$viewer['uid'] . '|' . gmdate('Y-m-d'))) % count($top);
+        if ($shift > 0) {
+            $top = array_merge(array_slice($top, $shift), array_slice($top, 0, $shift));
+        }
+    }
 
     $extraById = [];
     $topRows = [];

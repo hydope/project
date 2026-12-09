@@ -54,6 +54,13 @@ function handleUiConfig(): void
         // step from this flag so copy stays honest if an admin restores
         // the interest gate from the panel.
         'interestRequireVerified' => siteSettingBool('interest_require_verified', false),
+        // Matching batch (2026-12-09): the waiting-interests banner, the
+        // active-member suggestions and the pre-send photo nudge. All
+        // default ON; clients treat a missing flag as ON so an older
+        // cached config can never silently disable them.
+        'waitingInterestsBanner' => siteSettingBool('waiting_interests_banner_enabled', true),
+        'activeSuggestions' => siteSettingBool('active_suggestions_enabled', true),
+        'photoNudge' => siteSettingBool('photo_nudge_enabled', true),
     ];
 
     json([
@@ -65,6 +72,6 @@ function handleUiConfig(): void
             'display' => $display,
         ],
         // Bump when the shape changes so apps can invalidate caches.
-        'version' => 3,
+        'version' => 4,
     ]);
 }

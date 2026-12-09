@@ -2,12 +2,13 @@ import { Link, useParams, useNavigate } from 'react-router-dom';
 import Layout from '../layouts/LandingLayout';
 import { api } from '../lib/api/client';
 import { analytics } from '../lib/analytics';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../lib/auth/AuthContext';
+import { useDisplaySettings } from '../lib/displaySettings';
 import LoginGate from '../components/LoginGate';
 import { formatCity, formatCountry, formatDateShort, isStaleActivity, SHOW_LAST_SEEN, photoObjectPosition } from '../lib/format';
 import ConfirmDialog from '../components/ConfirmDialog';
-import { ShieldCheck, MapPin, Heart, MessageCircle, Bookmark, Lock, Users, Award, Sparkles, ChevronRight, HeartHandshake } from 'lucide-react';
+import { ShieldCheck, MapPin, Heart, MessageCircle, Bookmark, Lock, Users, Award, Sparkles, ChevronRight, HeartHandshake, Camera } from 'lucide-react';
 import VerifiedBadge from '../components/VerifiedBadge';
 import CompatibilityIndex from '../components/CompatibilityIndex';
 import { ReportFlag } from '../components/ReportFlag';
@@ -18,6 +19,47 @@ import SampleProfileBadge from '../components/SampleProfileBadge';
 import { whatsappShareUrl, copyProfileLink } from '../lib/shareProfile';
 import { cmToFeetInches } from '../lib/height';
 import { useAuthedImage } from '../lib/api/useAuthedImage';
+
+// Photo nudge (matching batch, 2026-12-09): shown at most once per
+// browser session, before a photoless member's first send. sessionStorage
+// is the session boundary; private-mode failures fail open (no nudge
+// bookkeeping, the send just proceeds as it always did).
+const PHOTO_NUDGE_KEY = 'sr_photo_nudge_shown';
+function photoNudgeShown() {
+  try { return sessionStorage.getItem(PHOTO_NUDGE_KEY) === '1'; } catch { return true; }
+}
+function markPhotoNudgeShown() {
+  try { sessionStorage.setItem(PHOTO_NUDGE_KEY, '1'); } catch { /* bookkeeping only */ }
+}
+
+// Post-send suggestion row (matching batch, 2026-12-09): one active real
+// member, rendered with the same authenticated photo loading as the
+// dashboard's connection rows.
+function SuggestionRow({ p }) {
+  const { url: photoUrl } = useAuthedImage(p.photo);
+  return (
+    <Link to={'/profiles/' + p.id} className="flex items-center gap-3 py-3 border-b last:border-0" style={{ borderColor: 'var(--color-border)' }}>
+      {photoUrl ? (
+        <img src={photoUrl} alt={p.displayName} className="w-12 h-12 rounded-full object-cover flex-shrink-0" loading="lazy" />
+      ) : (
+        <div className="w-12 h-12 rounded-full flex items-center justify-center font-bold select-none flex-shrink-0"
+          role="img" aria-label={`${p.displayName} has not added a photo`}
+          style={{ background: 'linear-gradient(160deg, #134e39 0%, #0c1220 70%)', color: 'rgba(212,175,105,0.5)' }}>
+          {(p.displayName || '?').trim()[0]?.toUpperCase()}
+        </div>
+      )}
+      <div className="flex-1 min-w-0">
+        <p className="text-sm font-semibold truncate" style={{ color: 'var(--color-ink)' }}>
+          {p.displayName}{p.age ? `, ${p.age}` : ''}
+        </p>
+        <p className="text-xs truncate" style={{ color: 'var(--color-ink-secondary)' }}>
+          {[formatCity(p.city), formatCountry(p.country)].filter(Boolean).join(', ') || 'Location not set'}
+        </p>
+      </div>
+      <ChevronRight className="w-4 h-4 flex-shrink-0" style={{ color: 'var(--color-ink-tertiary)' }} />
+    </Link>
+  );
+}
 
 // Last seen (2026-11-11): the actual date, formatted from the raw
 // lastActiveAt timestamp — no buckets. A profile not seen for over a week
@@ -80,13 +122,67 @@ export default function Profile() {
   // (profiles are keyed by user id). The server sends no isOwner flag.
   const isOwner = Boolean(isLoggedIn && user?.uid && profile && String(user.uid) === String(profile.id || id));
   const navigate = useNavigate();
+  // Matching batch (2026-12-09): panel flags for the photo nudge and
+  // the post-send suggestions (both default on, panel-switchable).
+  const display = useDisplaySettings();
+  const [showPhotoNudge, setShowPhotoNudge] = useState(false);
+  const [suggestions, setSuggestions] = useState([]);
+  const ownProfileRef = useRef(null);
+
+  // The viewer's own profile, fetched lazily and cached for the page:
+  // the photo nudge (do I have a photo?) and the suggestions (the
+  // recommendation gender rule) both read it. A failure resolves to
+  // null and every consumer fails open — the send itself never
+  // depends on this fetch.
+  const getOwnProfile = async () => {
+    if (ownProfileRef.current) return ownProfileRef.current;
+    try {
+      const me = await api.getProfile('me');
+      ownProfileRef.current = me;
+      return me;
+    } catch { return null; }
+  };
+
+  // Post-send steering (matching batch, 2026-12-09; admin toggle
+  // active_suggestions_enabled, default on): after a send, suggest up
+  // to three REAL members — the recently-active endpoint is real-only
+  // server-side — who fit the recommendation gender rule, were active
+  // in the last 7 days, and have not already been contacted (the
+  // endpoint now carries the viewer's interest state). Every filter
+  // fails closed, mirroring lib/recommendation_gender.php: an
+  // unconfirmed signal means no suggestion, never a guess.
+  const loadSuggestions = async () => {
+    if (!display.activeSuggestions) return;
+    try {
+      const [rows, me] = await Promise.all([api.getRecentlyActive(), getOwnProfile()]);
+      if (!me) return;
+      const norm = (v) => { const s = String(v ?? '').trim().toLowerCase(); return s === 'male' || s === 'female' ? s : ''; };
+      const own = norm(me.gender);
+      const seeking = norm(me.seekingGender || me.seeking_gender);
+      const opposite = own ? (own === 'male' ? 'female' : 'male') : '';
+      let target = '';
+      if (own && seeking) target = seeking === opposite ? seeking : '';
+      else target = seeking || opposite;
+      if (!target) return;
+      const weekAgo = Date.now() - 7 * 86400 * 1000;
+      const picks = (Array.isArray(rows) ? rows : [])
+        .filter((p) => String(p.id) !== String(id))
+        .filter((p) => norm(p.gender) === target)
+        .filter((p) => !p.interestSent)
+        .filter((p) => {
+          const t = p.lastActiveAt ? Date.parse(p.lastActiveAt) : NaN;
+          return Number.isFinite(t) && t >= weekAgo;
+        })
+        .slice(0, 3);
+      setSuggestions(picks);
+    } catch { /* suggestions are a bonus — a failure changes nothing */ }
+  };
 
   // Interest + messaging: the server enforces the nikah-first rule — a
   // conversation only opens once interest is mutual. Tapping Message without
   // mutual interest sends the interest automatically, so one tap always moves
   // the introduction forward and never dead-ends.
-  const handleInterest = async () => {
-    if (!isLoggedIn) { setShowLoginGate(true); return; }
+  const doSendInterest = async () => {
     if (interestSent || interestBusy) return;
     setInterestBusy(true);
     try {
@@ -94,11 +190,33 @@ export default function Profile() {
       setInterestSent(true);
       analytics.track('interest_sent', { id });
       setActionNote({ ok: true, text: 'Interest sent — messaging unlocks if they send one back.' });
+      loadSuggestions();
     } catch (e) {
       setActionNote({ ok: false, text: e.message || 'Could not send interest.' });
     } finally {
       setInterestBusy(false);
     }
+  };
+
+  const handleInterest = async () => {
+    if (!isLoggedIn) { setShowLoginGate(true); return; }
+    if (interestSent || interestBusy) return;
+    // Photo nudge (matching batch, 2026-12-09; admin toggle
+    // photo_nudge_enabled, default on): a member with no photo of
+    // their own is told ONCE per session, before their first send,
+    // that profiles with a photo get far more responses — then they
+    // choose: add one, or send anyway. It never blocks: "Send anyway"
+    // sends immediately, and any failure in the check falls through
+    // to a normal send.
+    if (display.photoNudge && !isOwner && !photoNudgeShown()) {
+      const me = await getOwnProfile();
+      if (me && !me.photo) {
+        markPhotoNudgeShown();
+        setShowPhotoNudge(true);
+        return;
+      }
+    }
+    await doSendInterest();
   };
 
   const handleMessage = async () => {
@@ -116,6 +234,7 @@ export default function Profile() {
           setInterestSent(true);
           analytics.track('interest_sent', { id, via: 'message_gate' });
           setActionNote({ ok: true, text: 'We sent your interest — messaging unlocks when they accept.' });
+          loadSuggestions();
         } catch {
           setActionNote({ ok: false, text: msg });
         }
@@ -178,6 +297,9 @@ export default function Profile() {
     if (!id) return;
     setLoading(true);
     setError(null);
+    // Matching batch: per-profile surfaces reset on navigation.
+    setSuggestions([]);
+    setShowPhotoNudge(false);
     api.getProfile(id)
       .then(p => {
         // Only real photos. If the server sent none (locked or not yet set),
@@ -455,7 +577,40 @@ export default function Profile() {
                 </div>
               </div>
               {actionNote && <p className="text-xs mt-3" style={{ color: actionNote.ok ? 'var(--color-primary)' : 'var(--color-danger, #c0392b)' }}>{actionNote.text}</p>}
+              {showPhotoNudge && (
+                <div className="mt-4 p-4 rounded-xl" style={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)' }} role="dialog" aria-label="Add a photo before sending">
+                  <p className="text-sm font-semibold flex items-center gap-2" style={{ color: 'var(--color-ink)' }}>
+                    <Camera className="w-4 h-4" style={{ color: 'var(--color-primary)' }} /> Before you send —
+                  </p>
+                  <p className="text-sm mt-1" style={{ color: 'var(--color-ink-secondary)' }}>
+                    Profiles with a photo get far more responses. You don&rsquo;t have one yet — add one now, or send as you are.
+                  </p>
+                  <div className="flex flex-wrap gap-2 mt-3">
+                    <Link to="/settings?tab=privacy" className="button primary px-4 py-2 text-sm font-semibold">Add a photo</Link>
+                    <button
+                      onClick={() => { setShowPhotoNudge(false); doSendInterest(); }}
+                      className="button px-4 py-2 text-sm font-semibold"
+                      style={{ background: 'var(--color-elevated)', color: 'var(--color-ink)', border: '1px solid var(--color-border)' }}
+                    >
+                      Send anyway
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
+            {interestSent && suggestions.length > 0 && (
+              <div className="p-5 rounded-2xl" style={{ background: 'var(--color-elevated)', border: '1px solid var(--color-border)' }}>
+                <h2 className="text-base font-semibold mb-1 flex items-center gap-2" style={{ color: 'var(--color-ink)' }}>
+                  <Sparkles className="w-4 h-4" style={{ color: 'var(--color-accent)' }} /> More members active this week
+                </h2>
+                <p className="text-xs mb-1" style={{ color: 'var(--color-ink-secondary)' }}>
+                  Real members who were recently active and match who you are looking for.
+                </p>
+                <div>
+                  {suggestions.map((p) => <SuggestionRow key={p.id} p={p} />)}
+                </div>
+              </div>
+            )}
             {profile.bio && (
               <div className="p-5 rounded-2xl" style={{ background: 'var(--color-elevated)', border: '1px solid var(--color-border)' }}>
                 <h2 className="text-base font-semibold mb-2 flex items-center gap-2" style={{ color: 'var(--color-ink)' }}>
