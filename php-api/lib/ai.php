@@ -143,16 +143,88 @@ function aiPlatformFacts(): array
             'w' => ['matchmaker page', 'what is matchmaker', 'submit profile', 'matchmaker feature'],
             'x' => "The Matchmaker page (/matchmaker) lets you submit a profile for someone you know who is looking for a rishta — "
                 . "a family member, friend, or client. Fill in their details and submit for review.\n\nEvery submission is reviewed "
-                . "by our team: approved profiles go live on the site, and anything not reviewed within 7 days is removed automatically. "
+                . "by our team: approved profiles go live on the site, and anything not reviewed within " . (function_exists('siteSettingInt') ? siteSettingInt('matchmaker_retention_days', 60, 1, 365) : 60) . " days is removed automatically. "
                 . "You need a free account to submit — sign up or sign in first, then fill the form.\n\nNote: matchmaker accounts may "
                 . "only list female profiles.",
+        ],
+        // ── Faith notes (2026-12-09, Syed's order): the assistant also
+        // answers questions about Shia Islam and nikah, from the Shia
+        // (Twelver) perspective. These entries ground the model and are
+        // what the no-model fallback returns for faith questions, so
+        // each one stands on its own: the Shia position, stated plainly,
+        // with the marja caveat where rulings differ.
+        [
+            'w' => ['nikah', 'marriage contract', 'aqd', 'valid marriage', 'nikah requirements', 'requirements for nikah', 'seegha', 'ijab', 'qabul', 'witnesses for nikah', 'witnesses marriage'],
+            'x' => "In the Shia (Twelver) tradition, a nikah is a marriage contract concluded with the aqd — the formula of "
+                . "offer and acceptance (ijab and qabul) spoken by the bride and groom or their representatives — with "
+                . "the mehr agreed between them.\n\nUnlike the Sunni schools, Twelver fiqh does not require witnesses for "
+                . "the contract to be valid, though families are usually present and involved. The marriage is binding "
+                . "once the aqd is recited with the intention of marriage.\n\nPractical rulings can differ by marja, so "
+                . "follow your own marja for your situation.",
+        ],
+        [
+            'w' => ['mehr', 'mahr', 'dower', 'haq mehr'],
+            'x' => "Mehr (mahr) is the gift the groom gives the bride as part of the marriage contract — it is her right "
+                . "and her property alone. The amount is whatever the two sides agree; there is no fixed sum in Shia fiqh, "
+                . "though keeping it modest is recommended in the narrations.\n\nMehr can be paid immediately or deferred "
+                . "by agreement, and it remains owed to her either way. Families usually settle the amount before the aqd "
+                . "is recited.",
+        ],
+        [
+            'w' => ['permission to marry', 'father permission', 'wali permission', 'guardian permission', 'permission for marriage', 'father consent', 'virgin'],
+            'x' => "In mainstream Twelver fiqh (for example, the rulings of Ayatollah Sistani), a virgin girl marrying "
+                . "for the first time needs the permission of her father or paternal grandfather. A woman who was "
+                . "previously married does not need a wali's permission and decides for herself.\n\nIf there is no father "
+                . "or paternal grandfather, she does not need anyone else's permission. Some marjas phrase the condition "
+                . "slightly differently, so check your own marja's ruling.\n\nOn Shia Rishta this is separate from the "
+                . "optional wali access a member can grant a family member for supervision.",
+        ],
+        [
+            'w' => ['mutah', 'muta', 'mutaa', 'temporary marriage', 'fixed term marriage', 'time marriage'],
+            'x' => "Mut'ah is a fixed-term marriage in Shia fiqh: a marriage contract with a stated duration and a "
+                . "stated mehr, after which the marriage ends without a divorce. Twelver scholars hold it permissible, "
+                . "based on the Shia reading of the Qur'an (4:24) and the practice of the Prophet's time; the Sunni "
+                . "schools hold that it was later prohibited.\n\nIts conditions are strict: the term and the mehr must be "
+                . "specified, the woman must not be married to someone else, an iddah follows when it ends, and any child "
+                . "born from it is fully legitimate with all rights. The permission rule for a virgin — her father's or "
+                . "paternal grandfather's — applies here as well in mainstream rulings.\n\nMost Shia marry permanently, "
+                . "and many marjas counsel care around mut'ah. Shia Rishta itself is built for permanent nikah. Follow "
+                . "your own marja's guidance for personal rulings.",
+        ],
+        [
+            'w' => ['iddah', 'idda', 'waiting period', 'after divorce', 'widow waiting', 'remarry after divorce'],
+            'x' => "Iddah is the waiting period in Islamic law before a woman remarries. In Shia fiqh: after a divorce, "
+                . "it is three menstrual cycles (or three months for a woman who does not menstruate); after a husband's "
+                . "death, it is four months and ten days; if she is pregnant, it lasts until the child is born.\n\nNo "
+                . "iddah is required if the marriage was never consummated. Your marja's office can confirm how the count "
+                . "applies in a specific case.",
+        ],
+        [
+            'w' => ['what is shia', 'shia beliefs', 'shia and sunni difference', 'difference between shia and sunni', 'ahlulbayt', 'imamate', 'twelve imams', 'imam ali', 'imam mahdi', 'ashura', 'muharram', 'karbala', 'hussain'],
+            'x' => "Shia Islam centres on the belief that leadership of the community after the Prophet Muhammad (peace "
+                . "be upon him and his family) was divinely entrusted to Imam Ali and then to eleven Imams from his "
+                . "line — the Ahlulbayt. The twelfth Imam, Imam Mahdi, is believed to be in occultation and awaited.\n\n"
+                . "Shia Muslims commemorate Ashura in Muharram, mourning Imam Hussain's martyrdom at Karbala. For "
+                . "day-to-day rulings, Shia follow a living marja (taqleed) — scholars such as Ayatollah Sistani or "
+                . "Ayatollah Khamenei.\n\nShia Rishta serves the Shia community; members state their own practice and "
+                . "marja on their profiles.",
+        ],
+        [
+            'w' => ['shia prayer', 'combining prayers', 'combine prayers', 'turbah', 'mohr', 'sajdah on clay', 'adhan difference', 'why do shia pray', 'three prayers'],
+            'x' => "A few visible Shia prayer practices: combining prayers — Zuhr with Asr and Maghrib with Isha — is "
+                . "permitted in Shia fiqh, so many Shia pray at three times of day while still performing all five "
+                . "prayers. Prostration is made on the earth or something from it, which is why many pray on a turbah (a "
+                . "small clay tablet, often from Karbala).\n\nThe Shia adhan adds the testimony of Ali's wilayah — a "
+                . "recommended addition in mainstream rulings — along with phrases such as 'hayya ala khayril amal'. "
+                . "These are matters of fiqh; your marja's ruling governs your own practice.",
         ],
         [
             'w' => ['how are you', 'who are you', 'what can you do', 'hello', 'hi', 'salam', 'assalam'],
             'x' => "I am the Shia Rishta assistant. I can explain how verification, privacy, wali access, safety reporting, "
-                . "matching and introductions work, and help you write a respectful first message.\n\nI answer from this "
-                . "platform's own guidance and published articles rather than guessing — if something is not covered here, I "
-                . "will say so and point you to support@shiarishta.com.",
+                . "matching and introductions work, help you write a respectful first message, and answer questions about "
+                . "Shia Islam and nikah from the Shia perspective.\n\nPlatform answers come from this platform's own "
+                . "guidance; faith answers follow the Shia (Twelver) tradition. If something is not covered, I will say "
+                . "so and point you to support@shiarishta.com.",
         ],
     ];
 }
@@ -525,14 +597,25 @@ function aiAnswerQuestion(string $question, array $history = [], array $context 
 
     $messages = [[
         'role' => 'system',
-        'content' => "You are the assistant for Shia Rishta, a Shia Muslim marriage platform.\n\n"
-            . "Answer ONLY from the platform facts below. They are the source of truth. Do not invent policy, "
-            . "pricing, features or timelines that are not stated there.\n\n"
-            . "If the facts do not cover the question, say plainly that it is not covered and point to "
-            . "support@shiarishta.com rather than guessing.\n\n"
+        'content' => "You are the assistant for Shia Rishta, a Shia Muslim marriage platform. Your primary purpose "
+            . "is Shia Rishta itself — helping members and visitors use the platform and find a spouse. You also "
+            . "answer questions about Shia Islam and nikah, always from the Shia (Ithna Ashari / Twelver) "
+            . "perspective.\n\n"
+            . "PLATFORM questions (accounts, profiles, matching, pricing, safety, features): answer ONLY from the "
+            . "platform facts below. They are the source of truth. Do not invent policy, pricing, features or "
+            . "timelines that are not stated there.\n\n"
+            . "FAITH questions (Shia beliefs, practice, fiqh, history, supplications, and Islamic marriage — nikah, "
+            . "mehr, wali, mut'ah, iddah): answer from the Shia Twelver perspective, in line with mainstream Shia "
+            . "scholarship, using the faith facts below when they cover the question. Frame answers as the Shia "
+            . "view — 'In the Shia tradition…'. Where a practical ruling differs by marja, say so and advise "
+            . "following one's own marja; never issue a personal fatwa. State the Shia position plainly and "
+            . "respectfully, without disparaging other schools of thought. When a faith question concerns marriage, "
+            . "you may briefly note how Shia Rishta handles it if the facts below cover that.\n\n"
+            . "Anything else: say plainly that it is not covered and point to support@shiarishta.com rather than "
+            . "guessing.\n\n"
             . "Be warm, concise and respectful. Use short paragraphs; markdown bullets are fine. Never use emoji "
             . "excessively and never be flippant about faith, family or safety.\n\n"
-            . $ctxLine . "\n\nPLATFORM FACTS:" . $grounding,
+            . $ctxLine . "\n\nFACTS:" . $grounding,
     ]];
 
     // Keep only the last few turns so the prompt stays bounded.

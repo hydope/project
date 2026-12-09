@@ -33,7 +33,7 @@ const ORDER_OPTIONS = [
   },
 ];
 
-const NUMERIC_FIELDS = ['signupTarget', 'seederDailyCount', 'seederFemaleCount', 'blogPostsPerDay', 'blogQueueTarget'];
+const NUMERIC_FIELDS = ['signupTarget', 'seederDailyCount', 'seederFemaleCount', 'blogPostsPerDay', 'blogQueueTarget', 'matchmakerRetentionDays'];
 
 function fmtWhen(s) {
   if (!s) return null;
@@ -121,6 +121,7 @@ export default function AdminSettings() {
       setS({
         profileListingOrder: res?.profileListingOrder === 'real_first' ? 'real_first' : 'latest',
         signupTarget: String(res?.signupTarget ?? 10),
+        matchmakerRetentionDays: String(res?.matchmakerRetentionDays ?? 60),
         seederEnabled: !!res?.seederEnabled,
         seederDailyCount: String(res?.seederDailyCount ?? 5),
         seederFemaleCount: String(res?.seederFemaleCount ?? 4),
@@ -306,6 +307,24 @@ export default function AdminSettings() {
                   onChange={(v) => set('photoNudgeEnabled', v)}
                 />
               </div>
+            </Card>
+
+            <Card
+              icon={Users}
+              title="Matchmaker submissions"
+              blurb="How long a submitted profile is kept while it waits for the subject's confirmation and your review, before it is deleted automatically."
+              onSave={() => saveCard('matchmaker', ['matchmakerRetentionDays'])}
+              saving={cs('matchmaker').saving}
+              msg={cs('matchmaker').msg}
+            >
+              <NumberField
+                label="Keep pending submissions for (days)"
+                value={s.matchmakerRetentionDays}
+                onChange={(v) => set('matchmakerRetentionDays', v)}
+                min={1}
+                max={365}
+                hint="Covers unconfirmed submissions and confirmed ones still awaiting review. The subject's confirmation email states this number."
+              />
             </Card>
 
             <Card

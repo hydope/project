@@ -1,7 +1,8 @@
 <?php
 // Matchmaker profiles: members can submit profiles for others (family, clients).
 // Submissions stay invisible until an admin approves; pending submissions
-// older than 7 days are deleted automatically (lazy purge).
+// older than the admin-set retention window (Settings → Matchmaker
+// submissions, default 60 days) are deleted automatically (lazy purge).
 
 function routeMatchmaker(string $method, array $segments): void
 {
@@ -242,15 +243,18 @@ function matchmakerPhotoServe(string $uid, string $file): void
     exit;
 }
 
-// Delete pending submissions older than 7 days. Runs lazily on every
-// matchmaker read — there is no cron on shared hosting. Covers 'pending'
-// AND 'pending-consent': an unconfirmed submission is not a live profile,
-// and a stale one must not linger with its photo either.
+// Delete pending submissions older than the retention window (admin
+// setting matchmaker_retention_days, default 60 — Syed's order,
+// 2026-12-09). Runs lazily on every matchmaker read — there is no cron
+// on shared hosting. Covers 'pending' AND 'pending-consent': an
+// unconfirmed submission is not a live profile, and a stale one must
+// not linger with its photo either.
 function matchmakerPurgeExpired(): void
 {
+    $days = siteSettingInt('matchmaker_retention_days', 60, 1, 365);
     try {
         $rows = db()->query(
-            "SELECT payload FROM matchmaker_profiles WHERE status IN ('pending', 'pending-consent') AND created_at < DATE_SUB(NOW(), INTERVAL 7 DAY)"
+            "SELECT payload FROM matchmaker_profiles WHERE status IN ('pending', 'pending-consent') AND created_at < DATE_SUB(NOW(), INTERVAL {$days} DAY)"
         )->fetchAll();
         foreach ($rows as $r) {
             $p = json_decode((string)($r['payload'] ?? ''), true) ?: [];
@@ -259,7 +263,7 @@ function matchmakerPurgeExpired(): void
                 @unlink($local);
             }
         }
-        db()->prepare("DELETE FROM matchmaker_profiles WHERE status IN ('pending', 'pending-consent') AND created_at < DATE_SUB(NOW(), INTERVAL 7 DAY)")
+        db()->prepare("DELETE FROM matchmaker_profiles WHERE status IN ('pending', 'pending-consent') AND created_at < DATE_SUB(NOW(), INTERVAL {$days} DAY)")
             ->execute();
     } catch (Throwable) { /* table may not exist yet */ }
 }
@@ -337,10 +341,11 @@ function matchmakerSubmit(): void
         $snRow = $sn->fetch();
         if (!empty($snRow['display_name'])) $submitterName = (string)$snRow['display_name'];
     } catch (Throwable) { /* name is cosmetic — the link still works */ }
+    $retentionDays = siteSettingInt('matchmaker_retention_days', 60, 1, 365);
     mailSend([
         'to' => $subjectEmail,
         'subject' => 'Someone submitted a Shia Rishta profile for you — please confirm',
-        'text' => "Assalamu Alaikum {$name},\n\n{$submitterName} submitted a marriage profile for you on Shia Rishta (a nikah-first Shia matrimonial platform).\n\nNothing goes live until you confirm. Confirming means an admin will review the profile, and if approved it will appear as a browsable profile on the site. If you did not ask for this, ignore this email — the submission will be deleted automatically after 7 days.\n\nConfirm here:\nhttps://shiarishta.com/matchmaker/confirm/{$consentToken}\n\nYou can ask the admin to remove the profile at any time after it is published.",
+        'text' => "Assalamu Alaikum {$name},\n\n{$submitterName} submitted a marriage profile for you on Shia Rishta (a nikah-first Shia matrimonial platform).\n\nNothing goes live until you confirm. Confirming means an admin will review the profile, and if approved it will appear as a browsable profile on the site. If you did not ask for this, ignore this email — the submission will be deleted automatically after {$retentionDays} days.\n\nConfirm here:\nhttps://shiarishta.com/matchmaker/confirm/{$consentToken}\n\nYou can ask the admin to remove the profile at any time after it is published.",
     ]);
 
     auditLog('matchmaker.submitted', 'matchmaker_profile', $id, ['name' => $name]);
@@ -350,7 +355,7 @@ function matchmakerSubmit(): void
 // POST /api/matchmaker/confirm/:token — public. The subject taps the link
 // in the consent email; the submission moves from 'pending-consent' to
 // 'pending' (admin review). A token is single-use: confirming twice, or
-// confirming after the 7-day purge deleted the row, is a 404.
+// confirming after the retention purge deleted the row, is a 404.
 function matchmakerConfirm(string $token): void
 {
     $stmt = db()->prepare("SELECT id, payload FROM matchmaker_profiles WHERE consent_token = ? AND status = 'pending-consent' LIMIT 1");
@@ -445,7 +450,7 @@ function adminMatchmakerQueue(): void
             // via the authed serve endpoint (null when there is no photo).
             'photo_preview' => matchmakerPhotoPreviewUrl((string)($payload['photo_url'] ?? ''), (string)$r['submitted_by']),
             // Days left before automatic deletion.
-            'expires_in_days' => max(0, 7 - (int)floor((time() - strtotime((string)$r['created_at'])) / 86400)),
+            'expires_in_days' => max(0, siteSettingInt('matchmaker_retention_days', 60, 1, 365) - (int)floor((time() - strtotime((string)$r['created_at'])) / 86400)),
         ];
     }
     json(['ok' => true, 'queue' => $out]);

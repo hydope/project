@@ -169,6 +169,11 @@ function siteSettingsPayload(): array
         'seederFemaleCount' => siteSettingInt('seeder_female_count', 4, 0, 20),
         'blogPostsPerDay' => siteSettingInt('blog_posts_per_day', 3, 1, 3),
         'blogQueueTarget' => siteSettingInt('blog_queue_target', 90, 0, 300),
+        // Matchmaker submission retention (Syed's order, 2026-12-09): how
+        // long a pending or unconfirmed submission is kept before the
+        // lazy purge in matchmaker.php deletes it. Was a hard-coded
+        // 7 days; the panel is now the single source.
+        'matchmakerRetentionDays' => siteSettingInt('matchmaker_retention_days', 60, 1, 365),
         'weeklyDigestEnabled' => siteSettingBool('weekly_digest_enabled', true),
         'communitySeederEnabled' => siteSettingBool('community_seeder_enabled', true),
         // Conversion & growth surfaces (Syed's batch, 2026-11-29): every
@@ -259,6 +264,7 @@ function adminSiteSettingsUpdate(): void
     $intField('seederFemaleCount', 'seeder_female_count', 0, 20);
     $intField('blogPostsPerDay', 'blog_posts_per_day', 1, 3);
     $intField('blogQueueTarget', 'blog_queue_target', 0, 300);
+    $intField('matchmakerRetentionDays', 'matchmaker_retention_days', 1, 365);
     $boolField('weeklyDigestEnabled', 'weekly_digest_enabled');
     $boolField('communitySeederEnabled', 'community_seeder_enabled');
     $boolField('heroSearchEnabled', 'hero_search_enabled');
