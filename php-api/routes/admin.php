@@ -1156,8 +1156,14 @@ function adminAnalytics(): void
         "SELECT u.created_at FROM users u {$joinP} WHERE {$real} AND u.created_at >= ? AND u.created_at < ?",
         [$windowStart, $windowEnd]
     );
+    // Same real↔real predicate as the engagement counters below, so the
+    // chart series (and the range totals summed from it) can never again
+    // disagree with the Messages (7d/30d) numbers on the same page —
+    // the last of the mismatches Syed flagged on 2026-12-09.
     $messageCounts = $countsByNyDay(
-        'SELECT created_at FROM messages WHERE created_at >= ? AND created_at < ?',
+        'SELECT m.created_at FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE '
+            . $partnerReal('c.user_a') . ' AND ' . $partnerReal('c.user_b')
+            . ' AND m.created_at >= ? AND m.created_at < ?',
         [$windowStart, $windowEnd]
     );
     // Biodata maker usage — from the audit trail (action = 'biodata.created').
