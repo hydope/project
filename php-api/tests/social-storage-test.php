@@ -7,6 +7,9 @@
 //   · all targets published with live URLs → purge after the configured
 //     grace (72h default; fractional allowed down to 0.5h = 30 minutes)
 //   · any target failed, none still open → keep 7 days, then purge
+//   · 'dead' targets (watchdog gave up) are settled: beside a successful
+//     publish they purge on the grace; with no publish they follow the
+//     7-day failed rule (2026-12-11 — the Dec 10–11 outage leak)
 //   · cancelled post → purge 24h after cancellation
 //   · emergency (watchdog ≥95%) → published files purge regardless of grace
 //   · dry-run defaults ON for 48h from the first-run anchor; an explicit
@@ -88,6 +91,32 @@ check('failed target but another still pending -> keep (work in flight)', $d ===
 $d = socialPurgeDecision($post(['status' => 'failed', 'updated_at' => $fmt($now - 8 * $D)]), [], $now);
 check('failed post with no target rows, 8d old -> purge (failed_retention_7d)',
     $d !== null && $d['reason'] === 'failed_retention_7d');
+
+// ── Dead rule (2026-12-11 — the Dec 10–11 outage leak) ──────────────────
+// 'dead' = the retry watchdog gave up: terminal. Beside a successful
+// publish it settles like 'skipped' (grace purge); with no publish it
+// follows the 7-day failed rule. Before the fix it matched NEITHER rule
+// and the file leaked forever (Eps 21/22, Instagram target dead).
+$d = socialPurgeDecision($post(), [$tgt('published'), $tgt('dead')], $now);
+check('published + dead, last publish 72h ago -> purge (published_grace)',
+    $d !== null && $d['reason'] === 'published_grace');
+
+$d = socialPurgeDecision($post(), [$tgt('published'), $tgt('skipped'), $tgt('dead')], $now);
+check('published + skipped + dead (all targets settled) -> purge after grace',
+    $d !== null && $d['reason'] === 'published_grace');
+
+$d = socialPurgeDecision($post(), [$tgt('published', ['published_at' => $fmt($now - 1 * $H), 'updated_at' => $fmt($now - 1 * $H)]), $tgt('dead')], $now);
+check('published + dead, last publish 1h ago -> keep (inside grace)', $d === null);
+
+$d = socialPurgeDecision($post(['status' => 'partial']), [$tgt('dead', ['updated_at' => $fmt($now - 8 * $D)])], $now);
+check('dead-only post, died 8d ago -> purge (failed_retention_7d)',
+    $d !== null && $d['reason'] === 'failed_retention_7d');
+
+$d = socialPurgeDecision($post(['status' => 'partial']), [$tgt('dead', ['updated_at' => $fmt($now - 6 * $D)])], $now);
+check('dead-only post, died 6d ago -> keep (7-day retention window)', $d === null);
+
+$d = socialPurgeDecision($post(['status' => 'partial']), [$tgt('dead', ['updated_at' => $fmt($now - 8 * $D)]), $tgt('pending')], $now);
+check('dead target but another still pending -> keep (work in flight)', $d === null);
 
 // ── Cancelled rule ──────────────────────────────────────────────────────
 $d = socialPurgeDecision($post(['status' => 'cancelled', 'updated_at' => $fmt($now - 25 * $H)]), [], $now);

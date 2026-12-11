@@ -13,8 +13,10 @@
 //       - all targets published with live URLs → purge 72h after the
 //         last publish (the platforms are the archive; URLs stay on
 //         the target rows, only the server file goes).
-//       - any target failed, none still open → keep 7 days for retries,
-//         then purge and note the row.
+//       - any target failed or dead, none still open → keep 7 days for
+//         retries, then purge and note the row. ('dead' — the watchdog
+//         gave up — is settled: beside a successful publish it purges
+//         on the grace above; without one it follows this 7-day rule.)
 //       - cancelled post → purge 24h after cancellation.
 //     Purges start in DRY-RUN for the first 48h of wall-clock time
 //     (see socialPurgeDryRunInfo) — would-purge entries are logged,
@@ -150,27 +152,33 @@ function socialPurgeDecision(array $post, array $targets, int $now, bool $emerge
     }
 
     $anyPublished = false;   // at least one target live with a URL
-    $allSettledLive = $targets !== []; // every target published-with-URL or skipped
-    $anyFailed = false;
+    $allSettledLive = $targets !== []; // every target published-with-URL or settled
+    $anyFailed = false;      // failed OR dead — a terminally unsuccessful target
     $anyOpen = false;        // pending/publishing — work still in flight
     $lastPublish = null;
-    $lastFailedAttempt = null; // retry clock runs off FAILED targets only —
+    $lastFailedAttempt = null; // retry clock runs off FAILED/DEAD targets only —
                                // a healthy target's recent update must not
                                // extend a failed target's 7-day window.
     foreach ($targets as $t) {
         $ts = (string)($t['status'] ?? '');
         $updated = socialParseUtc($t['updated_at'] ?? null);
-        if ($ts === 'failed' && $updated !== null) $lastFailedAttempt = max($lastFailedAttempt ?? 0, $updated);
+        if (($ts === 'failed' || $ts === 'dead') && $updated !== null) $lastFailedAttempt = max($lastFailedAttempt ?? 0, $updated);
         if ($ts === 'published' && !empty($t['platform_url'])) {
             $anyPublished = true;
             $pub = socialParseUtc($t['published_at'] ?? null) ?? $updated;
             if ($pub !== null) $lastPublish = max($lastPublish ?? 0, $pub);
-        } elseif ($ts === 'skipped') {
-            // Terminal by decision — does not block the published rule.
+        } elseif ($ts === 'skipped' || $ts === 'dead') {
+            // Terminal — 'skipped' by decision, 'dead' because the retry
+            // watchdog gave up on it. Neither blocks the published rule.
+            // (Until 2026-12-11 'dead' matched NEITHER rule: it blocked
+            // the published-grace purge here yet never started the 7-day
+            // failed clock below, so every dead-target post leaked its
+            // file forever — the residue that filled the media budget
+            // and stopped all publishing on Dec 10–11.)
         } else {
             $allSettledLive = false;
         }
-        if ($ts === 'failed') $anyFailed = true;
+        if ($ts === 'failed' || $ts === 'dead') $anyFailed = true;
         if ($ts === 'pending' || $ts === 'publishing') $anyOpen = true;
     }
 
@@ -191,7 +199,10 @@ function socialPurgeDecision(array $post, array $targets, int $now, bool $emerge
         return null; // still inside the grace window — nothing else applies
     }
 
-    // Something failed and nothing is still in flight: 7-day retry window.
+    // Something failed (or died) and nothing is still in flight: 7-day
+    // retry window. A dead-only post lands here too — no successful
+    // publish means the platforms hold nothing, so the grace rule above
+    // must not fire for it.
     if (($anyFailed || ($targets === [] && $status === 'failed')) && !$anyOpen) {
         $base = $lastFailedAttempt ?? socialParseUtc($post['updated_at'] ?? null);
         if ($base !== null && $now - $base >= 7 * 24 * 3600) {
