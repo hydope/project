@@ -56,6 +56,7 @@ export default function AdminSocialScheduler() {
   const [loading, setLoading] = useState(true);
   const [runningPublisher, setRunningPublisher] = useState(false);
   const [failureSummary, setFailureSummary] = useState(null);
+  const [videoFeed, setVideoFeed] = useState(null);
   const [retryingAll, setRetryingAll] = useState(false);
   const [autopilot, setAutopilot] = useState(null);
   const [settings, setSettings] = useState(null);
@@ -108,6 +109,7 @@ export default function AdminSocialScheduler() {
       setDeadTargets(list.value.deadTargets || []);
       setDeadTotal(list.value.deadTotal ?? (list.value.deadTargets || []).length);
       setFailureSummary(list.value.failureSummary || null);
+      setVideoFeed(list.value.videoFeed || null);
     } else failed.push('queue');
     if (ap.status === 'fulfilled') setAutopilot(ap.value.autopilot || null); else failed.push('autopilot');
     if (st.status === 'fulfilled') applySettings(st.value.settings || null); else failed.push('settings');
@@ -338,6 +340,20 @@ export default function AdminSocialScheduler() {
               {publisher.ok ? '' : ' (that run reported an error)'} · {publisher.processed} target(s) processed.
             </p>
           )
+        )}
+
+        {videoFeed && videoFeed.starved && (
+          <p role="alert" className="mb-4 text-sm px-3 py-2 rounded flex items-center gap-2" style={{ background: '#fff4e0', color: '#8a5a00' }}>
+            <AlertTriangle className="w-4 h-4" />
+            No videos queued — the reel feed has stopped. Last video {videoFeed.lastVideoAt ? fmtDate(videoFeed.lastVideoAt) : 'never'}.
+            {videoFeed.lastIngestAttemptAt ? ` Last ingest attempt ${fmtDate(videoFeed.lastIngestAttemptAt)} (${videoFeed.lastIngestResult || 'no result recorded'}).` : ' No ingest attempt recorded — the external video generator is not feeding this scheduler.'}
+            {' '}Image fallbacks may still publish; they are not videos.
+          </p>
+        )}
+        {videoFeed && !videoFeed.starved && (
+          <p className="mb-4 text-xs" style={{ color: 'var(--color-ink-secondary)' }}>
+            {videoFeed.queuedVideos} video(s) queued{videoFeed.nextVideoAt ? ` · next ${fmtDate(videoFeed.nextVideoAt)}` : ''}.
+          </p>
         )}
 
         {/* ── Failure summary: true totals by platform/status/error ── */}

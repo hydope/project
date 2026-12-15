@@ -764,6 +764,19 @@ function routeSocialMediaServe(string $file): void
 
 // ── Posts CRUD ──────────────────────────────────────────────────────────
 
+function socialVideoFeedPayload(): array
+{
+    $q = static fn(string $sql) => db()->query($sql)->fetchColumn();
+    $queued = (int)($q("SELECT COUNT(*) FROM social_posts WHERE media_type='video' AND status IN ('scheduled','publishing')") ?: 0);
+    $lastVideo = $q("SELECT MAX(COALESCE(scheduled_at, created_at)) FROM social_posts WHERE media_type='video' AND status IN ('published','partial')");
+    $nextVideo = $q("SELECT MIN(scheduled_at) FROM social_posts WHERE media_type='video' AND status IN ('scheduled','publishing')");
+    $lastIngest = function_exists('socialStateGet') ? socialStateGet('ingest_last_attempt_at') : null;
+    $lastResult = function_exists('socialStateGet') ? socialStateGet('ingest_last_result') : null;
+    return ['queuedVideos' => $queued, 'lastVideoAt' => $lastVideo ?: null,
+        'nextVideoAt' => $nextVideo ?: null, 'lastIngestAttemptAt' => $lastIngest,
+        'lastIngestResult' => $lastResult, 'starved' => $queued === 0];
+}
+
 function socialPostsList(): void
 {
     $rows = db()->query('SELECT * FROM social_posts ORDER BY COALESCE(scheduled_at, created_at) DESC LIMIT 100')->fetchAll(PDO::FETCH_ASSOC);
@@ -803,6 +816,10 @@ function socialPostsList(): void
         'deadTargets' => $dead,
         'deadTotal' => (int)(db()->query("SELECT COUNT(*) FROM social_post_targets WHERE status = 'dead'")->fetchColumn() ?: 0),
         'failureSummary' => socialFailureSummary(),
+        // Video-feed health (2026-12-15): reels arrive ONLY via the
+        // external ingest; when that feed stops, image fallbacks keep
+        // publishing and the outage is invisible. Surface it.
+        'videoFeed' => socialVideoFeedPayload(),
     ]);
 }
 
@@ -1211,13 +1228,16 @@ function routeSocialIngest(): void
     if ($expected === '' || !hash_equals($expected, $provided)) {
         json(['error' => 'Forbidden'], 403);
     }
+    if (function_exists('socialStateSet')) socialStateSet('ingest_last_attempt_at', gmdate('Y-m-d H:i:s'));
     $settings = socialAutopilotSettings();
     if (empty($settings['enabled'])) {
+        if (function_exists('socialStateSet')) socialStateSet('ingest_last_result', 'rejected: autopilot OFF');
         json(['error' => 'Autopilot is OFF — ingest is paused by the kill switch.'], 409);
     }
     // Storage watchdog (≥85% of account quota): new renders/ingest pause
     // until space frees up; publishing of queued posts continues.
     if (function_exists('socialStorageIngestBlocked') && socialStorageIngestBlocked()) {
+        if (function_exists('socialStateSet')) socialStateSet('ingest_last_result', 'rejected: storage watchdog >=85%');
         json(['error' => 'Storage watchdog: account disk usage is at or over 85% of quota — new reel ingest is paused until space frees up. Publishing continues.'], 503);
     }
 
@@ -1238,7 +1258,7 @@ function routeSocialIngest(): void
         if ($onlyPlatforms === []) json(['error' => 'platforms lists no known platform'], 400);
     }
     $allowDuplicate = $onlyPlatforms !== null && !empty($_POST['allowDuplicate']);
-    if (!$allowDuplicate && socialCaptionExists($caption)) json(['error' => 'duplicate caption — this exact caption was already queued or posted'], 409);
+    if (!$allowDuplicate && socialCaptionExists($caption)) { if (function_exists('socialStateSet')) socialStateSet('ingest_last_result', 'rejected: duplicate caption'); json(['error' => 'duplicate caption — this exact caption was already queued or posted'], 409); }
 
     // Video: fresh multipart upload, or a reference to an uploaded file.
     $mediaPath = null;
@@ -1317,7 +1337,7 @@ function routeSocialIngest(): void
         if (!$acc) { $skipped[$platform] = 'no connected healthy account'; continue; }
         $targets[$platform] = $acc;
     }
-    if (!$targets) json(['error' => 'no eligible target platforms', 'skipped' => $skipped], 422);
+    if (!$targets) { if (function_exists('socialStateSet')) socialStateSet('ingest_last_result', 'rejected: no eligible platforms ' . json_encode($skipped)); json(['error' => 'no eligible target platforms', 'skipped' => $skipped], 422); }
 
     $postId = uuid();
     $pdo = db();
@@ -1337,6 +1357,7 @@ function routeSocialIngest(): void
         if ($pdo->inTransaction()) $pdo->rollBack();
         json(['error' => 'ingest insert failed: ' . substr($e->getMessage(), 0, 160)], 500);
     }
+    if (function_exists('socialStateSet')) socialStateSet('ingest_last_result', 'accepted: slot ' . $slot);
     json(['ok' => true, 'post' => socialLoadPost($postId), 'skipped' => $skipped], 201);
 }
 
