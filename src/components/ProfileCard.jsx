@@ -172,11 +172,11 @@ export default function ProfileCard({ profile, className = '' }) {
 
   return (
     <motion.article
-      className={'premium-card overflow-hidden flex flex-col h-full group ' + className}
+      className={'premium-card relative overflow-hidden flex flex-col h-full group ' + className}
       whileHover={{ y: -4 }}
       transition={{ duration: 0.15, ease: [0.16, 1, 0.3, 1] }}
     >
-      <Link to={'/profiles/' + profile.id} className="block flex-1">
+      <div className="flex-1">
         {/* Photo */}
         <div className="relative aspect-[4/4.6] overflow-hidden" style={{ background: 'var(--color-surface)' }}>
           {/* Only ever render a real photo. The old `|| stock-unsplash-url`
@@ -312,7 +312,18 @@ export default function ProfileCard({ profile, className = '' }) {
         <div className="p-3.5 space-y-2">
           <div className="flex items-center justify-between">
             <h3 className="font-semibold text-sm truncate" style={{ color: 'var(--color-ink)' }}>
-              {displayName}{profile.age ? ', ' + profile.age : ''}
+              {/* Stretched link: the pseudo-element covers the whole card
+                  (the article is relative), so the card stays one big
+                  target without wrapping the city/country anchors in
+                  another anchor. Those links and the action row sit
+                  above it with relative z-10. */}
+              <Link
+                to={'/profiles/' + profile.id}
+                className="after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:-outline-offset-2"
+                aria-label={`View profile of ${displayName}`}
+              >
+                {displayName}{profile.age ? ', ' + profile.age : ''}
+              </Link>
             </h3>
             <Sparkles className="w-3.5 h-3.5 flex-shrink-0" style={{ color: 'var(--color-primary)', opacity: 0.7 }} />
           </div>
@@ -350,7 +361,7 @@ export default function ProfileCard({ profile, className = '' }) {
                 {profile.city ? (
                   <Link
                     to={`/city/${profile.city.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')}`}
-                    className="underline decoration-dotted underline-offset-2 font-semibold px-1 py-1 -mx-1"
+                    className="relative z-10 underline decoration-dotted underline-offset-2 font-semibold px-1 py-1 -mx-1"
                     style={{ color: 'var(--color-primary)' }}
                     onClick={(e) => e.stopPropagation()}
                   >
@@ -361,7 +372,7 @@ export default function ProfileCard({ profile, className = '' }) {
                 {profile.country ? (
                   <Link
                     to={`/country/${profile.country.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')}`}
-                    className="underline decoration-dotted underline-offset-2 px-1 py-1 -mx-1"
+                    className="relative z-10 underline decoration-dotted underline-offset-2 px-1 py-1 -mx-1"
                     style={{ color: 'var(--color-ink-secondary)' }}
                     onClick={(e) => e.stopPropagation()}
                   >
@@ -417,10 +428,10 @@ export default function ProfileCard({ profile, className = '' }) {
             </>
           )}
         </div>
-      </Link>
+      </div>
 
-      {/* Actions */}
-      <div className="px-3.5 pb-3.5 flex gap-2">
+      {/* Actions — above the stretched link so every button stays tappable */}
+      <div className="relative z-10 px-3.5 pb-3.5 flex gap-2">
         <button
           onClick={handleInterest}
           disabled={interestBusy || profile.isDemo === true}

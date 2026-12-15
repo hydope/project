@@ -500,12 +500,16 @@ CREATE TABLE IF NOT EXISTS admin_audit (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Email verification tokens (stored HASHED — a DB leak must not yield usable
--- verification links). One row per user; re-requested tokens replace the old.
+-- verification links). One row per token: prior links stay valid until
+-- their own expiry, so a reminder stage never kills the previous email's
+-- link (2026-12-14). Email changes explicitly delete prior rows.
 CREATE TABLE IF NOT EXISTS email_verifications (
-  user_id    CHAR(36)     NOT NULL PRIMARY KEY,
+  user_id    CHAR(36)     NOT NULL,
   token_hash VARCHAR(64)  NOT NULL,
   expires_at DATETIME     NOT NULL,
-  created_at DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP
+  created_at DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY idx_ev_token_hash (token_hash),
+  KEY idx_ev_user (user_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- In-app notifications (interests, messages, introductions).

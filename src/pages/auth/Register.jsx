@@ -101,10 +101,14 @@ export default function Register() {
   // ever sent (eventLog's contract, enforced again server-side).
   const startedRef = useRef(false);
   useEffect(() => { logEvent('onboarding', 'register_view', { form: 'register' }); }, []);
-  const markStart = () => {
+  // Shared with SocialLogin (2026-12-14): social signup initiation calls
+  // this same guard, so a visit that touches the email form AND clicks a
+  // social button still records exactly one register_start, and a purely
+  // social signup is no longer a registration with no start.
+  const markStart = (provider) => {
     if (startedRef.current) return;
     startedRef.current = true;
-    logEvent('onboarding', 'register_start', { form: 'register' });
+    logEvent('onboarding', 'register_start', provider ? { form: 'register', provider } : { form: 'register' });
   };
 
   // Persist the draft as the member types (non-secret fields only, DOB
@@ -271,7 +275,7 @@ export default function Register() {
               form follows under its "or" divider. Confirm Password is
               gone too: the password field's own show/hide toggle made
               the repeat field pure friction. */}
-          <SocialLogin mode="signup" placement="top" />
+          <SocialLogin mode="signup" placement="top" onRegisterStart={markStart} />
 
           <form onSubmit={handleSubmit} className="space-y-5">
             <div>

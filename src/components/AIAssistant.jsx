@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { useLocation } from 'react-router-dom';
 import { Bot, X, Send, Sparkles, BadgeCheck, MessageCircle, MessageCircleHeart } from 'lucide-react';
 import { SUGGESTIONS, WELCOME } from '../lib/aiAssistantBrain';
@@ -68,6 +69,17 @@ export default function AIAssistant() {
   }, [isOpen]);
 
   useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages, loading]);
+
+  // Scroll-lock while the drawer is open: without it the page behind
+  // keeps scrolling (wheel/touch chaining past the drawer's own body),
+  // so the member loses their place. Restore the previous value rather
+  // than assuming it was empty — another overlay may own the lock.
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => { document.body.style.overflow = previousOverflow; };
+  }, [isOpen]);
 
   const send = async (e, preset) => {
     e?.preventDefault();
@@ -146,7 +158,7 @@ export default function AIAssistant() {
   }, []);
   const hideFabOnProfile = isNarrow && /^\/profiles\/[^/]+$/.test(pathname);
 
-  return (
+  return createPortal(
     <>
       {!isOpen && !keyboardOpen && !hideFabOnProfile && (
         <button type="button" className="ai-fab" data-ai-fab onClick={() => setIsOpen(true)} aria-label="Open AI assistant">
@@ -250,6 +262,7 @@ export default function AIAssistant() {
           </div>
         </aside>
       </>)}
-    </>
+    </>,
+    document.body,
   );
 }
