@@ -33,6 +33,9 @@ function tone(t) {
 
 export default function AdminVerifyAccounts() {
   const [status, setStatus] = useState('unverified');
+  // Declutter segment within the unverified queue (default: real,
+  // email-confirmed members actually awaiting review).
+  const [segment, setSegment] = useState('ready');
   const [data, setData] = useState({ rows: [], counts: null, available: true });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -46,14 +49,14 @@ export default function AdminVerifyAccounts() {
     setLoading(true);
     setError('');
     try {
-      setData(await http.get(`/api/admin/verification-queue?status=${status}&limit=200`));
+      setData(await http.get(`/api/admin/verification-queue?status=${status}&segment=${segment}&limit=200`));
       setSelected([]);
     } catch (e) {
       setError(e?.message || 'Could not load the verification queue.');
     } finally {
       setLoading(false);
     }
-  }, [status]);
+  }, [status, segment]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -140,6 +143,25 @@ export default function AdminVerifyAccounts() {
               ))}
             </div>
 
+            {status === 'unverified' && (
+              <div className="flex flex-wrap items-center gap-2 mb-4" role="tablist" aria-label="Queue segment">
+                {[
+                  { key: 'ready', label: 'Ready to review' },
+                  { key: 'email_unconfirmed', label: 'Email unconfirmed' },
+                  { key: 'shell', label: 'No profile yet' },
+                  { key: 'test_seed', label: 'Test / seed' },
+                  { key: 'all', label: 'All' },
+                ].map((seg) => (
+                  <button key={seg.key} role="tab" aria-selected={segment === seg.key}
+                    onClick={() => setSegment(seg.key)}
+                    className={`px-3 py-1.5 rounded-full text-xs font-semibold border ${segment === seg.key ? 'bg-primary text-white border-primary' : 'border-line/30 text-muted hover:text-ink'}`}>
+                    {seg.label}{seg.key !== 'all' && data.segmentCounts ? ` (${data.segmentCounts[seg.key] ?? 0})` : ''}
+                  </button>
+                ))}
+                <span className="text-[11px] text-muted">Segments are for triage only — nothing here changes member counts.</span>
+              </div>
+            )}
+
             <div className="flex flex-wrap items-center gap-3 mb-4">
               <div className="relative flex-1 min-w-[200px]">
                 <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted" />
@@ -171,10 +193,9 @@ export default function AdminVerifyAccounts() {
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-primary text-white disabled:opacity-50">
                   <Check className="w-3.5 h-3.5" /> Verify all
                 </button>
-                <button onClick={() => bulk('reject')} disabled={busy}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-line/30 text-muted disabled:opacity-50">
-                  <X className="w-3.5 h-3.5" /> Reject all
-                </button>
+                {/* No bulk reject (2026-12-14): rejection stays a
+                    per-account human decision, never a queue-clearing
+                    sweep over unconfirmed/test/shell accounts. */}
               </div>
             )}
 

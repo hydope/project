@@ -8,9 +8,14 @@ declare(strict_types=1);
 function routeUsers(string $method, array $segments): void
 {
     $id = $segments[0] ?? null;
+    // Public one-click unsubscribe from recovery/nudge mail (2026-12-14).
+    // The HMAC token in the link is the credential; no session needed —
+    // a member who cannot log in must still be able to stop the mail.
+    if ($method === 'GET' && $id === 'unsubscribe') { userUnsubscribe(); return; }
     if ($id !== 'me') {
         json(['error' => 'Users endpoint not found'], 404);
     }
+    if ($method === 'POST' && ($segments[1] ?? '') === 'pause') { userPauseMe(); return; }
     if ($method === 'DELETE') { userDeleteMe(); return; }
     if ($method === 'PUT')     { userUpdateMe(); return; }
     if ($method === 'POST' && ($segments[1] ?? '') === 'role') { userSetRole(); return; }
@@ -131,6 +136,25 @@ function userUpdateMe(): void
             $params[] = $email;
             // A new email must be re-verified before messaging unlocks again.
             $updates[] = 'email_verified = 0';
+        }
+    }
+
+    // Matched status (2026-12-14): member-declared outcome. Setting it
+    // back to 'looking' clears the stamp; matched/paused stamp matched_at.
+    if (array_key_exists('matchedStatus', $b)) {
+        $ms = trim((string)$b['matchedStatus']);
+        if (!in_array($ms, ['looking', 'matched_here', 'matched_elsewhere', 'paused'], true)) {
+            je('Invalid matchedStatus.', 400);
+        }
+        try {
+            $pdo->prepare('UPDATE users SET matched_status = ?, matched_at = ' . ($ms === 'looking' ? 'NULL' : 'UTC_TIMESTAMP()') . ' WHERE id = ?')
+                ->execute([$ms, $uid]);
+        } catch (Throwable $e) {
+            error_log('[api] matched-status not recorded: ' . substr($e->getMessage(), 0, 120));
+            je('Matched status is not available yet.', 503);
+        }
+        if ($displayName === null && $email === null) {
+            json(['ok' => true, 'matchedStatus' => $ms]);
         }
     }
 
@@ -304,4 +328,69 @@ function userPutDraft(): void
     db()->prepare('UPDATE profiles SET onboarding_draft = ? WHERE user_id = ?')
         ->execute([$encoded, $user['uid']]);
     json(['ok' => true]);
+}
+
+// GET /api/users/unsubscribe?u=<id>&t=<hmac> — stop recovery/nudge mail.
+// Plain-text HTML answer (the click comes from an inbox, not the SPA).
+// Idempotent: re-clicking an old link keeps the member unsubscribed.
+function userUnsubscribe(): void
+{
+    $uid = trim((string)($_GET['u'] ?? ''));
+    $token = trim((string)($_GET['t'] ?? ''));
+    $expected = $uid !== '' ? memberUnsubscribeToken($uid) : '';
+    $ok = $expected !== '' && $token !== '' && hash_equals($expected, $token);
+    if ($ok) {
+        try {
+            db()->prepare('UPDATE users SET email_unsubscribed_at = COALESCE(email_unsubscribed_at, UTC_TIMESTAMP()) WHERE id = ?')
+                ->execute([$uid]);
+        } catch (Throwable $e) {
+            // Column not migrated yet: say so honestly instead of
+            // claiming a state we did not record.
+            error_log('[api] unsubscribe not recorded: ' . substr($e->getMessage(), 0, 120));
+            $ok = false;
+        }
+    }
+    header('Content-Type: text/html; charset=utf-8');
+    header('Cache-Control: no-store');
+    $msg = $ok
+        ? 'You are unsubscribed. You will not receive reminder emails from Shia Rishta any more. Account and match emails you asked for are unaffected.'
+        : 'That unsubscribe link is not valid. If you keep receiving reminders, contact support@shiarishta.com.';
+    echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Shia Rishta</title></head>'
+        . '<body style="font-family:system-ui,sans-serif;max-width:32rem;margin:4rem auto;padding:0 1rem">'
+        . '<h1 style="font-size:1.25rem">Shia Rishta</h1><p>' . htmlspecialchars($msg, ENT_QUOTES, 'UTF-8') . '</p>'
+        . '<p><a href="https://shiarishta.com">Back to shiarishta.com</a></p></body></html>';
+    exit;
+}
+
+// POST /api/users/me/pause { reason, detail } — pause instead of delete
+// (2026-12-14). Hides the profile (visibility=private), stamps the
+// matched status the reason implies, and records the reason as a PAUSE
+// row (kind='pause'), never as a deletion. Fully reversible in Settings.
+function userPauseMe(): void
+{
+    $user = requireAuthUser();
+    $uid = (string)$user['uid'];
+    $body = requestJson();
+    $reason = trim((string)($body['reason'] ?? ''));
+    $matchedByReason = [
+        'found_match_here' => 'matched_here',
+        'found_match_elsewhere' => 'matched_elsewhere',
+    ];
+    $matched = $matchedByReason[$reason] ?? 'paused';
+    $pdo = db();
+    try {
+        $pdo->prepare('UPDATE profiles SET visibility = ? WHERE user_id = ?')->execute(['private', $uid]);
+    } catch (Throwable) { /* no profile row yet — nothing to hide */ }
+    try {
+        $pdo->prepare('UPDATE users SET matched_status = ?, matched_at = UTC_TIMESTAMP() WHERE id = ?')
+            ->execute([$matched, $uid]);
+    } catch (Throwable $e) {
+        error_log('[api] pause matched-status not recorded: ' . substr($e->getMessage(), 0, 120));
+    }
+    recordDeletionFeedback($pdo, $uid, [
+        'kind' => 'pause',
+        'reason' => $reason,
+        'detail' => (string)($body['detail'] ?? ''),
+    ]);
+    json(['ok' => true, 'paused' => true, 'matchedStatus' => $matched]);
 }

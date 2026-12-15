@@ -860,6 +860,47 @@ function visibleProfile(array $row, ?array $viewer): ?array
 }
 
 /**
+ * Curated city/country SEO page slugs (mirrors src/data/locationSeo.js).
+ * Shared by the sitemap (routes/sitemap.php) and the admin thin-SEO
+ * report (routes/admin.php) so the two can never disagree about which
+ * location pages exist. Keep in sync with CITIES/COUNTRIES there.
+ */
+function curatedCitySlugs(): array
+{
+    return [
+        'karachi', 'lahore', 'sargodha', 'islamabad', 'rawalpindi', 'dubai', 'london', 'toronto',
+        'chicago', 'houston', 'new-york', 'silver-spring', 'detroit', 'tehran', 'qom', 'mashhad',
+        'isfahan', 'shiraz', 'tabriz', 'karaj', 'yazd', 'ahvaz', 'kerman', 'najaf',
+        'karbala', 'baghdad', 'basra', 'kufa', 'hillah', 'kirkuk', 'multan', 'faisalabad',
+        'hyderabad-pakistan', 'quetta', 'peshawar', 'gilgit', 'skardu', 'sialkot', 'gujranwala', 'jhang',
+        'parachinar', 'lucknow', 'hyderabad-india', 'mumbai', 'delhi', 'srinagar', 'kargil', 'chennai',
+        'bangalore', 'kolkata', 'patna', 'amroha', 'bhopal', 'manama', 'sitra', 'muharraq',
+        'beirut', 'baalbek', 'tyre', 'nabatiyeh', 'baku', 'ganja', 'sanaa', 'saada',
+        'qatif', 'al-ahsa', 'dammam', 'medina', 'kuwait-city', 'salmiya', 'abu-dhabi', 'sharjah',
+        'doha', 'muscat', 'damascus', 'aleppo', 'istanbul', 'ankara', 'izmir', 'kabul',
+        'herat', 'mazar-i-sharif', 'washington', 'boston', 'san-francisco', 'miami', 'philadelphia', 'minneapolis',
+        'denver', 'phoenix', 'san-diego', 'sacramento', 'portland', 'austin', 'san-antonio', 'baltimore',
+        'columbus', 'birmingham', 'manchester', 'bradford', 'leicester', 'glasgow', 'leeds', 'luton',
+        'sheffield', 'coventry', 'vancouver', 'montreal', 'ottawa', 'calgary', 'edmonton', 'mississauga',
+        'hamilton', 'sydney', 'melbourne', 'perth', 'brisbane', 'adelaide', 'berlin', 'hamburg',
+        'munich', 'frankfurt', 'cologne', 'paris', 'lyon', 'marseille', 'stockholm', 'malmo', 'gothenburg',
+        'amsterdam', 'the-hague', 'vienna', 'zurich', 'oslo', 'copenhagen', 'madrid', 'rome',
+        'dar-es-salaam', 'nairobi', 'johannesburg', 'auckland', 'singapore', 'kuala-lumpur', 'jakarta',
+    ];
+}
+
+function curatedCountrySlugs(): array
+{
+    return [
+        'pakistan', 'iran', 'uae', 'united-kingdom', 'usa', 'canada', 'iraq', 'india',
+        'bahrain', 'lebanon', 'azerbaijan', 'yemen', 'saudi-arabia', 'kuwait', 'qatar', 'oman',
+        'syria', 'turkey', 'afghanistan', 'australia', 'germany', 'france', 'sweden', 'netherlands',
+        'austria', 'switzerland', 'norway', 'denmark', 'spain', 'italy', 'tanzania', 'kenya',
+        'south-africa', 'new-zealand', 'singapore', 'malaysia', 'indonesia',
+    ];
+}
+
+/**
  * Location slugify — the frontend's slugifyLocation, exactly
  * (src/lib/format.js / scripts/prerender-routes.mjs): lowercase,
  * transliterate Latin diacritics (o-umlaut -> o), every run of

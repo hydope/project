@@ -136,6 +136,11 @@ export default function AdminAnalytics() {
   const [data, setData] = useState(null);
   const [seo, setSeo] = useState(null);
   const [leads, setLeads] = useState(null);
+  const [nudges, setNudges] = useState(null);
+  const [costs, setCosts] = useState(null);
+  const [nudgeBusy, setNudgeBusy] = useState('');
+  const [nudgeMsg, setNudgeMsg] = useState('');
+  const [costForm, setCostForm] = useState({ label: '', category: 'ads', amount: '', incurredOn: '' });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -145,14 +150,18 @@ export default function AdminAnalytics() {
     try {
       const customQs = range === 'custom' && customFrom && customTo ? `&from=${customFrom}&to=${customTo}` : '';
       const seoRange = ['7d', '30d', '90d', 'all'].includes(range) ? range : '7d';
-      const [a, s, l] = await Promise.all([
+      const [a, s, l, n, c] = await Promise.all([
         http.get(`/api/admin/analytics?range=${range}${customQs}`),
         http.get(`/api/admin/seo?range=${seoRange}`).catch(() => null),
         http.get('/api/admin/leads?limit=8').catch(() => null),
+        http.get('/api/admin/nudges').catch(() => null),
+        http.get('/api/admin/costs').catch(() => null),
       ]);
       setData(a);
       setSeo(s);
       setLeads(l);
+      setNudges(n);
+      setCosts(c);
     } catch (e) {
       setError(e?.message || 'Could not load analytics.');
     } finally {
@@ -161,6 +170,44 @@ export default function AdminAnalytics() {
   }, [range, customFrom, customTo]);
 
   useEffect(() => { load(); }, [load]);
+
+  const sendNudge = async (segment) => {
+    setNudgeBusy(segment);
+    setNudgeMsg('');
+    try {
+      const res = await http.post('/api/admin/nudges', { segment });
+      setNudgeMsg(`Sent ${res.sent ?? 0} nudge(s)${res.failed ? `, ${res.failed} failed` : ''}. Members nudged in the last 7 days and unsubscribed members are skipped.`);
+      setNudges(await http.get('/api/admin/nudges').catch(() => nudges));
+    } catch (e) {
+      setNudgeMsg(e?.message || 'Nudge send failed.');
+    } finally {
+      setNudgeBusy('');
+    }
+  };
+
+  const addCost = async () => {
+    try {
+      await http.post('/api/admin/costs', {
+        label: costForm.label,
+        category: costForm.category,
+        amount: Number(costForm.amount),
+        incurredOn: costForm.incurredOn || undefined,
+      });
+      setCostForm({ label: '', category: 'ads', amount: '', incurredOn: '' });
+      setCosts(await http.get('/api/admin/costs').catch(() => costs));
+    } catch (e) {
+      setNudgeMsg(e?.message || 'Could not save that cost.');
+    }
+  };
+
+  const deleteCost = async (id) => {
+    try {
+      await http.del(`/api/admin/costs/${id}`);
+      setCosts(await http.get('/api/admin/costs').catch(() => costs));
+    } catch (e) {
+      setNudgeMsg(e?.message || 'Could not delete that cost.');
+    }
+  };
 
   // Realtime polling (2026-11-15, Batch B): refresh every 30s so the
   // "right now" panel and its no-traffic alert stay honest while the
@@ -506,6 +553,124 @@ Joined, but invisible in browse — email not confirmed, or profile unfinished. 
           )}
         </section>
 
+        {/* Stuck-user one-click nudges + zero-result searches */}
+        <div className="grid gap-4 lg:grid-cols-2 mb-6">
+          <section className="rounded-xl border border-line/20 bg-elevated p-5">
+            <h3 className="text-sm font-bold text-ink mb-1">Nudge stuck members</h3>
+            <p className="text-xs text-muted mb-3">
+              One click emails a whole stuck segment (max 100). Unsubscribed members and anyone
+              nudged in the same segment within 7 days are skipped. Every email carries an
+              unsubscribe link; conversions are stamped when a member unsticks.
+            </p>
+            {nudgeMsg && <p className="text-xs text-muted mb-3">{nudgeMsg}</p>}
+            {!nudges?.segments?.length ? (
+              <p className="text-sm text-muted">Nudge segments unavailable.</p>
+            ) : (
+              <ul className="space-y-3">
+                {nudges.segments.map((seg) => (
+                  <li key={seg.key} className="flex flex-wrap items-center gap-3">
+                    <div className="flex-1 min-w-[180px]">
+                      <p className="text-sm font-semibold text-ink">{seg.label}</p>
+                      <p className="text-xs text-muted">
+                        {seg.eligible} stuck now · {seg.sent} nudged all time · {seg.converted} converted
+                      </p>
+                    </div>
+                    <button onClick={() => sendNudge(seg.key)} disabled={nudgeBusy === seg.key || seg.eligible === 0}
+                      className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-primary text-white disabled:opacity-40">
+                      {nudgeBusy === seg.key ? 'Sending…' : 'Email this segment'}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          <section className="rounded-xl border border-line/20 bg-elevated p-5">
+            <h3 className="text-sm font-bold text-ink mb-1">Searches that found nobody</h3>
+            <p className="text-xs text-muted mb-3">
+              {(data?.zeroResults?.total ?? 0).toLocaleString()} zero-result browse searches in
+              {' '}{data?.zeroResults?.windowDays ?? 30} days. Filter names only — never what anyone typed.
+              {data?.zeroResults?.sampled ? ' Breakdown sampled from the newest 5,000.' : ''}
+            </p>
+            {!data?.zeroResults?.combos?.length ? (
+              <p className="text-sm text-muted">No dead-end filter combinations recorded.</p>
+            ) : (
+              <>
+                <ul className="space-y-1.5 mb-3">
+                  {data.zeroResults.combos.map((c) => (
+                    <li key={c.filters} className="flex justify-between text-xs">
+                      <span className="font-mono text-ink">{c.filters}</span>
+                      <span className="text-muted font-bold">{c.n}×</span>
+                    </li>
+                  ))}
+                </ul>
+                <div className="flex flex-wrap gap-1.5">
+                  {(data.zeroResults.keys || []).map((k) => (
+                    <span key={k.key} className="text-[11px] px-2 py-0.5 rounded-full bg-hover text-ink font-semibold">
+                      {k.key} · {k.n}
+                    </span>
+                  ))}
+                </div>
+              </>
+            )}
+          </section>
+        </div>
+
+        {/* Manual cost ledger + unit economics */}
+        <section className="rounded-xl border border-line/20 bg-elevated p-5 mb-6">
+          <h3 className="text-sm font-bold text-ink mb-1">Costs &amp; unit economics</h3>
+          <p className="text-xs text-muted mb-3">
+            Spend is entered by hand — nothing is estimated. Unit costs divide total recorded
+            spend by verified females (photo/ID badge) and mutual pairs among real members.
+          </p>
+          {costs && (
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 text-center mb-4">
+              <div>
+                <p className="text-2xl font-extrabold text-ink">{costs.currency} {((costs.totalCents ?? 0) / 100).toLocaleString(undefined, { maximumFractionDigits: 2 })}</p>
+                <p className="text-xs text-muted mt-1">Total recorded spend</p>
+              </div>
+              <div>
+                <p className="text-2xl font-extrabold text-ink">{costs.costPerVerifiedFemale != null ? `${costs.currency} ${costs.costPerVerifiedFemale}` : '—'}</p>
+                <p className="text-xs text-muted mt-1">Per verified female ({costs.verifiedFemales ?? 0})</p>
+              </div>
+              <div>
+                <p className="text-2xl font-extrabold text-ink">{costs.costPerMutual != null ? `${costs.currency} ${costs.costPerMutual}` : '—'}</p>
+                <p className="text-xs text-muted mt-1">Per mutual pair ({costs.mutualPairs ?? 0})</p>
+              </div>
+              <div>
+                <p className="text-2xl font-extrabold text-ink">{(costs.rows || []).length}</p>
+                <p className="text-xs text-muted mt-1">Ledger entries</p>
+              </div>
+            </div>
+          )}
+          <div className="flex flex-wrap gap-2 mb-3">
+            <input value={costForm.label} onChange={(e) => setCostForm({ ...costForm, label: e.target.value })}
+              placeholder="Label (e.g. Facebook ads, hosting)" aria-label="Cost label" className="input flex-1 min-w-[180px] text-sm" />
+            <input value={costForm.category} onChange={(e) => setCostForm({ ...costForm, category: e.target.value })}
+              placeholder="Category" aria-label="Cost category" className="input w-28 text-sm" />
+            <input value={costForm.amount} onChange={(e) => setCostForm({ ...costForm, amount: e.target.value })}
+              placeholder="Amount" aria-label="Cost amount" inputMode="decimal" className="input w-28 text-sm" />
+            <input type="date" value={costForm.incurredOn} onChange={(e) => setCostForm({ ...costForm, incurredOn: e.target.value })}
+              aria-label="Cost date" className="input w-40 text-sm" />
+            <button onClick={addCost} disabled={!costForm.label.trim() || !(Number(costForm.amount) > 0)}
+              className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-primary text-white disabled:opacity-40">
+              Add cost
+            </button>
+          </div>
+          {(costs?.rows || []).length > 0 && (
+            <ul className="space-y-1.5">
+              {costs.rows.slice(0, 12).map((r) => (
+                <li key={r.id} className="flex flex-wrap items-center gap-3 text-xs">
+                  <span className="font-semibold text-ink">{r.label}</span>
+                  <span className="text-muted">{r.category} · {String(r.incurred_on).slice(0, 10)}</span>
+                  <span className="ml-auto font-bold text-ink">{r.currency} {(r.amount_cents / 100).toLocaleString(undefined, { maximumFractionDigits: 2 })}</span>
+                  <button onClick={() => deleteCost(r.id)} className="text-muted hover:text-danger font-semibold">Delete</button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
         {/* Realtime + alerting (2026-11-15, Batch B #4) */}
         {realtime && (
           <section className="rounded-xl border border-line/20 bg-elevated p-5 mb-6">
@@ -656,6 +821,30 @@ Joined, but invisible in browse — email not confirmed, or profile unfinished. 
             )}
           </section>
         </div>
+
+        {/* Thin-SEO location report (report only — displayed location
+            counts are not refreshed or changed here) */}
+        {seo?.thinLocations && (
+          <section className="rounded-xl border border-line/20 bg-elevated p-5 mb-6">
+            <h3 className="text-sm font-bold text-ink mb-1">Thin location pages</h3>
+            <p className="text-xs text-muted mb-3">
+              Curated city/country pages by qualifying profiles: {seo.thinLocations.summary.zero} with none
+              (noindex, out of the sitemap), {seo.thinLocations.summary.one} with 1, {seo.thinLocations.summary.two} with 2
+              (indexable but thin), {seo.thinLocations.summary.healthy} with 3+.
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              {(seo.thinLocations.rows || []).slice(0, 60).map((r) => (
+                <span key={`${r.type}-${r.slug}`} className="text-[11px] px-2 py-0.5 rounded-full bg-hover text-ink font-semibold"
+                  title={`${r.path} · ${r.indexState}`}>
+                  {r.type}/{r.slug} · {r.profiles}
+                </span>
+              ))}
+            </div>
+            {seo.thinLocations.totalThin > 60 && (
+              <p className="text-[11px] text-muted mt-2">Showing 60 of {seo.thinLocations.totalThin} thin pages, emptiest first.</p>
+            )}
+          </section>
+        )}
 
         <p className="text-[11px] text-muted">
 “Today” is the New York day. Traffic counts come from the site's own pageview log.

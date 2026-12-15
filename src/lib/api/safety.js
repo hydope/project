@@ -85,6 +85,7 @@ const isNotFound = (err) => /\(404\)|not found/i.test(err?.message || '');
 // sees. The admin "Deleted profiles" page maps keys back to labels with
 // deletionReasonLabel() — an unknown key renders as-is, never blank.
 export const DELETION_REASONS = [
+  { key: 'found_match_here', label: 'I found my match on Shia Rishta' },
   { key: 'found_match_elsewhere', label: 'I found a match elsewhere' },
   { key: 'no_suitable_matches', label: 'No suitable matches for me' },
   { key: 'too_few_members', label: 'Too few members here' },

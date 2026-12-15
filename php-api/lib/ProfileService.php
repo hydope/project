@@ -40,7 +40,75 @@ class ProfileService
         'nz' => 'New Zealand',
         'korea' => 'South Korea',
         'holland' => 'Netherlands',
+        // Demonyms (2026-12-14): members type their nationality into the
+        // country/citizenship fields ("Pakistani") and the value then
+        // never matches the country filter or mints a /country/pakistani
+        // page. Map the demonym to the country at save time.
+        'pakistani' => 'Pakistan', 'indian' => 'India',
+        'bangladeshi' => 'Bangladesh', 'afghan' => 'Afghanistan',
+        'iranian' => 'Iran', 'iraqi' => 'Iraq', 'lebanese' => 'Lebanon',
+        'syrian' => 'Syria', 'yemeni' => 'Yemen', 'bahraini' => 'Bahrain',
+        'kuwaiti' => 'Kuwait', 'qatari' => 'Qatar', 'omani' => 'Oman',
+        'emirati' => 'UAE', 'saudi arabian' => 'Saudi Arabia',
+        'azerbaijani' => 'Azerbaijan', 'turkish' => 'Turkey',
+        'british' => 'United Kingdom', 'american' => 'USA',
+        'canadian' => 'Canada', 'australian' => 'Australia',
+        'german' => 'Germany', 'french' => 'France', 'dutch' => 'Netherlands',
+        'swedish' => 'Sweden', 'norwegian' => 'Norway', 'danish' => 'Denmark',
+        'spanish' => 'Spain', 'italian' => 'Italy', 'austrian' => 'Austria',
+        'swiss' => 'Switzerland', 'singaporean' => 'Singapore',
+        'malaysian' => 'Malaysia', 'indonesian' => 'Indonesia',
+        'kenyan' => 'Kenya', 'tanzanian' => 'Tanzania',
+        'south african' => 'South Africa', 'new zealander' => 'New Zealand',
+        'sri lankan' => 'Sri Lanka', 'nepali' => 'Nepal',
     ];
+
+    /** City aliases members actually type (old names / abbreviations). */
+    private const CITY_CANONICAL = [
+        'bombay' => 'Mumbai', 'madras' => 'Chennai', 'calcutta' => 'Kolkata',
+        'bangalore' => 'Bengaluru', 'nyc' => 'New York',
+        'new york city' => 'New York', 'washington dc' => 'Washington',
+        'washington d.c.' => 'Washington', 'kuwait' => 'Kuwait City',
+    ];
+
+    /** Hobby spellings that mean the same chip in the filter list. */
+    private const HOBBY_CANONICAL = [
+        'reading books' => 'Reading', 'books' => 'Reading',
+        'travelling' => 'Travel', 'traveling' => 'Travel', 'travels' => 'Travel',
+        'cooking food' => 'Cooking', 'gym' => 'Fitness', 'workout' => 'Fitness',
+        'working out' => 'Fitness', 'football' => 'Football',
+        'soccer' => 'Football', 'movies' => 'Films', 'movie' => 'Films',
+        'watching movies' => 'Films', 'music listening' => 'Music',
+        'listening to music' => 'Music', 'gardening' => 'Gardening',
+        'photography' => 'Photography', 'cricket' => 'Cricket',
+    ];
+
+    /** Canonicalise a comma-joined citizenship list (demonyms included). */
+    public static function canonicalCitizenships(?string $csv): ?string
+    {
+        if ($csv === null) return null;
+        $out = [];
+        foreach (explode(',', $csv) as $tok) {
+            $v = self::canonicalCountry(trim($tok));
+            if ($v !== null && $v !== '' && !in_array($v, $out, true)) $out[] = $v;
+        }
+        return $out === [] ? null : implode(', ', $out);
+    }
+
+    /** Canonicalise a comma-joined hobby list: alias, title-case, dedupe. */
+    public static function canonicalHobbies(?string $csv): ?string
+    {
+        if ($csv === null) return null;
+        $out = [];
+        foreach (explode(',', $csv) as $tok) {
+            $v = trim((string)preg_replace('/\s+/', ' ', $tok));
+            if ($v === '') continue;
+            $v = self::HOBBY_CANONICAL[mb_strtolower($v, 'UTF-8')]
+                ?? mb_convert_case($v, MB_CASE_TITLE, 'UTF-8');
+            if (!in_array($v, $out, true)) $out[] = $v;
+        }
+        return $out === [] ? null : implode(', ', $out);
+    }
 
     /** Map a free-text country to its canonical form (null/'' pass through). */
     public static function canonicalCountry(?string $country): ?string
@@ -48,7 +116,10 @@ class ProfileService
         if ($country === null) return null;
         $v = trim((string)preg_replace('/\s+/', ' ', $country));
         if ($v === '') return null;
-        return self::COUNTRY_CANONICAL[mb_strtolower($v, 'UTF-8')] ?? $v;
+        // Unknown countries title-case ("pakistan" -> "Pakistan") so a
+        // citizenship typed lowercase still dedupes/matches the filter.
+        return self::COUNTRY_CANONICAL[mb_strtolower($v, 'UTF-8')]
+            ?? mb_convert_case($v, MB_CASE_TITLE, 'UTF-8');
     }
 
     /**
@@ -77,6 +148,9 @@ class ProfileService
             $v = mb_convert_case($v, MB_CASE_TITLE, 'UTF-8');
             if ($key === 'country') {
                 $v = self::canonicalCountry($v) ?? '';
+            }
+            if ($key === 'city') {
+                $v = self::CITY_CANONICAL[mb_strtolower($v, 'UTF-8')] ?? $v;
             }
             $data[$key] = $v === '' ? null : $v;
         }

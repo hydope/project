@@ -38,6 +38,8 @@ function ago(iso) {
 export default function AdminVerifications() {
   const [items, setItems] = useState([]);
   const [counts, setCounts] = useState({ pending: 0, approved: 0, rejected: 0 });
+  const [purge, setPurge] = useState(null);
+  const [purging, setPurging] = useState(false);
   const [loading, setLoading] = useState(true);
   const [status, setStatus] = useState('pending');
   const [fileUrl, setFileUrl] = useState('');
@@ -54,6 +56,7 @@ export default function AdminVerifications() {
       const data = await http.get(`/api/admin/verifications?status=${encodeURIComponent(s)}`);
       setItems(data.rows || []);
       setCounts(data.counts || { pending: 0, approved: 0, rejected: 0 });
+      setPurge(data.purge || null);
     } catch (e) {
       addToast(e.message || 'Could not load verifications.', 'error');
     } finally {
@@ -142,6 +145,37 @@ return (
             </button>
           ))}
         </div>
+
+        {/* Pending-upload purge: unreviewed ID/selfie files expire
+            after the TTL; reviewed files already died at review. */}
+        {purge && (
+          <div className="flex flex-wrap items-center gap-3 mb-4 p-3 rounded-xl border border-line/20 bg-elevated">
+            <p className="text-xs text-muted flex-1 min-w-[220px]">
+              Unreviewed uploads expire after {purge.ttlDays} days
+              {purge.oldestPendingDays != null ? ` · oldest pending is ${purge.oldestPendingDays}d old` : ''}
+              {purge.pendingExpired > 0
+                ? ` · ${purge.pendingExpired} past expiry, file still on disk`
+                : ' · none past expiry'}.
+            </p>
+            <button
+              disabled={purging || !purge.pendingExpired}
+              onClick={async () => {
+                setPurging(true);
+                try {
+                  const res = await http.post('/api/admin/verifications/purge-expired', {});
+                  addToast(`Purged ${res.purged ?? 0} expired upload(s)${res.remaining ? `, ${res.remaining} remaining` : ''}.`, 'success');
+                  await load();
+                } catch (e) {
+                  addToast(e.message || 'Purge failed.', 'error');
+                } finally {
+                  setPurging(false);
+                }
+              }}
+              className="px-3 py-1.5 rounded-lg text-xs font-semibold border border-line/30 text-muted disabled:opacity-40">
+              {purging ? 'Purging…' : 'Purge expired uploads'}
+            </button>
+          </div>
+        )}
 
         {status === 'pending' && selected.length > 0 && (
           <div className="flex flex-wrap items-center gap-2 mb-4 p-3 rounded-xl bg-primary/10 border border-primary/30">

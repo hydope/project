@@ -1200,6 +1200,40 @@ export default function Settings() {
                       aria-label="Anything else you'd like us to know? (optional)"
                     />
                     <p className="text-xs text-muted mt-2">You can delete without answering — just press &ldquo;Yes, delete everything&rdquo;.</p>
+                    {/* Pause instead (2026-12-14): hiding the profile is
+                        reversible and keeps messages/interests; the
+                        reason is recorded as a pause, not a deletion. */}
+                    <div className="mt-4 rounded-lg border border-line/20 p-3">
+                      <p className="text-sm font-medium text-ink">Not sure? Pause instead.</p>
+                      <p className="text-xs text-muted mt-1 mb-2">
+                        Your profile becomes private (only you can see it) and everything else stays.
+                        You can make it visible again any time in Privacy &amp; Safety.
+                      </p>
+                      <button
+                        type="button"
+                        disabled={deleteBusy}
+                        className="button secondary px-4 py-2 text-sm font-semibold disabled:opacity-40"
+                        onClick={async () => {
+                          setDeleteBusy(true);
+                          setDeleteError('');
+                          try {
+                            const { http } = await import('../lib/api/transport');
+                            await http.post('/api/users/me/pause', {
+                              reason: deleteReason || undefined,
+                              detail: deleteDetail.trim() || undefined,
+                            });
+                            setConfirmDeleteOpen(false);
+                            window.location.href = '/dashboard';
+                          } catch (e) {
+                            setDeleteError(e.message || 'Could not pause your account.');
+                          } finally {
+                            setDeleteBusy(false);
+                          }
+                        }}
+                      >
+                        Pause my profile instead
+                      </button>
+                    </div>
                   </ConfirmDialog>
                 </div>
               </div>

@@ -71,6 +71,13 @@ CREATE TABLE IF NOT EXISTS users (
   signup_utm_medium       VARCHAR(120) DEFAULT NULL,
   signup_utm_campaign     VARCHAR(160) DEFAULT NULL,
   signup_referrer_host    VARCHAR(255) DEFAULT NULL,
+  -- Member email unsubscribe (2026-12-14): set by the token link in
+  -- recovery/nudge mail; honoured by both senders. NULL = subscribed.
+  email_unsubscribed_at   DATETIME     DEFAULT NULL,
+  -- Matched status (2026-12-14): looking | matched_here |
+  -- matched_elsewhere | paused. NULL = never said (treated as looking).
+  matched_status          VARCHAR(20)  DEFAULT NULL,
+  matched_at              DATETIME     DEFAULT NULL,
   created_at              DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
   UNIQUE KEY uq_users_email (email),
   KEY idx_users_role (role),
@@ -364,6 +371,10 @@ CREATE TABLE IF NOT EXISTS verifications (
   reviewed_by  CHAR(36)     DEFAULT NULL,
   created_at   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
   reviewed_at  DATETIME     DEFAULT NULL,
+  -- Pending-upload purge (2026-12-14): stamped when an unreviewed ID/selfie
+  -- file past its TTL is deleted and the row expires. Reviewed rows are
+  -- never purged by that sweep (their files die at review time).
+  purged_at    DATETIME     DEFAULT NULL,
   KEY idx_verifications_status (status, created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -652,6 +663,9 @@ CREATE TABLE IF NOT EXISTS account_deletion_feedback (
   reason        VARCHAR(64)  DEFAULT NULL,
   detail        TEXT         DEFAULT NULL,
   is_test       TINYINT(1)   NOT NULL DEFAULT 0,
+  -- deletion | pause (2026-12-14): pause-instead-of-delete reasons share
+  -- this table but must never be counted as deletions.
+  kind          VARCHAR(16)  NOT NULL DEFAULT 'deletion',
   created_at    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
   KEY idx_adf_created (created_at),
   KEY idx_adf_reason (reason)
@@ -789,3 +803,32 @@ CREATE TABLE IF NOT EXISTS social_state (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 -- Marker bump 2026-11-29: blog topic batch 2 (89 fresh topics) - reseeds blog_queue via migrateAddBlogQueueTable.
 -- Marker bump 2026-11-29b: reset batch-2 blog topics burned by the truncation storm (migrateResetBlogQueueBatch2).
+
+-- Admin cost ledger (2026-12-14): manual spend entries so the admin can
+-- read cost per verified female / per mutual pair. Also created by
+-- migrateAddAdminOpsTables() in lib/migrate.php.
+CREATE TABLE IF NOT EXISTS admin_cost_ledger (
+  id           CHAR(36)     NOT NULL PRIMARY KEY,
+  label        VARCHAR(160) NOT NULL,
+  category     VARCHAR(60)  NOT NULL DEFAULT 'other',
+  amount_cents BIGINT       NOT NULL DEFAULT 0,
+  currency     VARCHAR(3)   NOT NULL DEFAULT 'USD',
+  incurred_on  DATE         NOT NULL,
+  note         VARCHAR(500) DEFAULT NULL,
+  created_by   VARCHAR(320) DEFAULT NULL,
+  created_at   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  KEY idx_cost_incurred (incurred_on)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Stuck-user nudges (2026-12-14): one row per admin one-click segment
+-- email actually sent; converted_at is stamped when the member later
+-- clears the stuck state the segment targeted.
+CREATE TABLE IF NOT EXISTS admin_nudges (
+  id           CHAR(36)    NOT NULL PRIMARY KEY,
+  user_id      CHAR(36)    NOT NULL,
+  segment      VARCHAR(40) NOT NULL,
+  sent_at      DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  converted_at DATETIME    DEFAULT NULL,
+  KEY idx_nudge_user_segment (user_id, segment, sent_at),
+  KEY idx_nudge_segment (segment, sent_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

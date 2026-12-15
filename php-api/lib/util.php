@@ -187,7 +187,10 @@ function deletionLooksTest(array $user, string $detail): bool
 
 function recordDeletionFeedback(PDO $pdo, string $uid, array $body): void
 {
-    $validReasons = ['found_match_elsewhere', 'no_suitable_matches', 'too_few_members', 'nobody_replies', 'privacy', 'too_complicated', 'other', 'prefer_not_to_say'];
+    // found_match_here is split from found_match_elsewhere (2026-12-14):
+    // a match made ON the platform is a success outcome, not churn, and
+    // lumping the two hid the only number that proves the product works.
+    $validReasons = ['found_match_here', 'found_match_elsewhere', 'no_suitable_matches', 'too_few_members', 'nobody_replies', 'privacy', 'too_complicated', 'other', 'prefer_not_to_say'];
     $reason = isset($body['reason']) ? trim((string)$body['reason']) : '';
     if ($reason !== '' && !in_array($reason, $validReasons, true)) {
         $reason = 'other';
@@ -204,19 +207,32 @@ function recordDeletionFeedback(PDO $pdo, string $uid, array $body): void
         $p = $pdo->prepare('SELECT city, country FROM profiles WHERE user_id = ? LIMIT 1');
         $p->execute([$uid]);
         $prof = $p->fetch() ?: [];
-        $pdo->prepare('INSERT INTO account_deletion_feedback (id, user_id, display_name, email, city, country, joined_at, reason, detail, is_test) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-            ->execute([
-                uuid(),
-                $uid,
-                (string)($user['display_name'] ?? ''),
-                (string)($user['email'] ?? ''),
-                ($prof['city'] ?? null) !== '' ? ($prof['city'] ?? null) : null,
-                ($prof['country'] ?? null) !== '' ? ($prof['country'] ?? null) : null,
-                $user['created_at'] ?? null,
-                $reason === '' ? null : $reason,
-                $detail === '' ? null : $detail,
-                deletionLooksTest($user, $detail) ? 1 : 0,
-            ]);
+        $kind = (($body['kind'] ?? '') === 'pause') ? 'pause' : 'deletion';
+        $values = [
+            uuid(),
+            $uid,
+            (string)($user['display_name'] ?? ''),
+            (string)($user['email'] ?? ''),
+            ($prof['city'] ?? null) !== '' ? ($prof['city'] ?? null) : null,
+            ($prof['country'] ?? null) !== '' ? ($prof['country'] ?? null) : null,
+            $user['created_at'] ?? null,
+            $reason === '' ? null : $reason,
+            $detail === '' ? null : $detail,
+            deletionLooksTest($user, $detail) ? 1 : 0,
+        ];
+        try {
+            $pdo->prepare('INSERT INTO account_deletion_feedback (id, user_id, display_name, email, city, country, joined_at, reason, detail, is_test, kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+                ->execute([...$values, $kind]);
+        } catch (Throwable) {
+            // Pre-migration fallback: no kind column yet. A pause row
+            // recorded without kind would read as a deletion, so only
+            // deletions fall back; a pause reason is dropped rather
+            // than miscounted until the column lands.
+            if ($kind === 'deletion') {
+                $pdo->prepare('INSERT INTO account_deletion_feedback (id, user_id, display_name, email, city, country, joined_at, reason, detail, is_test) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+                    ->execute($values);
+            }
+        }
     } catch (Throwable $e) {
         error_log('[api] deletion feedback not recorded: ' . substr($e->getMessage(), 0, 120));
     }
@@ -311,4 +327,48 @@ function signupAttribution(array $payload): array
         if (is_string($host) && $host !== '') $refHost = mb_substr(strtolower($host), 0, 255);
     }
     return [$clean('utm_source', 120), $clean('utm_medium', 120), $clean('utm_campaign', 160), $refHost];
+}
+
+// ── Member email unsubscribe (2026-12-14) ────────────────────────────────
+// Recovery and admin-nudge mail previously had NO way out: the drip ran
+// weekly forever with no unsubscribe link, which is both a spam-complaint
+// risk and (for bulk-ish mail) a compliance gap. The token is an HMAC of
+// the user id under the at-rest data key — deterministic, so every email
+// carries the same working link and no token column has to be stored or
+// rotated. Honoured state lives on users.email_unsubscribed_at; senders
+// check memberEmailUnsubscribed() (pre-migration column absence reads as
+// subscribed, matching today's behaviour, never a 500).
+function memberUnsubscribeToken(string $userId): string
+{
+    try {
+        return hash_hmac('sha256', 'member-unsub:' . $userId, dataKey());
+    } catch (Throwable) {
+        return '';
+    }
+}
+
+function memberUnsubscribeUrl(string $userId): string
+{
+    $token = memberUnsubscribeToken($userId);
+    if ($token === '') return '';
+    return 'https://shiarishta.com/api/users/unsubscribe?u=' . rawurlencode($userId) . '&t=' . $token;
+}
+
+/** Footer line appended to recovery/nudge mail; '' when no key is set. */
+function memberUnsubscribeFooter(string $userId): string
+{
+    $url = memberUnsubscribeUrl($userId);
+    return $url === '' ? '' : "\n\nDon't want these reminder emails? Unsubscribe: {$url}";
+}
+
+function memberEmailUnsubscribed(string $userId): bool
+{
+    try {
+        $stmt = db()->prepare('SELECT email_unsubscribed_at FROM users WHERE id = ? LIMIT 1');
+        $stmt->execute([$userId]);
+        $row = $stmt->fetch();
+        return is_array($row) && !empty($row['email_unsubscribed_at']);
+    } catch (Throwable) {
+        return false; // column not migrated yet — subscribed, as before
+    }
 }

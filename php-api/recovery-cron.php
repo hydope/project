@@ -100,6 +100,18 @@ try {
 
 $real = "u.email NOT LIKE 'seeded-%@shiarishta.com' AND u.is_admin = 0 AND u.is_test = 0";
 
+// Member unsubscribe (2026-12-14): every reminder carries a token
+// unsubscribe link (appended in sendReminder) and unsubscribed members
+// are excluded from all three drips. This cron does not run
+// migrateSchema(), so probe for the column and degrade to the old
+// behaviour until the API migration has landed it.
+$unsubWhere = '';
+try {
+    if (db()->query("SHOW COLUMNS FROM users LIKE 'email_unsubscribed_at'")->fetchAll()) {
+        $unsubWhere = ' AND u.email_unsubscribed_at IS NULL';
+    }
+} catch (Throwable) { /* pre-migration: no unsubscribe state to honour */ }
+
 // --- Email templates -------------------------------------------------------
 function verifyUrl(string $userId): string
 {
@@ -211,6 +223,7 @@ function sendReminder(string $stage, string $userId, array $mail): bool
         error_log("[recovery] {$stage} not sent for user {$userId}: mail disabled");
         return false;
     }
+    $mail['text'] = (string)($mail['text'] ?? '') . memberUnsubscribeFooter($userId);
     $result = mailSend($mail);
     if (empty($result['sent'])) {
         error_log("[recovery] {$stage} send failed for user {$userId}: " . (string)($result['error'] ?? 'transport reported failure'));
@@ -231,7 +244,7 @@ $verifySkipped = 0;
 $verifyFailed = 0;
 $unverified = db()->query(
     "SELECT u.id, u.email, u.display_name FROM users u
-     WHERE {$real} AND u.email_verified = 0
+     WHERE {$real}{$unsubWhere} AND u.email_verified = 0
      ORDER BY u.created_at ASC"
 )->fetchAll(PDO::FETCH_ASSOC);
 
@@ -283,7 +296,7 @@ $completeFailed = 0;
 $incomplete = db()->query(
     "SELECT u.id, u.email, u.display_name FROM users u
      LEFT JOIN profiles p ON p.user_id = u.id
-     WHERE {$real} AND u.email_verified = 1
+     WHERE {$real}{$unsubWhere} AND u.email_verified = 1
        AND ((p.bio IS NULL OR p.bio = '') OR (p.city IS NULL OR p.city = ''))
      ORDER BY u.created_at ASC"
 )->fetchAll(PDO::FETCH_ASSOC);
@@ -329,7 +342,7 @@ if (siteSettingBool('interest_nudge_enabled', true)) {
         "SELECT u.id, u.email, u.display_name, u.email_verified, p.notification_prefs
          FROM users u
          LEFT JOIN profiles p ON p.user_id = u.id
-         WHERE {$real}
+         WHERE {$real}{$unsubWhere}
            AND EXISTS (
              SELECT 1 FROM interests i
              JOIN users s ON s.id = i.from_user_id

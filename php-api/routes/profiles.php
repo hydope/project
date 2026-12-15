@@ -2299,6 +2299,16 @@ function profileUpdate(): void
                 $b['country'] = $tmp['country'];
             }
         }
+        // Taxonomy canonicalisation at save time (2026-12-14): demonym
+        // citizenships ("Pakistani") and hobby spelling variants store
+        // as the canonical chip, so filter options stop fragmenting.
+        // Existing rows are NOT rewritten — no member count moves.
+        if ($key === 'citizenships' && (is_string($v) || is_array($v))) {
+            $v = ProfileService::canonicalCitizenships(is_array($v) ? implode(', ', array_map('strval', $v)) : $v);
+        }
+        if ($key === 'hobbies' && is_string($v)) {
+            $v = ProfileService::canonicalHobbies($v);
+        }
         if ($col === 'display_name' && ($v === null || trim((string)$v) === '')) continue;
         // One entry per column: $cols carries both spellings of several
         // columns (contact_visibility/contactVisibility,

@@ -52,6 +52,8 @@ export default function AdminSocialScheduler() {
   const [posts, setPosts] = useState([]);
   const [publisher, setPublisher] = useState(null);
   const [deadTargets, setDeadTargets] = useState([]);
+  const [failureSummary, setFailureSummary] = useState(null);
+  const [retryingAll, setRetryingAll] = useState(false);
   const [autopilot, setAutopilot] = useState(null);
   const [settings, setSettings] = useState(null);
   const [activity, setActivity] = useState([]);
@@ -99,6 +101,7 @@ export default function AdminSocialScheduler() {
       setPosts(list.posts || []);
       setPublisher(list.publisher || null);
       setDeadTargets(list.deadTargets || []);
+      setFailureSummary(list.failureSummary || null);
       setAutopilot(ap.autopilot || null);
       applySettings(st.settings || null);
       setActivity(act.events || []);
@@ -237,6 +240,23 @@ export default function AdminSocialScheduler() {
     }
   };
 
+  // Chunked retry-all-failed: resets one chunk to pending for the
+  // publish cron; repeat while the server reports a remainder.
+  const retryAllFailed = async () => {
+    setRetryingAll(true);
+    setError('');
+    setNotice('');
+    try {
+      const res = await http.post('/api/admin/social/posts/retry-failed', { chunk: 50 });
+      setNotice(`Reset ${res.reset ?? 0} failed target(s) to pending for the publisher${res.remaining ? ` — ${res.remaining} still failed/dead, retry again for the next chunk` : ''}.`);
+      await load();
+    } catch (e) {
+      setError(e.message || 'Retry-all failed.');
+    } finally {
+      setRetryingAll(false);
+    }
+  };
+
   const saveAutopilot = async (next) => {
     setAutopilot(next);
     try {
@@ -291,6 +311,28 @@ export default function AdminSocialScheduler() {
               {publisher.ok ? '' : ' (that run reported an error)'} · {publisher.processed} target(s) processed.
             </p>
           )
+        )}
+
+        {/* ── Failure summary: true totals by platform/status/error ── */}
+        {failureSummary && failureSummary.total > 0 && (
+          <div className="mb-4 text-sm px-3 py-2 rounded border" style={{ borderColor: 'var(--color-border)' }}>
+            <p className="font-bold flex flex-wrap items-center gap-2">
+              {failureSummary.total} failed/dead target(s) in total
+              <button type="button" className="underline disabled:opacity-40 font-semibold"
+                disabled={retryingAll} onClick={retryAllFailed}>
+                {retryingAll ? 'Resetting…' : 'Retry all failed (next 50)'}
+              </button>
+            </p>
+            <ul className="mt-1 space-y-1">
+              {(failureSummary.groups || []).map((g, i) => (
+                <li key={i} className="flex flex-wrap items-center gap-2">
+                  <span className="font-semibold">{g.platform}</span>
+                  <span>· {g.status} · {g.count}×</span>
+                  <span style={{ color: 'var(--color-ink-secondary)' }}>{g.error}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
         )}
 
         {/* ── Needs attention: watchdog dead-letter ──────────── */}

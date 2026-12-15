@@ -91,6 +91,7 @@ function migrateSchema(): void
     migrateAddSignupAttributionColumns();
     migrateAddMarjaVisibleColumn();
     migrateAddWaliExpiryColumn();
+    migrateAddAdminOpsTables();
 
     // Cheap "already migrated" probe. Must check a LATE table too: probing only
     // users.* would skip migration forever after a partial run (a lesson learned
@@ -2176,5 +2177,62 @@ function migrateAddSocialReliability(): void
         );
     } catch (Throwable $e) {
         error_log('[api] migration (social reliability) issue: ' . substr($e->getMessage(), 0, 120));
+    }
+}
+
+/**
+ * Admin blind-spots batch (2026-12-14): member email unsubscribe +
+ * matched status on users, pending-ID purge stamp on verifications,
+ * pause-vs-deletion kind on account_deletion_feedback, and the
+ * admin_cost_ledger / admin_nudges tables. All additive and probed;
+ * also declared in db/schema.sql, whose digest change reopens the
+ * migration pass. Every reader/writer of these columns also has a
+ * pre-migration fallback, so live never 500s if this has not run yet.
+ */
+function migrateAddAdminOpsTables(): void
+{
+    $addCol = static function (string $table, string $col, string $def): void {
+        try {
+            $cols = db()->query("SHOW COLUMNS FROM {$table} LIKE '{$col}'")->fetchAll();
+            if (!$cols) {
+                db()->exec("ALTER TABLE {$table} ADD COLUMN {$col} {$def}");
+            }
+        } catch (Throwable $e) {
+            error_log("[api] migration (admin ops {$table}.{$col}) issue: " . substr($e->getMessage(), 0, 120));
+        }
+    };
+    $addCol('users', 'email_unsubscribed_at', 'DATETIME DEFAULT NULL');
+    $addCol('users', 'matched_status', 'VARCHAR(20) DEFAULT NULL');
+    $addCol('users', 'matched_at', 'DATETIME DEFAULT NULL');
+    $addCol('verifications', 'purged_at', 'DATETIME DEFAULT NULL');
+    $addCol('account_deletion_feedback', 'kind', "VARCHAR(16) NOT NULL DEFAULT 'deletion'");
+    try {
+        db()->exec(
+            "CREATE TABLE IF NOT EXISTS admin_cost_ledger (
+                id           CHAR(36)     NOT NULL PRIMARY KEY,
+                label        VARCHAR(160) NOT NULL,
+                category     VARCHAR(60)  NOT NULL DEFAULT 'other',
+                amount_cents BIGINT       NOT NULL DEFAULT 0,
+                currency     VARCHAR(3)   NOT NULL DEFAULT 'USD',
+                incurred_on  DATE         NOT NULL,
+                note         VARCHAR(500) DEFAULT NULL,
+                created_by   VARCHAR(320) DEFAULT NULL,
+                created_at   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                KEY idx_cost_incurred (incurred_on)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        );
+        db()->exec(
+            "CREATE TABLE IF NOT EXISTS admin_nudges (
+                id           CHAR(36)    NOT NULL PRIMARY KEY,
+                user_id      CHAR(36)    NOT NULL,
+                segment      VARCHAR(40) NOT NULL,
+                sent_at      DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                converted_at DATETIME    DEFAULT NULL,
+                KEY idx_nudge_user_segment (user_id, segment, sent_at),
+                KEY idx_nudge_segment (segment, sent_at)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        );
+    } catch (Throwable $e) {
+        error_log('[api] migration (admin ops tables) issue: ' . substr($e->getMessage(), 0, 120));
     }
 }

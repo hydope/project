@@ -16,6 +16,7 @@ export default function AdminDeletedProfiles() {
   const [rows, setRows] = useState([]);
   const [total, setTotal] = useState(0);
   const [byReason, setByReason] = useState({});
+  const [pauseByReason, setPauseByReason] = useState({});
   const [offset, setOffset] = useState(0);
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -48,6 +49,7 @@ export default function AdminDeletedProfiles() {
       setTotal(result.total || 0);
       setTestTotal(result.testTotal || 0);
       setByReason(result.byReason || {});
+      setPauseByReason(result.pauseByReason || {});
       setHasMore(!!result.hasMore);
       setOffset(nextOffset);
     } catch (e) {
@@ -113,6 +115,14 @@ export default function AdminDeletedProfiles() {
               );
             })}
           </div>
+        )}
+        {/* Pause-instead-of-delete split: pauses are not deletions and
+            are never counted above; found-match-here is a success. */}
+        {Object.keys(pauseByReason).length > 0 && (
+          <p className="text-xs text-muted mb-4">
+            Paused instead of deleting:{' '}
+            {Object.entries(pauseByReason).map(([key, n]) => `${deletionReasonLabel(key === 'none' ? null : key)} (${n})`).join(' · ')}
+          </p>
         )}
         <div className="flex flex-wrap gap-2 mb-4">
           <input value={query} onChange={(e) => setQuery(e.target.value)}

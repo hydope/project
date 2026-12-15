@@ -312,6 +312,11 @@ function routeAdminSocial(string $method, array $segments): void
         if ($method === 'PUT' || $method === 'POST') { socialSettingsUpdate(); return; }
     }
     if ($sub === 'activity' && $method === 'GET') { socialActivityList(); return; }
+    // Chunked retry-all-failed (2026-12-14): must precede posts/:id.
+    if ($sub === 'posts' && $method === 'POST' && ($segments[1] ?? null) === 'retry-failed') {
+        socialRetryAllFailed();
+        return;
+    }
     if ($sub === 'posts') {
         $id = $segments[1] ?? null;
         if ($method === 'GET' && $id === null) { socialPostsList(); return; }
@@ -795,6 +800,7 @@ function socialPostsList(): void
         'posts' => $out,
         'publisher' => socialHeartbeatPayload(socialPublisherHeartbeat(), time()),
         'deadTargets' => $dead,
+        'failureSummary' => socialFailureSummary(),
     ]);
 }
 
@@ -1330,4 +1336,116 @@ function routeSocialIngest(): void
         json(['error' => 'ingest insert failed: ' . substr($e->getMessage(), 0, 160)], 500);
     }
     json(['ok' => true, 'post' => socialLoadPost($postId), 'skipped' => $skipped], 201);
+}
+
+// ── Failure aggregation + chunked retry-all (2026-12-14) ────────────────
+// The dead-target list above is LIMIT-capped, so "42 dead" could really
+// be 400 and nobody could tell whether it was one root cause or forty.
+// This summary aggregates EVERY failed/dead target by
+// platform × status × normalised error with a real COUNT(*), so the
+// operator sees the true size and shape of the failure pile.
+
+/** Normalise an error string for grouping: ids/numbers/URLs stripped. */
+function socialNormaliseError(?string $error): string
+{
+    $e = strtolower(trim((string)$error));
+    if ($e === '') return '(no error recorded)';
+    $e = (string)preg_replace('#https?://\S+#', '<url>', $e);
+    $e = (string)preg_replace('/\b[0-9a-f]{16,}\b/', '<id>', $e);
+    $e = (string)preg_replace('/\b\d{6,}\b/', '<id>', $e);
+    $e = (string)preg_replace('/\d+/', '#', $e);
+    $e = trim((string)preg_replace('/\s+/', ' ', $e));
+    return mb_substr($e, 0, 160);
+}
+
+function socialFailureSummary(): array
+{
+    $groups = [];
+    $total = 0;
+    try {
+        $rows = db()->query(
+            "SELECT platform, status, error, COUNT(*) AS n
+               FROM social_post_targets
+              WHERE status IN ('failed', 'dead')
+              GROUP BY platform, status, error"
+        )->fetchAll(PDO::FETCH_ASSOC);
+        foreach ($rows as $r) {
+            $key = (string)$r['platform'] . '|' . (string)$r['status'] . '|' . socialNormaliseError($r['error'] ?? null);
+            if (!isset($groups[$key])) {
+                $groups[$key] = [
+                    'platform' => (string)$r['platform'],
+                    'status' => (string)$r['status'],
+                    'error' => socialNormaliseError($r['error'] ?? null),
+                    'count' => 0,
+                ];
+            }
+            $groups[$key]['count'] += (int)$r['n'];
+            $total += (int)$r['n'];
+        }
+    } catch (Throwable $e) {
+        error_log('[social] failure summary failed: ' . substr($e->getMessage(), 0, 120));
+    }
+    $groups = array_values($groups);
+    usort($groups, static fn($a, $b) => $b['count'] <=> $a['count']);
+    return ['total' => $total, 'groups' => array_slice($groups, 0, 30)];
+}
+
+/**
+ * POST /api/admin/social/posts/retry-failed { platform?, chunk? }
+ * Resets failed/dead targets to pending in one bounded chunk (default
+ * 50, max 200) for the publish cron/watchdog to pick up — it does NOT
+ * publish inline, so a huge backlog cannot blow the request wall.
+ * platform_post_id is preserved (Instagram resumable container), the
+ * same invariant as the per-target retry. Returns how many were reset
+ * and how many remain, so the UI can offer "retry next chunk".
+ */
+function socialRetryAllFailed(): void
+{
+    requireAdminUser();
+    $body = requestJson();
+    $platform = trim((string)($body['platform'] ?? ''));
+    if ($platform !== '' && !in_array($platform, ['facebook', 'instagram', 'youtube'], true)) {
+        je('Unknown platform.', 400);
+    }
+    $chunk = max(1, min(200, (int)($body['chunk'] ?? 50)));
+    $where = "status IN ('failed', 'dead')" . ($platform !== '' ? ' AND platform = ?' : '');
+    $params = $platform !== '' ? [$platform] : [];
+
+    $stmt = db()->prepare("SELECT id, post_id FROM social_post_targets WHERE {$where} ORDER BY updated_at ASC LIMIT {$chunk}");
+    $stmt->execute($params);
+    $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+    $reset = 0;
+    $postIds = [];
+    if ($rows) {
+        $ids = array_map(static fn($r) => (string)$r['id'], $rows);
+        $ph = implode(',', array_fill(0, count($ids), '?'));
+        // Guarded by status again: a target that published between the
+        // SELECT and here is never reset (no double-post).
+        $upd = db()->prepare(
+            "UPDATE social_post_targets
+                SET status = 'pending', error = NULL, retry_attempts = 0,
+                    next_retry_at = NULL, updated_at = UTC_TIMESTAMP()
+              WHERE id IN ({$ph}) AND status IN ('failed', 'dead')"
+        );
+        $upd->execute($ids);
+        $reset = $upd->rowCount();
+        foreach ($rows as $r) $postIds[(string)$r['post_id']] = true;
+        foreach (array_keys($postIds) as $postId) {
+            if (function_exists('socialRecalcPostStatus')) {
+                socialRecalcPostStatus($postId);
+            }
+        }
+    }
+    $remaining = 0;
+    try {
+        $stmt = db()->prepare("SELECT COUNT(*) AS n FROM social_post_targets WHERE {$where}");
+        $stmt->execute($params);
+        $remaining = (int)($stmt->fetch()['n'] ?? 0);
+    } catch (Throwable) { /* advisory */ }
+    auditLog('social.retry_all_failed', 'social_post', '', [
+        'platform' => $platform === '' ? null : $platform,
+        'reset' => $reset,
+        'remaining' => $remaining,
+    ]);
+    json(['ok' => true, 'reset' => $reset, 'remaining' => $remaining]);
 }

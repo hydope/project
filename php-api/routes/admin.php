@@ -456,6 +456,11 @@ function routeAdmin(string $method, array $segments): void
         return;
     }
     if ($method === 'GET' && $action === 'verifications') { adminVerificationsList(); return; }
+    // POST /verifications/purge-expired — must precede the /:id branch.
+    if ($method === 'POST' && $action === 'verifications' && ($segments[1] ?? null) === 'purge-expired') {
+        adminPurgeExpiredVerifications();
+        return;
+    }
     if ($method === 'POST' && $action === 'verifications' && ($segments[1] ?? null) === 'bulk'
         && ($segments[2] ?? null) === null) {
         // POST /api/admin/verifications/bulk — the collection form. This is the
@@ -496,6 +501,16 @@ function routeAdmin(string $method, array $segments): void
         return;
     }
     if ($method === 'GET' && $action === 'funnel') { adminFunnel(); return; }
+    // Stuck-user one-click nudges + manual cost ledger (2026-12-14).
+    if ($action === 'nudges' && ($segments[1] ?? null) === null) {
+        if ($method === 'GET') { adminNudgesSummary(); return; }
+        if ($method === 'POST') { adminNudgesSend(); return; }
+    }
+    if ($action === 'costs') {
+        if ($method === 'GET' && ($segments[1] ?? null) === null) { adminCostsList(); return; }
+        if ($method === 'POST' && ($segments[1] ?? null) === null) { adminCostsCreate(); return; }
+        if ($method === 'DELETE' && ($segments[1] ?? null) !== null) { adminCostsDelete((string)$segments[1]); return; }
+    }
     if ($method === 'GET' && $action === 'wali') { adminWaliLinks(); return; }
     if ($method === 'POST' && $action === 'wali' && ($segments[1] ?? null) !== null && ($segments[2] ?? null) === 'revoke') { adminWaliRevoke((string)$segments[1]); return; }
     if ($method === 'GET' && $action === 'reports') { adminReports(); return; }
@@ -604,7 +619,34 @@ function adminVerificationsList(): void
     }
     unset($r);
 
-    json(['rows' => $rows, 'counts' => $counts]);
+    // Pending-upload purge visibility (2026-12-14): unreviewed ID/selfie
+    // files expire after the TTL below; the queue shows how many are
+    // already past it and how old the oldest pending upload is, so the
+    // purge is never a surprise. Approved/rejected files already died
+    // at review time and are never touched by the sweep.
+    $purge = ['ttlDays' => verificationPendingTtlDays(), 'pendingExpired' => 0, 'oldestPendingDays' => null];
+    try {
+        $stmt = db()->prepare(
+            "SELECT COUNT(*) AS expired,
+                    DATEDIFF(UTC_TIMESTAMP(), MIN(created_at)) AS oldest_days
+               FROM verifications
+              WHERE status = 'pending' AND kind IN ('selfie', 'id_document')"
+        );
+        $stmt->execute();
+        $agg = $stmt->fetch() ?: [];
+        $purge['oldestPendingDays'] = isset($agg['oldest_days']) && $agg['oldest_days'] !== null ? (int)$agg['oldest_days'] : null;
+        $stmt = db()->prepare(
+            "SELECT COUNT(*) AS n FROM verifications
+              WHERE status = 'pending' AND kind IN ('selfie', 'id_document')
+                AND storage_path <> '' AND storage_path <> 'account-review'
+                AND created_at < UTC_TIMESTAMP() - INTERVAL ? DAY"
+        );
+        $stmt->bindValue(1, $purge['ttlDays'], PDO::PARAM_INT);
+        $stmt->execute();
+        $purge['pendingExpired'] = (int)($stmt->fetch()['n'] ?? 0);
+    } catch (Throwable) { /* visibility is advisory */ }
+
+    json(['rows' => $rows, 'counts' => $counts, 'purge' => $purge]);
 }
 
 // Delete a reviewed verification document and clear its path (2026-11-10,
@@ -732,6 +774,11 @@ function adminVerificationFile(string $verificationId): void
         je('File missing on disk.', 404);
     }
 
+    // Read-view audit (2026-12-14): viewing an identity document is
+    // itself a sensitive read, so the audit row is written BEFORE the
+    // content is decrypted/returned — a view that happened is always
+    // attributable, even if the stream then fails.
+    auditLog('verification.file_viewed', 'verification', $verificationId, []);
     // Decrypt in memory, then stream. The plaintext never touches disk and is
     // never cached: no-store on every response, and admins are the only readers.
     $plain = decBytesAtRest((string)@file_get_contents($realFile));
@@ -1341,6 +1388,7 @@ function adminAnalytics(): void
             'total' => $leaksTotal,
             'rows' => $leakRows,
         ],
+        'zeroResults' => adminZeroResults(),
         'charts' => [
             [
                 'key' => 'memberGrowth',
@@ -1767,6 +1815,7 @@ function adminSeoAnalytics(): void
         'channels' => $channels,
         'devices' => $devices,
         'realtime' => $realtime,
+        'thinLocations' => adminThinSeoLocations(),
     ]);
 }
 function adminReports(): void
@@ -1947,7 +1996,15 @@ function adminDeletedProfiles(): void
     try {
         deletionFeedbackEnsureTest(db());
     } catch (Throwable) { /* the reads below tolerate a missing table */ }
-    $where = [];
+    // Pause-vs-deletion split (2026-12-14): pause rows share the table
+    // (kind='pause') and must never inflate deletion counts. Pre-
+    // migration databases have no kind column and no pause rows (the
+    // writer drops them rather than miscount), so probe and degrade.
+    $hasKind = false;
+    try {
+        $hasKind = (bool)db()->query("SHOW COLUMNS FROM account_deletion_feedback LIKE 'kind'")->fetchAll();
+    } catch (Throwable) { /* table missing — handled below */ }
+    $where = $hasKind ? ["kind = 'deletion'"] : [];
     $params = [];
     if ($testMode === 'exclude') {
         $where[] = 'is_test = 0';
@@ -1985,10 +2042,22 @@ function adminDeletedProfiles(): void
     // DOES apply — otherwise the chip counts would include hidden test
     // deletions and disagree with the visible rows.
     $byReason = [];
+    $pauseByReason = [];
     try {
-        $scopeSql = $testMode === 'exclude' ? ' WHERE is_test = 0' : ($testMode === 'only' ? ' WHERE is_test = 1' : '');
+        $scopeParts = [];
+        if ($testMode === 'exclude') $scopeParts[] = 'is_test = 0';
+        if ($testMode === 'only') $scopeParts[] = 'is_test = 1';
+        if ($hasKind) $scopeParts[] = "kind = 'deletion'";
+        $scopeSql = $scopeParts === [] ? '' : ' WHERE ' . implode(' AND ', $scopeParts);
         foreach (db()->query("SELECT reason, COUNT(*) AS n FROM account_deletion_feedback{$scopeSql} GROUP BY reason")->fetchAll() as $r) {
             $byReason[($r['reason'] ?? '') === '' ? 'none' : (string)$r['reason']] = (int)$r['n'];
+        }
+        if ($hasKind) {
+            $pauseParts = array_filter($scopeParts, static fn($p) => $p !== "kind = 'deletion'");
+            $pauseParts[] = "kind = 'pause'";
+            foreach (db()->query("SELECT reason, COUNT(*) AS n FROM account_deletion_feedback WHERE " . implode(' AND ', $pauseParts) . ' GROUP BY reason')->fetchAll() as $r) {
+                $pauseByReason[($r['reason'] ?? '') === '' ? 'none' : (string)$r['reason']] = (int)$r['n'];
+            }
         }
     } catch (Throwable) { /* breakdown is advisory; the rows still load */ }
 
@@ -2009,7 +2078,7 @@ function adminDeletedProfiles(): void
         $testTotal = (int)(db()->query('SELECT COUNT(*) AS n FROM account_deletion_feedback WHERE is_test = 1')->fetch()['n'] ?? 0);
     } catch (Throwable) { /* advisory only */ }
 
-    json(['rows' => $rows, 'total' => $total, 'hasMore' => ($offset + $limit < $total), 'byReason' => $byReason, 'testTotal' => $testTotal]);
+    json(['rows' => $rows, 'total' => $total, 'hasMore' => ($offset + $limit < $total), 'byReason' => $byReason, 'pauseByReason' => $pauseByReason, 'testTotal' => $testTotal]);
 }
 
 // GET /api/admin/queue — one ranked moderation worklist.
@@ -2154,6 +2223,9 @@ function adminUserDetail(string $userId): void
     if (!$user) {
         je('Member not found.', 404);
     }
+    // Read-view audit (2026-12-14): opening a member's detail drawer
+    // exposes email/bio/reports — log the read before returning it.
+    auditLog('user.detail_viewed', 'user', $userId, []);
 
     // One malformed sub-query here used to 500 the entire endpoint and blank the
     // drawer. Fetch the optional sections independently so a missing table on an
@@ -2384,6 +2456,27 @@ function adminVerificationQueue(): void
         $status = 'unverified';
     }
     $limit = max(1, min(200, (int)($_GET['limit'] ?? 50)));
+    // Declutter segments (2026-12-14, operational only): the unverified
+    // queue mixed real email-confirmed members awaiting review with
+    // unconfirmed, test/seed and profile-less shells, so the headline
+    // count described mostly accounts nobody should review. Segments
+    // are mutually exclusive (test/seed first, then shell, then
+    // unconfirmed, then ready) and counted with real COUNT(*) queries,
+    // never from the LIMITed page. No bulk reject / mark-test action is
+    // offered for clearing them, and no public/member count changes.
+    $segment = (string)($_GET['segment'] ?? 'ready');
+    if (!in_array($segment, ['ready', 'email_unconfirmed', 'test_seed', 'shell', 'all'], true)) {
+        $segment = 'ready';
+    }
+    $testSeed = "(u.is_test = 1 OR u.email LIKE 'seeded-%@shiarishta.com' OR COALESCE(p.is_seeded, 0) = 1 OR COALESCE(p.is_demo, 0) = 1)";
+    $shell = "(p.user_id IS NULL OR (TRIM(COALESCE(p.city, '')) = '' AND TRIM(COALESCE(p.country, '')) = '' AND TRIM(COALESCE(p.bio, '')) = '' AND TRIM(COALESCE(p.gender, '')) = ''))";
+    $segmentWhere = [
+        'test_seed' => $testSeed,
+        'shell' => "NOT {$testSeed} AND {$shell}",
+        'email_unconfirmed' => "NOT {$testSeed} AND NOT {$shell} AND u.email_verified = 0",
+        'ready' => "NOT {$testSeed} AND NOT {$shell} AND u.email_verified = 1",
+        'all' => '1 = 1',
+    ];
 
     // The queue lists FROM the verifications table (2026-11-09 unification):
     // each user is joined to their account-review row (kind='account'); a
@@ -2398,13 +2491,15 @@ function adminVerificationQueue(): void
         $where .= " AND v.status = 'rejected'";
     } elseif ($status === 'unverified') {
         $where .= " AND (v.id IS NULL OR v.status = 'pending')";
+        $where .= ' AND (' . $segmentWhere[$segment] . ')';
     }
 
     try {
         $rows = db()->prepare(
             "SELECT u.id, u.email, u.display_name, u.created_at,
                     CASE WHEN v.status = 'approved' THEN 'verified' WHEN v.status = 'rejected' THEN 'rejected' ELSE 'unverified' END AS verification_status,
-                    u.verified_at, u.verification_note, u.email_verified,
+                    u.verified_at, u.verification_note, u.email_verified, u.is_test,
+                    p.is_seeded, p.is_demo,
                     p.display_name AS profile_name, p.age, p.gender, p.city, p.country,
                     p.sect, p.profession, p.education_level, p.username, p.bio,
                     p.photo_url, p.marital_status, p.religiosity
@@ -2525,13 +2620,29 @@ function adminVerificationQueue(): void
         foreach (db()->query(
             "SELECT CASE WHEN v.status = 'approved' THEN 'verified' WHEN v.status = 'rejected' THEN 'rejected' ELSE 'unverified' END AS s, COUNT(*) AS n
                FROM users u LEFT JOIN verifications v ON v.user_id = u.id AND v.kind = 'account'
-              WHERE u.is_admin = 0 AND u.is_test = 0 GROUP BY s"
+              WHERE u.is_admin = 0 GROUP BY s"
         )->fetchAll() as $r) {
             $counts[(string)$r['s']] = (int)$r['n'];
         }
     } catch (Throwable) { /* counts are decorative */ }
 
-    json(['rows' => $list, 'available' => true, 'counts' => $counts]);
+    // True per-segment counts within the unverified queue (real COUNT,
+    // not the page size). They sum to counts.unverified.
+    $segmentCounts = ['ready' => 0, 'email_unconfirmed' => 0, 'test_seed' => 0, 'shell' => 0];
+    foreach (array_keys($segmentCounts) as $segKey) {
+        try {
+            $row = db()->query(
+                "SELECT COUNT(*) AS n FROM users u
+                   LEFT JOIN verifications v ON v.user_id = u.id AND v.kind = 'account'
+                   LEFT JOIN profiles p ON p.user_id = u.id
+                  WHERE u.is_admin = 0 AND (v.id IS NULL OR v.status = 'pending')
+                    AND ({$segmentWhere[$segKey]})"
+            )->fetch();
+            $segmentCounts[$segKey] = (int)($row['n'] ?? 0);
+        } catch (Throwable) { /* advisory */ }
+    }
+
+    json(['rows' => $list, 'available' => true, 'counts' => $counts, 'segment' => $segment, 'segmentCounts' => $segmentCounts]);
 }
 
 // GET /api/admin/funnel — where members drop out of activation.
@@ -2942,6 +3053,12 @@ function adminUpdateUser(string $userId): void
         if (is_string($val)) $val = trim($val);
         if (($field === 'age' || $field === 'height_cm') && ($val === '' || $val === null)) $val = null;
         if ($val !== null && ($field === 'age' || $field === 'height_cm')) $val = (int)$val;
+        // Same save-time taxonomy canonicalisation as the member save.
+        if (($field === 'city' || $field === 'country') && is_string($val) && $val !== '') {
+            $tmp = [$field => $val];
+            ProfileService::normalizeLocation($tmp);
+            $val = $tmp[$field];
+        }
         if ($field === 'display_name') { $uSets[] = "$field = ?"; $uVals[] = $val; }
         else { $pSets[] = "$field = ?"; $pVals[] = $val; }
         $changed[] = $field;
@@ -3054,3 +3171,464 @@ function adminUserPhoto(string $userId): void
 }
 
 
+
+// ═══════════════════════════════════════════════════════════════════════
+//  Admin blind spots (2026-12-14): pending-ID purge, stuck-user nudges,
+//  manual cost ledger, zero-result aggregation, thin-SEO report.
+// ═══════════════════════════════════════════════════════════════════════
+
+/** Days an unreviewed ID/selfie upload may sit before its file expires. */
+function verificationPendingTtlDays(): int
+{
+    return 30;
+}
+
+/**
+ * Purge expired PENDING identity uploads: delete the encrypted file,
+ * clear the path, expire the row, stamp purged_at. Approved/rejected
+ * rows are excluded by the status predicate — their files were already
+ * deleted at review time and their rows are the audit record. A member
+ * whose upload expires can simply resubmit. Chunked (200/run) so a
+ * backlog never turns one request into a filesystem marathon.
+ * Returns ['purged' => n, 'remaining' => n].
+ */
+function purgeExpiredVerificationUploads(): array
+{
+    $ttl = verificationPendingTtlDays();
+    $stmt = db()->prepare(
+        "SELECT id, storage_path FROM verifications
+          WHERE status = 'pending' AND kind IN ('selfie', 'id_document')
+            AND storage_path <> '' AND storage_path <> 'account-review'
+            AND created_at < UTC_TIMESTAMP() - INTERVAL ? DAY
+          ORDER BY created_at ASC LIMIT 200"
+    );
+    $stmt->bindValue(1, $ttl, PDO::PARAM_INT);
+    $stmt->execute();
+    $rows = $stmt->fetchAll();
+    $purged = 0;
+    foreach ($rows as $row) {
+        // Guarded per-row update first (still pending?): a review that
+        // landed between SELECT and here must win over the purge.
+        try {
+            $upd = db()->prepare(
+                "UPDATE verifications
+                    SET status = 'expired', review_note = ?, purged_at = UTC_TIMESTAMP()
+                  WHERE id = ? AND status = 'pending'"
+            );
+            $upd->execute(['Upload expired unreviewed after ' . $ttl . ' days — please resubmit.', (string)$row['id']]);
+            if ($upd->rowCount() === 0) continue;
+        } catch (Throwable) {
+            // Pre-migration fallback: no purged_at column yet. Expire
+            // without the stamp rather than keeping the file forever.
+            $upd = db()->prepare(
+                "UPDATE verifications SET status = 'expired', review_note = ?
+                  WHERE id = ? AND status = 'pending'"
+            );
+            $upd->execute(['Upload expired unreviewed after ' . $ttl . ' days — please resubmit.', (string)$row['id']]);
+            if ($upd->rowCount() === 0) continue;
+        }
+        deleteVerificationFile((string)$row['storage_path'], (string)$row['id']);
+        $purged++;
+    }
+    $remaining = 0;
+    try {
+        $stmt = db()->prepare(
+            "SELECT COUNT(*) AS n FROM verifications
+              WHERE status = 'pending' AND kind IN ('selfie', 'id_document')
+                AND storage_path <> '' AND storage_path <> 'account-review'
+                AND created_at < UTC_TIMESTAMP() - INTERVAL ? DAY"
+        );
+        $stmt->bindValue(1, $ttl, PDO::PARAM_INT);
+        $stmt->execute();
+        $remaining = (int)($stmt->fetch()['n'] ?? 0);
+    } catch (Throwable) { /* advisory */ }
+    return ['purged' => $purged, 'remaining' => $remaining, 'ttlDays' => $ttl];
+}
+
+// POST /api/admin/verifications/purge-expired
+function adminPurgeExpiredVerifications(): void
+{
+    $result = purgeExpiredVerificationUploads();
+    auditLog('verification.pending_purged', 'verification', '', $result);
+    json(['ok' => true] + $result);
+}
+
+// ── Stuck-user one-click nudges ─────────────────────────────────────────
+// Segments mirror the analytics leak list's stuck definition, split by
+// the one next step each member needs. One click emails the whole
+// segment (capped, unsubscribed skipped, 7-day per-segment cooldown so
+// a double click cannot double-mail), records each send in
+// admin_nudges, and conversions are stamped when the member later
+// clears the stuck state.
+
+function adminNudgeSegments(): array
+{
+    $real = "u.is_admin = 0 AND u.is_test = 0 AND u.email NOT LIKE 'seeded-%@shiarishta.com' AND COALESCE(p.is_seeded, 0) = 0";
+    $finished = "TRIM(COALESCE(p.city, '')) <> '' AND TRIM(COALESCE(p.country, '')) <> '' AND TRIM(COALESCE(p.bio, '')) <> '' AND TRIM(COALESCE(p.expectations, '')) <> ''";
+    return [
+        'email_unconfirmed' => [
+            'label' => 'Email not confirmed',
+            'where' => "{$real} AND u.email_verified = 0",
+        ],
+        'profile_incomplete' => [
+            'label' => 'Email confirmed, profile unfinished',
+            'where' => "{$real} AND u.email_verified = 1 AND NOT ({$finished})",
+        ],
+    ];
+}
+
+/** Stamp conversions: nudged members who are no longer stuck. */
+function adminNudgeStampConversions(): void
+{
+    $finished = "TRIM(COALESCE(p.city, '')) <> '' AND TRIM(COALESCE(p.country, '')) <> '' AND TRIM(COALESCE(p.bio, '')) <> '' AND TRIM(COALESCE(p.expectations, '')) <> ''";
+    try {
+        // email_unconfirmed converts on confirmation; profile_incomplete
+        // converts on finishing. Both also require the state to have
+        // been reached after the nudge was sent (sent_at < now is
+        // implied — the member is in the state at stamp time and was
+        // stuck at send time by segment construction).
+        db()->exec(
+            "UPDATE admin_nudges n JOIN users u ON u.id = n.user_id
+                SET n.converted_at = UTC_TIMESTAMP()
+              WHERE n.converted_at IS NULL AND n.segment = 'email_unconfirmed'
+                AND u.email_verified = 1"
+        );
+        db()->exec(
+            "UPDATE admin_nudges n JOIN users u ON u.id = n.user_id
+               LEFT JOIN profiles p ON p.user_id = u.id
+                SET n.converted_at = UTC_TIMESTAMP()
+              WHERE n.converted_at IS NULL AND n.segment = 'profile_incomplete'
+                AND {$finished}"
+        );
+    } catch (Throwable) { /* table not migrated yet — summary degrades */ }
+}
+
+// GET /api/admin/nudges — segment sizes + sent/converted history.
+function adminNudgesSummary(): void
+{
+    adminNudgeStampConversions();
+    $segments = [];
+    foreach (adminNudgeSegments() as $key => $seg) {
+        $eligible = 0;
+        try {
+            $row = db()->query(
+                "SELECT COUNT(*) AS n FROM users u LEFT JOIN profiles p ON p.user_id = u.id WHERE {$seg['where']}"
+            )->fetch();
+            $eligible = (int)($row['n'] ?? 0);
+        } catch (Throwable) { /* advisory */ }
+        $sent = 0;
+        $converted = 0;
+        try {
+            $stmt = db()->prepare('SELECT COUNT(*) AS sent, SUM(converted_at IS NOT NULL) AS converted FROM admin_nudges WHERE segment = ?');
+            $stmt->execute([$key]);
+            $row = $stmt->fetch() ?: [];
+            $sent = (int)($row['sent'] ?? 0);
+            $converted = (int)($row['converted'] ?? 0);
+        } catch (Throwable) { /* table not migrated yet */ }
+        $segments[] = [
+            'key' => $key,
+            'label' => $seg['label'],
+            'eligible' => $eligible,
+            'sent' => $sent,
+            'converted' => $converted,
+        ];
+    }
+    json(['segments' => $segments]);
+}
+
+// POST /api/admin/nudges { segment } — email one stuck segment now.
+function adminNudgesSend(): void
+{
+    $body = requestJson();
+    $segmentKey = trim((string)($body['segment'] ?? ''));
+    $segments = adminNudgeSegments();
+    if (!isset($segments[$segmentKey])) {
+        je('Unknown segment.', 400);
+    }
+    if (!mailEnabled()) {
+        je('Mail is disabled on this server — nothing was sent.', 503);
+    }
+    $where = $segments[$segmentKey]['where'];
+    // Eligible now, minus unsubscribed (column may not exist yet — the
+    // fallback query keeps the pre-migration behaviour), minus anyone
+    // nudged in this segment within 7 days.
+    $sql = "SELECT u.id, u.email, u.display_name FROM users u
+              LEFT JOIN profiles p ON p.user_id = u.id
+             WHERE {$where}
+               AND NOT EXISTS (SELECT 1 FROM admin_nudges n
+                                WHERE n.user_id = u.id AND n.segment = ?
+                                  AND n.sent_at >= UTC_TIMESTAMP() - INTERVAL 7 DAY)
+             ORDER BY u.created_at ASC LIMIT 100";
+    try {
+        $stmt = db()->prepare(str_replace('WHERE ' . $where, 'WHERE ' . $where . ' AND u.email_unsubscribed_at IS NULL', $sql));
+        $stmt->execute([$segmentKey]);
+        $rows = $stmt->fetchAll();
+    } catch (Throwable) {
+        try {
+            $stmt = db()->prepare($sql);
+            $stmt->execute([$segmentKey]);
+            $rows = $stmt->fetchAll();
+        } catch (Throwable $e) {
+            error_log('[api] nudge segment query failed: ' . substr($e->getMessage(), 0, 140));
+            je('Nudges are not available on this database yet.', 503);
+        }
+    }
+
+    $sent = 0;
+    $failed = 0;
+    foreach ($rows as $r) {
+      try {
+        $uid = (string)$r['id'];
+        $name = trim((string)($r['display_name'] ?? '')) ?: 'there';
+        if ($segmentKey === 'email_unconfirmed') {
+            $url = 'https://shiarishta.com/verify/' . issueVerificationToken($uid);
+            $subject = 'One tap to verify your Shia Rishta account';
+            $text = "Assalamu Alaikum {$name},\n\nYou started creating your Shia Rishta account but haven't verified your email yet. One tap finishes it:\n\n{$url}\n\nThen complete your profile in 2 minutes and start being seen by serious Shia families.\n\nThis link expires in 72 hours.";
+        } else {
+            $subject = 'Your Shia Rishta profile is almost there';
+            $text = "Assalamu Alaikum {$name},\n\nYour email is confirmed — the last step is finishing your profile so other members can find you. It takes about 2 minutes:\n\nhttps://shiarishta.com/dashboard\n\nAdd your city, a short bio and what you are looking for, and you become visible in browse.";
+        }
+        $text .= memberUnsubscribeFooter($uid);
+        $result = mailSend(['to' => (string)$r['email'], 'subject' => $subject, 'text' => $text]);
+        if (empty($result['sent'])) {
+            $failed++;
+            continue;
+        }
+        try {
+            db()->prepare('INSERT INTO admin_nudges (id, user_id, segment) VALUES (?, ?, ?)')
+                ->execute([uuid(), $uid, $segmentKey]);
+        } catch (Throwable $e) {
+            error_log('[api] nudge record failed: ' . substr($e->getMessage(), 0, 120));
+        }
+        $sent++;
+      } catch (Throwable $e) {
+        // One bad row (e.g. token table hiccup) must not strand the rest.
+        error_log('[api] nudge send failed for a member: ' . substr($e->getMessage(), 0, 120));
+        $failed++;
+      }
+    }
+    auditLog('nudge.sent', 'segment', $segmentKey, ['sent' => $sent, 'failed' => $failed]);
+    json(['ok' => true, 'segment' => $segmentKey, 'sent' => $sent, 'failed' => $failed, 'considered' => count($rows)]);
+}
+
+// ── Manual cost ledger ──────────────────────────────────────────────────
+// Spend is entered by hand (ads, hosting, tools); the panel divides it
+// by the two outcomes that matter — verified females and mutual pairs —
+// using the same real-member definitions as analytics. No cost entry,
+// no invented number: unit costs read null until spend exists.
+
+function adminCostsSummary(): array
+{
+    $real = "u.is_admin = 0 AND u.is_test = 0 AND u.email NOT LIKE 'seeded-%@shiarishta.com' AND COALESCE(p.is_seeded, 0) = 0";
+    $partnerReal = static fn(string $col): string => sprintf(
+        "EXISTS (SELECT 1 FROM users ux LEFT JOIN profiles px ON px.user_id = ux.id WHERE ux.id = %s AND ux.is_admin = 0 AND ux.is_test = 0 AND ux.email NOT LIKE 'seeded-%%@shiarishta.com' AND COALESCE(px.is_seeded, 0) = 0)",
+        $col
+    );
+    $count = static function (string $sql): int {
+        try {
+            return (int)(db()->query($sql)->fetch()['n'] ?? 0);
+        } catch (Throwable) {
+            return 0;
+        }
+    };
+    $verifiedFemales = $count(
+        "SELECT COUNT(*) AS n FROM users u LEFT JOIN profiles p ON p.user_id = u.id
+          WHERE {$real} AND LOWER(COALESCE(p.gender, '')) = 'female'
+            AND p.verified_kind IN ('id_document', 'selfie')"
+    );
+    $mutualPairs = $count(
+        'SELECT COUNT(*) AS n FROM interests i1 JOIN interests i2 ON i2.from_user_id = i1.to_user_id AND i2.to_user_id = i1.from_user_id WHERE i1.from_user_id < i1.to_user_id AND '
+        . $partnerReal('i1.from_user_id') . ' AND ' . $partnerReal('i1.to_user_id')
+    );
+    return ['verifiedFemales' => $verifiedFemales, 'mutualPairs' => $mutualPairs];
+}
+
+// GET /api/admin/costs
+function adminCostsList(): void
+{
+    $rows = [];
+    $available = true;
+    try {
+        $rows = db()->query(
+            'SELECT id, label, category, amount_cents, currency, incurred_on, note, created_by, created_at
+               FROM admin_cost_ledger ORDER BY incurred_on DESC, created_at DESC LIMIT 200'
+        )->fetchAll();
+    } catch (Throwable) {
+        $available = false; // table not migrated yet
+    }
+    $totalCents = 0;
+    foreach ($rows as &$r) {
+        $r['amount_cents'] = (int)$r['amount_cents'];
+        $totalCents += $r['amount_cents'];
+    }
+    unset($r);
+    $summary = adminCostsSummary();
+    $unit = static fn(int $den): ?float => ($totalCents > 0 && $den > 0)
+        ? round(($totalCents / 100) / $den, 2)
+        : null;
+    json([
+        'available' => $available,
+        'rows' => $rows,
+        'totalCents' => $totalCents,
+        'currency' => (string)($rows[0]['currency'] ?? 'USD'),
+        'verifiedFemales' => $summary['verifiedFemales'],
+        'mutualPairs' => $summary['mutualPairs'],
+        'costPerVerifiedFemale' => $unit($summary['verifiedFemales']),
+        'costPerMutual' => $unit($summary['mutualPairs']),
+    ]);
+}
+
+// POST /api/admin/costs { label, category, amount, currency, incurredOn, note }
+function adminCostsCreate(): void
+{
+    $body = requestJson();
+    $label = sanitizeText((string)($body['label'] ?? ''), 160);
+    $category = sanitizeText((string)($body['category'] ?? 'other'), 60) ?: 'other';
+    $amount = $body['amount'] ?? null;
+    if ($label === '' || !is_numeric($amount) || (float)$amount <= 0) {
+        je('Give the cost a label and a positive amount.', 400);
+    }
+    $currency = strtoupper(substr(trim((string)($body['currency'] ?? 'USD')), 0, 3));
+    if (!preg_match('/^[A-Z]{3}$/', $currency)) $currency = 'USD';
+    $incurredOn = trim((string)($body['incurredOn'] ?? ''));
+    if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $incurredOn)) {
+        $incurredOn = gmdate('Y-m-d');
+    }
+    $note = sanitizeText((string)($body['note'] ?? ''), 500) ?: null;
+    $id = uuid();
+    try {
+        db()->prepare(
+            'INSERT INTO admin_cost_ledger (id, label, category, amount_cents, currency, incurred_on, note, created_by)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+        )->execute([
+            $id, $label, $category, (int)round((float)$amount * 100), $currency,
+            $incurredOn, $note, (string)(currentUser()['email'] ?? ''),
+        ]);
+    } catch (Throwable $e) {
+        error_log('[api] cost ledger insert failed: ' . substr($e->getMessage(), 0, 140));
+        je('Cost ledger is not available on this database yet.', 503);
+    }
+    auditLog('cost.created', 'cost', $id, ['label' => $label, 'amountCents' => (int)round((float)$amount * 100), 'currency' => $currency]);
+    json(['ok' => true, 'id' => $id], 201);
+}
+
+// DELETE /api/admin/costs/:id
+function adminCostsDelete(string $id): void
+{
+    try {
+        $stmt = db()->prepare('DELETE FROM admin_cost_ledger WHERE id = ?');
+        $stmt->execute([$id]);
+        if ($stmt->rowCount() === 0) je('Cost entry not found.', 404);
+    } catch (PDOException $e) {
+        error_log('[api] cost ledger delete failed: ' . substr($e->getMessage(), 0, 140));
+        je('Cost ledger is not available on this database yet.', 503);
+    }
+    auditLog('cost.deleted', 'cost', $id, []);
+    json(['ok' => true]);
+}
+
+// ── Zero-result search aggregation ──────────────────────────────────────
+// The browse page beacons kind='search', name='zero_results' with ONLY
+// the active filter KEYS in detail.message ("filters: country,gender") —
+// never typed values. Aggregate combos + per-key counts for the admin
+// so dead-end filter combinations are visible without any member data.
+
+function adminZeroResults(): array
+{
+    $out = ['windowDays' => 30, 'total' => 0, 'combos' => [], 'keys' => [], 'sampled' => false];
+    try {
+        $row = db()->query(
+            "SELECT COUNT(*) AS n FROM client_events
+              WHERE kind = 'search' AND name = 'zero_results'
+                AND created_at >= UTC_TIMESTAMP() - INTERVAL 30 DAY"
+        )->fetch();
+        $out['total'] = (int)($row['n'] ?? 0);
+        $stmt = db()->query(
+            "SELECT detail FROM client_events
+              WHERE kind = 'search' AND name = 'zero_results'
+                AND created_at >= UTC_TIMESTAMP() - INTERVAL 30 DAY
+              ORDER BY id DESC LIMIT 5000"
+        );
+        $combos = [];
+        $keys = [];
+        $seen = 0;
+        foreach ($stmt->fetchAll() as $r) {
+            $seen++;
+            $detail = json_decode((string)($r['detail'] ?? ''), true);
+            $message = is_array($detail) ? (string)($detail['message'] ?? '') : '';
+            if (!str_starts_with($message, 'filters:')) continue;
+            // Keys only, allowlisted shape — anything else in the stored
+            // string is dropped, never echoed into the admin payload.
+            $parts = array_values(array_filter(
+                array_map('trim', explode(',', substr($message, 8))),
+                static fn($k) => (bool)preg_match('/^[a-zA-Z][a-zA-Z0-9_]{0,40}$/', $k)
+            ));
+            if ($parts === []) continue;
+            sort($parts);
+            $combo = implode(', ', $parts);
+            $combos[$combo] = ($combos[$combo] ?? 0) + 1;
+            foreach ($parts as $k) $keys[$k] = ($keys[$k] ?? 0) + 1;
+        }
+        $out['sampled'] = $out['total'] > $seen;
+        arsort($combos);
+        arsort($keys);
+        foreach (array_slice($combos, 0, 12, true) as $combo => $n) {
+            $out['combos'][] = ['filters' => $combo, 'n' => $n];
+        }
+        foreach (array_slice($keys, 0, 12, true) as $k => $n) {
+            $out['keys'][] = ['key' => $k, 'n' => $n];
+        }
+    } catch (Throwable) { /* client_events missing — zeros, not a 500 */ }
+    return $out;
+}
+
+// ── Thin-SEO location report ────────────────────────────────────────────
+// Report only: curated city/country pages with 0–2 qualifying profiles
+// and their index state under the current rules (0 profiles = noindex
+// + excluded from the sitemap; 1–2 = indexable but thin). Displayed
+// location counts are NOT refreshed or changed by this report.
+
+function adminThinSeoLocations(): array
+{
+    $unfinished = "(TRIM(COALESCE(city, '')) = '' AND TRIM(COALESCE(country, '')) = '' AND TRIM(COALESCE(bio, '')) = '' AND TRIM(COALESCE(about_family, '')) = '')";
+    $counts = ['city' => [], 'country' => []];
+    foreach (['city', 'country'] as $col) {
+        try {
+            $stmt = db()->query(
+                "SELECT {$col} AS place, COUNT(*) AS n FROM profiles
+                  WHERE is_blocked = 0 AND visibility <> 'private' AND NOT {$unfinished}
+                    AND user_id NOT IN (SELECT id FROM users WHERE is_test = 1)
+                    AND TRIM(COALESCE({$col}, '')) <> ''
+                  GROUP BY {$col}"
+            );
+            foreach ($stmt->fetchAll() as $r) {
+                $slug = slugifyLocation(trim((string)$r['place']));
+                if ($col === 'country' && $slug === 'uk') $slug = 'united-kingdom';
+                if ($slug === '') continue;
+                $counts[$col][$slug] = ($counts[$col][$slug] ?? 0) + (int)$r['n'];
+            }
+        } catch (Throwable) { /* advisory */ }
+    }
+    $rows = [];
+    $summary = ['zero' => 0, 'one' => 0, 'two' => 0, 'healthy' => 0];
+    foreach (['city' => curatedCitySlugs(), 'country' => curatedCountrySlugs()] as $type => $slugs) {
+        foreach ($slugs as $slug) {
+            $n = $counts[$type][$slug] ?? 0;
+            if ($n === 0) $summary['zero']++;
+            elseif ($n === 1) $summary['one']++;
+            elseif ($n === 2) $summary['two']++;
+            else $summary['healthy']++;
+            if ($n <= 2) {
+                $rows[] = [
+                    'type' => $type,
+                    'slug' => $slug,
+                    'path' => '/' . $type . '/' . $slug . '/',
+                    'profiles' => $n,
+                    'indexState' => $n === 0 ? 'noindex' : 'index (thin)',
+                ];
+            }
+        }
+    }
+    usort($rows, static fn($a, $b) => [$a['profiles'], $a['type'], $a['slug']] <=> [$b['profiles'], $b['type'], $b['slug']]);
+    return ['summary' => $summary, 'rows' => array_slice($rows, 0, 200), 'totalThin' => count($rows)];
+}

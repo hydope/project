@@ -59,10 +59,25 @@ function profileListingOrder(): string
     return $cached;
 }
 
-/** ORDER BY fragment for the public listings, per profileListingOrder(). */
+/**
+ * ORDER BY fragment for the public listings, per profileListingOrder().
+ * Callers must alias profiles `p` and LEFT JOIN users `u` (both do).
+ *
+ * Ghost demotion (2026-12-14): a REAL profile whose last activity
+ * (users.last_active_at, falling back to profile creation for accounts
+ * predating activity tracking) is over 90 days old sorts after every
+ * active profile, so browse stops leading with people who left months
+ * ago. Seeded profiles are bucket 0 unconditionally — the seeded
+ * ordering decision (mixed by recency in 'latest', after real members
+ * in 'real_first') is preserved exactly, and no count changes: this
+ * only reorders rows the listing already returned.
+ */
 function profileListingOrderBy(): string
 {
+    $ghost = "CASE WHEN COALESCE(p.is_seeded, 0) = 0"
+        . " AND COALESCE(u.last_active_at, p.created_at) < UTC_TIMESTAMP() - INTERVAL 90 DAY"
+        . " THEN 1 ELSE 0 END";
     return profileListingOrder() === 'real_first'
-        ? 'p.is_seeded ASC, p.created_at DESC'
-        : 'p.created_at DESC';
+        ? "p.is_seeded ASC, {$ghost} ASC, p.created_at DESC"
+        : "{$ghost} ASC, p.created_at DESC";
 }

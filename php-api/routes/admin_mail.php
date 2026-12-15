@@ -178,7 +178,18 @@ function adminMailMessages(string $id): void
     $folder = (string)($_GET['folder'] ?? 'INBOX');
     $q = trim((string)($_GET['q'] ?? ''));
     $page = max(1, (int)($_GET['page'] ?? 1));
-    [, $h] = mailAccountConnection($id);
+    [$account, $h] = mailAccountConnection($id);
+    // Read-view audit (2026-12-14): listing a mailbox exposes senders
+    // and subjects. Log who read which mailbox/folder BEFORE returning
+    // content; never log subjects, bodies or the search text itself.
+    if (function_exists('auditLog')) {
+        auditLog('mailbox.list_viewed', 'mailbox', $id, [
+            'address' => (string)($account['address'] ?? ''),
+            'folder' => $folder,
+            'page' => $page,
+            'searched' => $q !== '',
+        ]);
+    }
     try {
         $result = mailImapListMessages($h, $folder, $q, $page);
     } catch (RuntimeException $e) {
@@ -194,7 +205,15 @@ function adminMailMessage(string $id): void
     $folder = (string)($_GET['folder'] ?? 'INBOX');
     $uid = (int)($_GET['uid'] ?? 0);
     if ($uid <= 0) je('Missing message uid.', 400);
-    [, $h] = mailAccountConnection($id);
+    [$account, $h] = mailAccountConnection($id);
+    // Read-view audit (2026-12-14), before the body is fetched/returned.
+    if (function_exists('auditLog')) {
+        auditLog('mailbox.message_viewed', 'mailbox', $id, [
+            'address' => (string)($account['address'] ?? ''),
+            'folder' => $folder,
+            'uid' => $uid,
+        ]);
+    }
     try {
         $raw = mailImapFetchRaw($h, $folder, $uid);
     } catch (RuntimeException $e) {
