@@ -11,6 +11,7 @@ import { cmToHeightParts, heightPartsToCm } from '../lib/height';
 import HeightChooser from '../components/HeightChooser';
 import { PREF_EDUCATION_OPTIONS } from '../lib/onboardingData';
 import WaliLinks from '../components/WaliLinks';
+import PhotoControlCentre from '../components/PhotoControlCentre';
 import ConfirmDialog from '../components/ConfirmDialog';
 import { DELETION_REASONS } from '../lib/api/safety';
 import {
@@ -797,6 +798,16 @@ export default function Settings() {
                   </label>
                   <p className="text-xs text-muted mt-1.5">Applies when you press “Save privacy settings” above.</p>
                 </div>
+
+                {/* Photo Control Centre (2026-12-14): tier, per-person
+                    expiring reveals, access log, one-tap hide. Changes
+                    apply immediately; sync the selects above so a later
+                    "Save privacy settings" cannot undo them. */}
+                <PhotoControlCentre onChange={(d) => setPrivacy(p => ({
+                  ...p,
+                  photoVisibility: ['public', 'members', 'private'].includes(d.tier) ? d.tier : p.photoVisibility,
+                  profileVisibility: d.visibility || p.profileVisibility,
+                }))} />
 
                 {/* Profile video (2026-11-10): one short introduction, up to
                     30 seconds, MP4/WebM, 25 MB. Same tier as the photo — it

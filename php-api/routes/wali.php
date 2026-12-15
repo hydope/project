@@ -102,6 +102,12 @@ function publicWaliView(string $token): void
             'isVerified' => (bool)($row['is_verified'] ?? false),
             'verifiedKind' => (string)($row['verified_kind'] ?? 'none'),
         ],
+        // Family Introduction stages (2026-12-14): where each mutual
+        // introduction stands, so the wali can follow the process without
+        // seeing any messages. Empty when none exist / pre-migration.
+        'familyIntroductions' => function_exists('familyIntrosForWali')
+            ? familyIntrosForWali((string)$row['id'])
+            : [],
     ]);
 }
 

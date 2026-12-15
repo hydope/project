@@ -92,6 +92,7 @@ function migrateSchema(): void
     migrateAddMarjaVisibleColumn();
     migrateAddWaliExpiryColumn();
     migrateAddAdminOpsTables();
+    migrateAddSignatureMvpTables();
 
     // Cheap "already migrated" probe. Must check a LATE table too: probing only
     // users.* would skip migration forever after a partial run (a lesson learned
@@ -2234,5 +2235,102 @@ function migrateAddAdminOpsTables(): void
         );
     } catch (Throwable $e) {
         error_log('[api] migration (admin ops tables) issue: ' . substr($e->getMessage(), 0, 120));
+    }
+}
+
+/**
+ * Signature MVP tables (2026-12-14): photo reveals + access audit, family
+ * introduction stages + events, biodata expiring shares + view log, and
+ * profiles.paused_visibility for one-tap pause restore. All additive and
+ * probed; also declared in db/schema.sql, whose digest change reopens the
+ * migration pass. Every reader/writer also has a pre-migration fallback
+ * (empty grants/log, implicit interest stage, share endpoints 503 with a
+ * plain message), so live never 500s if this has not run yet.
+ */
+function migrateAddSignatureMvpTables(): void
+{
+    try {
+        $cols = db()->query("SHOW COLUMNS FROM profiles LIKE 'paused_visibility'")->fetchAll();
+        if (!$cols) {
+            db()->exec("ALTER TABLE profiles ADD COLUMN paused_visibility VARCHAR(16) DEFAULT NULL AFTER visibility");
+        }
+    } catch (Throwable $e) {
+        error_log('[api] migration (paused_visibility) issue: ' . substr($e->getMessage(), 0, 120));
+    }
+    $tables = [
+        "CREATE TABLE IF NOT EXISTS photo_reveals (
+            id CHAR(36) NOT NULL PRIMARY KEY,
+            owner_id CHAR(36) NOT NULL,
+            viewer_id CHAR(36) NOT NULL,
+            expires_at DATETIME NOT NULL,
+            revoked_at DATETIME DEFAULT NULL,
+            created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            UNIQUE KEY uq_photo_reveal_pair (owner_id, viewer_id),
+            KEY idx_photo_reveal_viewer (viewer_id, expires_at)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+        "CREATE TABLE IF NOT EXISTS photo_access_log (
+            id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+            owner_id CHAR(36) NOT NULL,
+            viewer_id CHAR(36) NOT NULL,
+            via VARCHAR(16) NOT NULL DEFAULT 'members',
+            created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            KEY idx_photo_access_owner (owner_id, created_at),
+            KEY idx_photo_access_pair (owner_id, viewer_id, created_at)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+        "CREATE TABLE IF NOT EXISTS family_introductions (
+            id CHAR(36) NOT NULL PRIMARY KEY,
+            user_a CHAR(36) NOT NULL,
+            user_b CHAR(36) NOT NULL,
+            stage VARCHAR(24) NOT NULL DEFAULT 'interest',
+            pending_stage VARCHAR(24) DEFAULT NULL,
+            pending_by CHAR(36) DEFAULT NULL,
+            status VARCHAR(16) NOT NULL DEFAULT 'active',
+            declined_by CHAR(36) DEFAULT NULL,
+            declined_at DATETIME DEFAULT NULL,
+            created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            UNIQUE KEY uq_family_intro_pair (user_a, user_b)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+        "CREATE TABLE IF NOT EXISTS family_introduction_events (
+            id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+            intro_id CHAR(36) NOT NULL,
+            actor_id CHAR(36) NOT NULL,
+            event VARCHAR(24) NOT NULL,
+            from_stage VARCHAR(24) DEFAULT NULL,
+            to_stage VARCHAR(24) DEFAULT NULL,
+            created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            KEY idx_family_event_intro (intro_id, created_at)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+        "CREATE TABLE IF NOT EXISTS biodata_shares (
+            id CHAR(36) NOT NULL PRIMARY KEY,
+            token VARCHAR(64) NOT NULL,
+            user_id CHAR(36) NOT NULL,
+            data_enc MEDIUMTEXT NOT NULL,
+            template VARCHAR(20) NOT NULL DEFAULT 'essential',
+            lang VARCHAR(5) NOT NULL DEFAULT 'en',
+            expires_at DATETIME NOT NULL,
+            revoked_at DATETIME DEFAULT NULL,
+            view_count INT NOT NULL DEFAULT 0,
+            last_viewed_at DATETIME DEFAULT NULL,
+            created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE KEY uq_biodata_share_token (token),
+            KEY idx_biodata_share_user (user_id, created_at)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+        "CREATE TABLE IF NOT EXISTS biodata_share_views (
+            id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+            share_id CHAR(36) NOT NULL,
+            viewer_hash CHAR(64) NOT NULL,
+            viewed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            KEY idx_biodata_view_share (share_id, viewed_at),
+            KEY idx_biodata_view_pair (share_id, viewer_hash, viewed_at)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+    ];
+    foreach ($tables as $sql) {
+        try {
+            db()->exec($sql);
+        } catch (Throwable $e) {
+            error_log('[api] migration (signature MVP tables) issue: ' . substr($e->getMessage(), 0, 120));
+        }
     }
 }

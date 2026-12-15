@@ -99,6 +99,9 @@ CREATE TABLE IF NOT EXISTS profiles (
   expectations       TEXT         DEFAULT NULL,
   about_family       TEXT         DEFAULT NULL,
   visibility         VARCHAR(16)  NOT NULL DEFAULT 'members',
+  -- One-tap pause (2026-12-14 Photo Control Centre): the visibility to
+  -- restore when the member unpauses. NULL = not paused via one-tap.
+  paused_visibility  VARCHAR(16)  DEFAULT NULL,
   photos_visibility  VARCHAR(16)  NOT NULL DEFAULT 'members',
   -- Contact phone + who may see contact details (2026-11-09, P0 follow-up):
   -- Settings has collected a phone number and a contact-visibility choice
@@ -831,4 +834,92 @@ CREATE TABLE IF NOT EXISTS admin_nudges (
   converted_at DATETIME    DEFAULT NULL,
   KEY idx_nudge_user_segment (user_id, segment, sent_at),
   KEY idx_nudge_segment (segment, sent_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ── Signature MVPs (2026-12-14) ─────────────────────────────────────────────
+-- Photo Control Centre: per-person, expiring, revocable photo reveals.
+-- One row per (owner, viewer); re-granting refreshes expiry and clears
+-- revoked_at. Also created by migrateAddSignatureMvpTables().
+CREATE TABLE IF NOT EXISTS photo_reveals (
+  id         CHAR(36) NOT NULL PRIMARY KEY,
+  owner_id   CHAR(36) NOT NULL,
+  viewer_id  CHAR(36) NOT NULL,
+  expires_at DATETIME NOT NULL,
+  revoked_at DATETIME DEFAULT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_photo_reveal_pair (owner_id, viewer_id),
+  KEY idx_photo_reveal_viewer (viewer_id, expires_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Photo access audit: who (signed-in) was served the owner's photo, when,
+-- and by which entitlement. Deduped to one row per viewer per hour in
+-- photoServe() so card grids cannot flood it.
+CREATE TABLE IF NOT EXISTS photo_access_log (
+  id         BIGINT      NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  owner_id   CHAR(36)    NOT NULL,
+  viewer_id  CHAR(36)    NOT NULL,
+  via        VARCHAR(16) NOT NULL DEFAULT 'members',
+  created_at DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  KEY idx_photo_access_owner (owner_id, created_at),
+  KEY idx_photo_access_pair (owner_id, viewer_id, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Family Introduction stages for a mutual pair (canonical user_a < user_b).
+-- stage: interest|wali_approval|family_call|istikhara_meeting|decision
+-- status: active|declined|completed. Advancing needs both sides: the first
+-- tap sets pending_stage/pending_by, the other side's tap confirms.
+CREATE TABLE IF NOT EXISTS family_introductions (
+  id            CHAR(36)    NOT NULL PRIMARY KEY,
+  user_a        CHAR(36)    NOT NULL,
+  user_b        CHAR(36)    NOT NULL,
+  stage         VARCHAR(24) NOT NULL DEFAULT 'interest',
+  pending_stage VARCHAR(24) DEFAULT NULL,
+  pending_by    CHAR(36)    DEFAULT NULL,
+  status        VARCHAR(16) NOT NULL DEFAULT 'active',
+  declined_by   CHAR(36)    DEFAULT NULL,
+  declined_at   DATETIME    DEFAULT NULL,
+  created_at    DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at    DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_family_intro_pair (user_a, user_b)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS family_introduction_events (
+  id         BIGINT      NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  intro_id   CHAR(36)    NOT NULL,
+  actor_id   CHAR(36)    NOT NULL,
+  event      VARCHAR(24) NOT NULL,
+  from_stage VARCHAR(24) DEFAULT NULL,
+  to_stage   VARCHAR(24) DEFAULT NULL,
+  created_at DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  KEY idx_family_event_intro (intro_id, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Biodata expiring share: an encrypted snapshot (not the live draft) behind
+-- a revocable token. Guest view needs no account; owner sees the view log.
+CREATE TABLE IF NOT EXISTS biodata_shares (
+  id             CHAR(36)    NOT NULL PRIMARY KEY,
+  token          VARCHAR(64) NOT NULL,
+  user_id        CHAR(36)    NOT NULL,
+  data_enc       MEDIUMTEXT  NOT NULL,
+  template       VARCHAR(20) NOT NULL DEFAULT 'essential',
+  lang           VARCHAR(5)  NOT NULL DEFAULT 'en',
+  expires_at     DATETIME    NOT NULL,
+  revoked_at     DATETIME    DEFAULT NULL,
+  view_count     INT         NOT NULL DEFAULT 0,
+  last_viewed_at DATETIME    DEFAULT NULL,
+  created_at     DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_biodata_share_token (token),
+  KEY idx_biodata_share_user (user_id, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- One row per guest viewer per hour (viewer_hash = HMAC of ip+ua, never the
+-- raw address), so the owner can see when the link was opened.
+CREATE TABLE IF NOT EXISTS biodata_share_views (
+  id          BIGINT   NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  share_id    CHAR(36) NOT NULL,
+  viewer_hash CHAR(64) NOT NULL,
+  viewed_at   DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  KEY idx_biodata_view_share (share_id, viewed_at),
+  KEY idx_biodata_view_pair (share_id, viewer_hash, viewed_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

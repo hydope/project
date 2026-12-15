@@ -30,6 +30,7 @@ import { http } from '../lib/api/transport';
 import { blockMember } from '../lib/api/safety';
 import { ReportFlag } from '../components/ReportFlag';
 import ConfirmDialog from '../components/ConfirmDialog';
+import FamilyIntroduction from '../components/FamilyIntroduction';
 
 function initials(name) {
   const parts = String(name || 'M').trim().split(/\s+/);
@@ -689,6 +690,10 @@ function ChatPane({ convo, messages, onBack, onSend, onSendImage, onBlock, messa
       <div className="px-4 py-2 flex-shrink-0 text-xs text-center" style={{ background: 'var(--color-primary-subtle)', borderBottom: '1px solid var(--color-border)', color: 'var(--color-ink-secondary)' }}>
         Never send money to someone you have only met here. Meet in public, with family present. Report anything suspicious. <Link to="/safety" className="font-semibold hover:underline" style={{ color: 'var(--color-primary)' }}>Stay safe →</Link>
       </div>
+
+      {/* Family Introduction stages (2026-12-14): the next family step,
+          agreed by both sides, without reading any message content. */}
+      {profileId && <FamilyIntroduction otherId={String(profileId)} otherName={name} />}
 
       {showReport && (
         <div className="px-4 py-3 flex-shrink-0" style={{ borderBottom: '1px solid var(--color-border)', background: 'var(--color-surface)' }}>

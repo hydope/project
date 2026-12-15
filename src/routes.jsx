@@ -70,6 +70,7 @@ const AdminSocialScheduler = lazy(() => import('./pages/admin/AdminSocialSchedul
 const Matchmaker = lazy(() => import('./pages/Matchmaker'));
 const MatchmakerConfirm = lazy(() => import('./pages/MatchmakerConfirm'));
 const BiodataMaker = lazy(() => import('./pages/BiodataMaker'));
+const BiodataSharedView = lazy(() => import('./pages/BiodataSharedView'));
 const NotFound = lazy(() => import('./pages/NotFound'));
 
 function PageSkeleton({ dark = false }) {
@@ -87,7 +88,7 @@ function PageSkeleton({ dark = false }) {
 }
 
 import { Component } from 'react';
-import { healChunkLoadError } from './lib/chunkHeal.js';
+import { healChunkLoadError, hardReload } from './lib/chunkHeal.js';
 import { logEvent } from './lib/eventLog.js';
 
 // Catches chunk-load failures (e.g. stale bundle after a deploy) and
@@ -128,7 +129,7 @@ class ChunkErrorBoundary extends Component {
           <p className="text-sm opacity-70 mb-6">Please try again — your data is safe.</p>
           <button
             className="btn btn-primary"
-            onClick={() => window.location.reload()}
+            onClick={() => hardReload()}
           >
             Reload page
           </button>
@@ -225,6 +226,7 @@ const router = createBrowserRouter([
     { path: '/matchmaker', element: <LazyRoute component={Matchmaker} /> },
     { path: '/matchmaker/confirm/:token', element: <LazyRoute component={MatchmakerConfirm} /> },
     { path: '/biodata-maker', element: <LazyRoute component={BiodataMaker} /> },
+    { path: '/biodata/shared/:token', element: <LazyRoute component={BiodataSharedView} /> },
   { path: '/community/:slug', element: <LazyRoute component={Community} /> },
   { path: '/community/:slug/post/:postId', element: <LazyRoute component={CommunityPost} /> },
   { path: '/contact', element: <LazyRoute component={Contact} /> },

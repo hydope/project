@@ -414,6 +414,102 @@ function viewerIsEmailVerified(?array $viewer): bool
     return $cache[$uid];
 }
 
+// ── Photo Control Centre (2026-12-14) ───────────────────────────────────────
+// Per-person photo reveals: the owner grants ONE signed-in member temporary
+// access to her photo, whatever the general tier says (including 'private').
+// The grant is the more specific consent, so it also overrides
+// block_unverified for that person — but never a block, never a paused
+// (private-visibility) profile, and never a seeded profile. Revoke/expiry
+// take effect on the very next serve, like every other tier check.
+
+// Owner ids this viewer currently holds an active reveal for. Loaded once
+// per viewer per request (visibleProfile runs per row in lists — no N+1).
+// Pre-migration (table absent) reads as no grants, never a 500.
+function photoRevealOwnerIds(string $viewerId): array
+{
+    static $cache = [];
+    if ($viewerId === '') return [];
+    if (!array_key_exists($viewerId, $cache)) {
+        try {
+            $stmt = db()->prepare(
+                'SELECT owner_id FROM photo_reveals
+                  WHERE viewer_id = ? AND revoked_at IS NULL AND expires_at > UTC_TIMESTAMP()'
+            );
+            $stmt->execute([$viewerId]);
+            $cache[$viewerId] = array_map('strval', $stmt->fetchAll(PDO::FETCH_COLUMN) ?: []);
+        } catch (Throwable) {
+            $cache[$viewerId] = [];
+        }
+    }
+    return $cache[$viewerId];
+}
+
+function photoRevealActive(string $ownerId, string $viewerId): bool
+{
+    if ($ownerId === '' || $viewerId === '' || $ownerId === $viewerId) return false;
+    return in_array($ownerId, photoRevealOwnerIds($viewerId), true);
+}
+
+/**
+ * Pure photo-entitlement decision, shared by photoServe() and the probe.
+ * Returns ['allowed' => bool, 'via' => ?string, 'signIn' => bool]:
+ * via is owner|public|members|mutual|reveal; signIn marks the 401 case
+ * (anonymous viewer, tier needs an account) vs the plain 404.
+ */
+function photoAccessDecision(
+    string $tier,
+    bool $isOwner,
+    bool $viewerSignedIn,
+    bool $isMutual,
+    bool $hasReveal,
+    bool $profilePrivate,
+    bool $pairBlocked,
+    bool $blockUnverifiedApplies
+): array {
+    if ($isOwner) return ['allowed' => true, 'via' => 'owner', 'signIn' => false];
+    // A paused/hidden profile serves its photo to nobody — reveals pause
+    // with it, so one-tap hide really hides.
+    if ($profilePrivate) return ['allowed' => false, 'via' => null, 'signIn' => false];
+    if ($pairBlocked) return ['allowed' => false, 'via' => null, 'signIn' => false];
+    if ($hasReveal && $viewerSignedIn) return ['allowed' => true, 'via' => 'reveal', 'signIn' => false];
+    if ($blockUnverifiedApplies) return ['allowed' => false, 'via' => null, 'signIn' => false];
+    if ($tier === 'private') return ['allowed' => false, 'via' => null, 'signIn' => false];
+    if ($tier === 'public') return ['allowed' => true, 'via' => 'public', 'signIn' => false];
+    if ($tier === 'members') {
+        return $viewerSignedIn
+            ? ['allowed' => true, 'via' => 'members', 'signIn' => false]
+            : ['allowed' => false, 'via' => null, 'signIn' => true];
+    }
+    // Legacy restricted tiers ('request'/'match'): mutual interest only.
+    if (!$viewerSignedIn) return ['allowed' => false, 'via' => null, 'signIn' => true];
+    return $isMutual
+        ? ['allowed' => true, 'via' => 'mutual', 'signIn' => false]
+        : ['allowed' => false, 'via' => null, 'signIn' => false];
+}
+
+// Record a signed-in photo view for the owner's audit log, deduped to one
+// row per viewer per hour (a browse grid re-serves the same photo many
+// times; the owner wants who/when, not a flood). Best-effort: a missing
+// table or any failure never blocks the photo itself. Anonymous public
+// views carry no identity and are not logged.
+function photoAccessLog(string $ownerId, string $viewerId, string $via): void
+{
+    if ($ownerId === '' || $viewerId === '' || $ownerId === $viewerId) return;
+    try {
+        db()->prepare(
+            'INSERT INTO photo_access_log (owner_id, viewer_id, via)
+             SELECT ?, ?, ?
+              WHERE NOT EXISTS (
+                SELECT 1 FROM photo_access_log
+                 WHERE owner_id = ? AND viewer_id = ?
+                   AND created_at > DATE_SUB(UTC_TIMESTAMP(), INTERVAL 1 HOUR)
+              )'
+        )->execute([$ownerId, $viewerId, $via, $ownerId, $viewerId]);
+    } catch (Throwable) {
+        // Audit is best-effort; pre-migration this is a no-op.
+    }
+}
+
 // Last-active tracking (2026-11-10): updated on login + profile/chat
 // writes only — never a per-request write, or every browse would be a write
 // storm on shared hosting. Best-effort: a failure here must never fail the
@@ -559,6 +655,11 @@ function visibleProfile(array $row, ?array $viewer): ?array
     // Mutual interest unlocks private profiles — matches can see each other.
     $isMutual = $viewer !== null && !$isOwner
         && mutualInterest((string)$viewer['uid'], $ownerId);
+    // Photo reveal grant (2026-12-14): the owner's explicit per-person
+    // consent. It unlocks the photo (below) and overrides block_unverified
+    // for that person, but never a private/paused profile or a block.
+    $hasReveal = $viewer !== null && !$isOwner
+        && photoRevealActive($ownerId, (string)$viewer['uid']);
     if (($row['visibility'] ?? 'members') === 'private' && !$isOwner && !$isMutual) {
         return null;
     }
@@ -572,7 +673,7 @@ function visibleProfile(array $row, ?array $viewer): ?array
     // "Block unverified members" (2026-11-09, P0 batch): an owner who turned
     // it on is invisible to anyone whose email is not verified — including
     // signed-out visitors, who are unverified by definition.
-    if (!$isOwner && !empty($row['block_unverified'])) {
+    if (!$isOwner && !$hasReveal && !empty($row['block_unverified'])) {
         if ($viewer === null || !viewerIsEmailVerified($viewer)) {
             return null;
         }
@@ -727,6 +828,19 @@ function visibleProfile(array $row, ?array $viewer): ?array
             // Legacy restricted tiers ('request'/'match'): mutual interest only.
             $photosLocked = !$isMutual;
         }
+        // Video follows the tier alone — a photo reveal grant is consent
+        // for the photo, not silently for the video too.
+        $videoLocked = $photosLocked;
+        if ($hasReveal) {
+            $photosLocked = false;
+        }
+        // A private/paused profile serves its photo to nobody (photoServe
+        // enforces this even for mutuals and reveal holders), so the
+        // payload must not advertise a URL that would 404.
+        if (!$isOwner && ($row['visibility'] ?? 'members') === 'private') {
+            $photosLocked = true;
+            $videoLocked = true;
+        }
         return applyHiddenFields([
             'id' => $ownerId,
             'displayName' => $row['display_name'] ?? null,
@@ -804,6 +918,9 @@ function visibleProfile(array $row, ?array $viewer): ?array
             // so a member who hid their photos still looked fully visible.
             'photosVisibility' => $photosVisibility,
             'photosLocked' => $photosLocked,
+            // True when this viewer sees the photo via the owner's private
+            // reveal grant — the UI labels it as shared-in-confidence.
+            'photoRevealedToYou' => $hasReveal && ($row['visibility'] ?? 'members') !== 'private',
             // A GATED endpoint, not the file path. The privacy tier is re-checked
             // on every request, so switching photos to private instantly breaks
             // any link that was already shared or cached.
@@ -823,8 +940,8 @@ function visibleProfile(array $row, ?array $viewer): ?array
             'photoFocus' => ((string)($row['photo_url'] ?? '') !== '' && ($row['photo_focus_x'] ?? null) !== null && ($row['photo_focus_y'] ?? null) !== null)
                 ? ['x' => (int)$row['photo_focus_x'], 'y' => (int)$row['photo_focus_y']]
                 : null,
-            // Profile video (2026-11-10): same tier gating as the photo.
-            'video' => ($photosLocked || (string)($row['video_url'] ?? '') === '')
+            // Profile video (2026-11-10): tier gating only (see $videoLocked).
+            'video' => ($videoLocked || (string)($row['video_url'] ?? '') === '')
                 ? null
                 : '/api/profiles/' . $ownerId . '/video',
             // Owner-only settings (2026-11-09): the member's own privacy

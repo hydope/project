@@ -335,6 +335,65 @@ export default function BiodataMaker() {
     setSaved(true);
   };
 
+  // Expiring share link (2026-12-14): a snapshot families open without an
+  // account, expiring and revocable, with a view log. Photo and contact
+  // details are excluded unless explicitly opted in. Member-only creation
+  // so every link has an owner who can kill it.
+  const [shareDays, setShareDays] = useState(7);
+  const [shareIncludePhoto, setShareIncludePhoto] = useState(false);
+  const [shareIncludeContact, setShareIncludeContact] = useState(false);
+  const [shares, setShares] = useState([]);
+  const [shareBusy, setShareBusy] = useState(false);
+  const [shareMsg, setShareMsg] = useState('');
+  const [copiedToken, setCopiedToken] = useState('');
+  useEffect(() => {
+    if (!isLoggedIn) return;
+    http.get('/api/biodata/share')
+      .then((d) => setShares(d.shares || []))
+      .catch(() => setShares([]));
+  }, [isLoggedIn]);
+  const createShareLink = async () => {
+    setShareBusy(true);
+    setShareMsg('');
+    try {
+      const created = await http.post('/api/biodata/share', {
+        data, photo, template, lang, days: shareDays,
+        includePhoto: shareIncludePhoto, includeContact: shareIncludeContact,
+      });
+      const list = await http.get('/api/biodata/share').catch(() => null);
+      if (list) setShares(list.shares || []);
+      setShareMsg(`Share link created — it expires in ${shareDays} day${shareDays === 1 ? '' : 's'} and you can revoke it below at any time.`);
+      try { logSubmit('biodata_share_link', true); } catch { /* ignore */ }
+      return created;
+    } catch (err) {
+      setShareMsg((err && err.message) || 'Could not create the share link. Please try again.');
+      return null;
+    } finally {
+      setShareBusy(false);
+    }
+  };
+  const revokeShareLink = async (token) => {
+    setShareBusy(true);
+    try {
+      const list = await http.del(`/api/biodata/share/${encodeURIComponent(token)}`);
+      setShares(list.shares || []);
+      setShareMsg('Link revoked — it no longer opens for anyone.');
+    } catch (err) {
+      setShareMsg((err && err.message) || 'Could not revoke that link.');
+    } finally {
+      setShareBusy(false);
+    }
+  };
+  const copyShareLink = async (share) => {
+    try {
+      await navigator.clipboard.writeText(share.url);
+      setCopiedToken(share.token);
+      setTimeout(() => setCopiedToken(''), 2500);
+    } catch {
+      setShareMsg('Copy failed — long-press the link to copy it manually.');
+    }
+  };
+
   // One-click biodata -> profile import (2026-11-15, Batch C wedge):
   // the maker brings visitors in; until now the biodata was a dead end
   // and the member retyped everything into onboarding. Only fields with
@@ -694,6 +753,84 @@ export default function BiodataMaker() {
                 Drafts save securely to your account (encrypted) and sync across your devices.
               </p>
             )}
+
+            {/* Expiring share link (2026-12-14) */}
+            <div className="card p-5 mt-5">
+              <h2 className="font-bold mb-1" style={{ color: 'var(--color-ink)' }}>Share with a private link</h2>
+              <p className="text-xs mb-3" style={{ color: 'var(--color-ink-secondary)' }}>
+                Send families a link they can open without an account. It is a snapshot of this
+                biodata, it expires, you can revoke it instantly, and you can see when it was opened.
+                Your photo and contact details stay out unless you tick them in.
+              </p>
+              {isLoggedIn ? (
+                <>
+                  <div className="flex flex-wrap items-center gap-3 mb-3">
+                    <label className="flex items-center gap-2 text-sm" style={{ color: 'var(--color-ink)' }}>
+                      Expires in
+                      <select value={shareDays} onChange={(e) => setShareDays(Number(e.target.value))}
+                        aria-label="Share link expiry"
+                        className="px-2 py-1.5 rounded-lg border text-sm" style={{ borderColor: 'var(--color-border)', background: 'var(--color-surface)' }}>
+                        {[1, 7, 14, 30].map((d) => <option key={d} value={d}>{d} day{d === 1 ? '' : 's'}</option>)}
+                      </select>
+                    </label>
+                    <label className="flex items-center gap-1.5 text-sm" style={{ color: 'var(--color-ink)' }}>
+                      <input type="checkbox" checked={shareIncludePhoto} onChange={(e) => setShareIncludePhoto(e.target.checked)} />
+                      Include photo
+                    </label>
+                    <label className="flex items-center gap-1.5 text-sm" style={{ color: 'var(--color-ink)' }}>
+                      <input type="checkbox" checked={shareIncludeContact} onChange={(e) => setShareIncludeContact(e.target.checked)} />
+                      Include contact details
+                    </label>
+                  </div>
+                  <button onClick={createShareLink} disabled={shareBusy} className="btn btn-primary flex items-center gap-2">
+                    {shareBusy ? 'Creating…' : 'Create private share link'}
+                  </button>
+                  {shareMsg && <p className="text-xs mt-2" role="status" style={{ color: 'var(--color-primary)' }}>{shareMsg}</p>}
+                  {shares.length > 0 && (
+                    <ul className="mt-4 space-y-3">
+                      {shares.map((s) => (
+                        <li key={s.token} className="text-sm rounded-xl p-3" style={{ background: 'var(--color-canvas)', border: '1px solid var(--color-border)' }}>
+                          <p className="break-all text-xs" style={{ color: 'var(--color-ink-secondary)' }}>{s.url}</p>
+                          <p className="text-xs mt-1" style={{ color: 'var(--color-ink-tertiary)' }}>
+                            {s.active
+                              ? `Active · expires ${new Date(String(s.expiresAt).replace(' ', 'T') + 'Z').toLocaleDateString()}`
+                              : (s.revokedAt ? 'Revoked' : 'Expired')}
+                            {' · '}{s.viewCount} view{s.viewCount === 1 ? '' : 's'}
+                            {s.lastViewedAt ? ` · last opened ${new Date(String(s.lastViewedAt).replace(' ', 'T') + 'Z').toLocaleString()}` : ''}
+                          </p>
+                          {s.views && s.views.length > 0 && (
+                            <p className="text-[11px] mt-1" style={{ color: 'var(--color-ink-tertiary)' }}>
+                              Opened: {s.views.slice(0, 5).map((v) => new Date(String(v).replace(' ', 'T') + 'Z').toLocaleString()).join(' · ')}
+                            </p>
+                          )}
+                          {s.active && (
+                            <div className="flex gap-3 mt-2">
+                              <button onClick={() => copyShareLink(s)} className="text-xs font-semibold hover:underline" style={{ color: 'var(--color-primary)' }}>
+                                {copiedToken === s.token ? 'Copied ✓' : 'Copy link'}
+                              </button>
+                              <a href={`https://wa.me/?text=${encodeURIComponent(`Assalamu alaikum! Sharing a marriage biodata privately: ${s.url}`)}`}
+                                target="_blank" rel="noopener noreferrer"
+                                className="text-xs font-semibold hover:underline" style={{ color: 'var(--color-primary)' }}>
+                                Send on WhatsApp
+                              </a>
+                              <button onClick={() => revokeShareLink(s.token)} disabled={shareBusy}
+                                className="text-xs font-semibold hover:underline" style={{ color: 'var(--color-danger, #b3261e)' }}>
+                                Revoke now
+                              </button>
+                            </div>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </>
+              ) : (
+                <p className="text-sm" style={{ color: 'var(--color-ink-secondary)' }}>
+                  <Link to="/auth/register" className="font-semibold underline" style={{ color: 'var(--color-primary)' }}>Create a free account</Link>
+                  {' '}to share with an expiring, revocable link — downloads above stay free without one.
+                </p>
+              )}
+            </div>
             {!isLoggedIn && (
               <div className="mt-5">
                 <LeadCapture

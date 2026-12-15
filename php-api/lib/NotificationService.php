@@ -90,7 +90,7 @@ class NotificationService
              VALUES (?, ?, ?, ?, ?, ?, UTC_TIMESTAMP())'
         )->execute([uuid(), $userId, $type, $title, $body, $refId]);
 
-        $event = ['interest' => 'interest', 'match' => 'match', 'message' => 'message'][$type] ?? null;
+        $event = ['interest' => 'interest', 'match' => 'match', 'message' => 'message', 'family' => 'match'][$type] ?? null;
         if ($event !== null) {
             self::maybeEmail($userId, $event, (string)$title, (string)($body ?? ''));
         }

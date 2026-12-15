@@ -80,3 +80,79 @@ function photoBaseDir(): string
     error_log('[api] photo storage unavailable; tried: ' . implode(' | ', $tried));
     je('Photo storage is not available on this server. Please contact support.', 500);
 }
+
+/**
+ * Watermarked derivative for a photo served via a private reveal grant
+ * (2026-12-14 Photo Control Centre). Only the reveal path re-encodes —
+ * public/members/mutual serves keep streaming the original file untouched,
+ * so the normal pipeline cannot break. The band names the viewer and date
+ * so a forwarded screenshot carries where it came from. Returns JPEG bytes,
+ * or null when GD/the format is unavailable (caller then serves the
+ * original: the grant is the owner's consent either way, and a broken
+ * image would punish the person she chose to trust).
+ */
+function watermarkedPhotoBytes(string $src, string $label): ?string
+{
+    if (!extension_loaded('gd')) {
+        return null;
+    }
+    $info = @getimagesize($src);
+    if ($info === false) {
+        return null;
+    }
+    $img = match ($info[2]) {
+        IMAGETYPE_JPEG => @imagecreatefromjpeg($src),
+        IMAGETYPE_PNG => @imagecreatefrompng($src),
+        IMAGETYPE_WEBP => function_exists('imagecreatefromwebp') ? @imagecreatefromwebp($src) : false,
+        default => false,
+    };
+    if (!$img) {
+        return null;
+    }
+    $w = imagesx($img);
+    $h = imagesy($img);
+    if ($w < 1 || $h < 1) {
+        imagedestroy($img);
+        return null;
+    }
+    // Cap the long edge: a reveal is for recognition, not a print file.
+    $maxEdge = 1200;
+    if (max($w, $h) > $maxEdge) {
+        $scale = $maxEdge / max($w, $h);
+        $nw = max(1, (int)round($w * $scale));
+        $nh = max(1, (int)round($h * $scale));
+        $resized = imagecreatetruecolor($nw, $nh);
+        if ($resized) {
+            imagecopyresampled($resized, $img, 0, 0, 0, 0, $nw, $nh, $w, $h);
+            imagedestroy($img);
+            $img = $resized;
+            $w = $nw;
+            $h = $nh;
+        }
+    }
+    // GD's built-in font is Latin-1; strip anything it cannot render.
+    $text = trim((string)preg_replace('/[^\x20-\x7E]/', '', $label));
+    if ($text === '') {
+        $text = 'Private photo shared on ShiaRishta - please do not forward';
+    }
+    $font = 5; // largest built-in font, 9x15 px per char
+    $charW = imagefontwidth($font);
+    $charH = imagefontheight($font);
+    $maxChars = max(10, (int)(($w - 16) / $charW));
+    if (strlen($text) > $maxChars) {
+        $text = substr($text, 0, $maxChars - 3) . '...';
+    }
+    $bandH = $charH + 14;
+    $bandY = max(0, $h - $bandH);
+    imagealphablending($img, true);
+    $band = imagecolorallocatealpha($img, 10, 40, 30, 45);
+    imagefilledrectangle($img, 0, $bandY, $w, $h, $band);
+    $ink = imagecolorallocate($img, 255, 255, 255);
+    imagestring($img, $font, 8, $bandY + 7, $text, $ink);
+
+    ob_start();
+    $ok = imagejpeg($img, null, 82);
+    $bytes = (string)ob_get_clean();
+    imagedestroy($img);
+    return ($ok && $bytes !== '') ? $bytes : null;
+}

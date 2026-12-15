@@ -43,6 +43,12 @@ function routeProfiles(string $method, array $segments): void
     // unreachable, and the favourites page rendered the account holder as if
     // they were a saved result. The comment here previously claimed the ordering
     // was safe; it was not.
+    // Photo Control Centre (2026-12-14): literal me/* sub-paths before /me,
+    // same ordering reason as favourites below.
+    if ($method === 'GET' && $id === 'me' && $sub === 'photo-control') { photoControlGet(); return; }
+    if ($method === 'POST' && $id === 'me' && $sub === 'photo-control') { photoControlUpdate(); return; }
+    if ($method === 'POST' && $id === 'me' && $sub === 'photo-reveals') { photoRevealGrant(); return; }
+    if ($method === 'DELETE' && $id === 'me' && $sub === 'photo-reveals' && ($segments[2] ?? null) !== null) { photoRevealRevoke((string)$segments[2]); return; }
     if ($method === 'GET' && $id === 'me' && $sub === 'favourites') { favouritesList(); return; }
     // Muted members (2026-11-15, Batch A): literal sub-path before /me, same
     // ordering reason as favourites above.
@@ -82,6 +88,9 @@ function routeProfiles(string $method, array $segments): void
     if ($method === 'GET' && $id !== null && $sub === 'photo') { photoServe($id); return; }
     if ($method === 'GET' && $id !== null && $sub === 'photo-blur') { photoBlurServe($id); return; }
     if ($method === 'GET' && $id !== null && $sub === 'video') { videoServe($id); return; }
+    // Family Introduction stages (2026-12-14) for a mutual pair.
+    if ($method === 'GET' && $id !== null && $sub === 'family-introduction') { familyIntroGet($id); return; }
+    if ($method === 'POST' && $id !== null && $sub === 'family-introduction') { familyIntroAct($id); return; }
     if ($method === 'GET' && $id !== null) { profileById($id); return; }
     if ($method === 'POST' && $id !== null && ($segments[1] ?? '') === 'interest') { profileInterest($id); return; }
     if ($method === 'DELETE' && $id !== null && ($segments[1] ?? '') === 'interest') { profileUninterest($id); return; }
@@ -547,43 +556,34 @@ function photoServe(string $id): void
         je('Not found.', 404);
     }
 
-    if (!$isOwner) {
-        // A private profile is invisible, photo or not — same 404, no probing.
-        if ((string)($row['visibility'] ?? 'members') === 'private') {
-            je('Not found.', 404);
-        }
-        if (!empty($row['block_unverified']) && ($viewer === null || !viewerIsEmailVerified($viewer))) {
-            je('Not found.', 404);
-        }
-        $tier = (string)($row['photos_visibility'] ?? 'members');
-        if ($tier === 'private') {
-            je('Not found.', 404);
-        }
-        // Photo tiers (2026-11-09, Syed's decision — option A): public → anyone;
-        // 'members' → any signed-in member; legacy 'request'/'match' → mutual
-        // interest only; 'private' → never (handled above). Owner always.
-        // This matches visibleProfile(), which already advertised members-tier
-        // photo URLs to any signed-in member — the serve endpoint was the odd
-        // one out, 404ing a URL the payload had just handed out. An anonymous
-        // viewer is told to sign in rather than 404'd, so the link is not
-        // mistaken for a bug.
-        if ($tier === 'members') {
-            if ($viewer === null) {
-                je('Sign in to view this photo.', 401);
-            }
-            // Any signed-in member — no mutual-interest check.
-        } elseif ($tier !== 'public') {
-            if ($viewer === null) {
-                je('Sign in to view this photo.', 401);
-            }
-            if (!mutualInterest((string)$row['user_id'], (string)$viewer['uid'])) {
-                je('Not found.', 404);
-            }
-        }
-        if ($viewer !== null && pairBlocked((string)$row['user_id'], (string)$viewer['uid'])) {
-            je('Not found.', 404);
-        }
+    // Entitlement (tiers 2026-11-09 option A + reveal grants 2026-12-14)
+    // lives in photoAccessDecision() so serve, payload and probe agree:
+    // public -> anyone; members -> signed-in; legacy request/match ->
+    // mutual only; private -> owner only, unless the owner granted this
+    // viewer a temporary reveal. A private/paused profile and a block beat
+    // every grant. Anonymous viewers who need an account get 401, not 404,
+    // so the link is not mistaken for a bug.
+    $tier = (string)($row['photos_visibility'] ?? 'members');
+    $viewerId = $viewer !== null ? (string)$viewer['uid'] : '';
+    $hasReveal = !$isOwner && $viewer !== null
+        && photoRevealActive((string)$row['user_id'], $viewerId);
+    $decision = photoAccessDecision(
+        $tier,
+        $isOwner,
+        $viewer !== null,
+        !$isOwner && $viewer !== null && $tier !== 'public' && $tier !== 'members' && $tier !== 'private'
+            ? mutualInterest((string)$row['user_id'], $viewerId)
+            : false,
+        $hasReveal,
+        (string)($row['visibility'] ?? 'members') === 'private',
+        !$isOwner && $viewer !== null && pairBlocked((string)$row['user_id'], $viewerId),
+        !$isOwner && !empty($row['block_unverified'])
+            && ($viewer === null || !viewerIsEmailVerified($viewer))
+    );
+    if (!$decision['allowed']) {
+        je($decision['signIn'] ? 'Sign in to view this photo.' : 'Not found.', $decision['signIn'] ? 401 : 404);
     }
+    $via = (string)($decision['via'] ?? 'members');
 
     // Re-validate the path against the photo root even though we wrote it: a
     // tampered storage_path must not be able to read arbitrary files.
@@ -591,6 +591,40 @@ function photoServe(string $id): void
     $real = realpath((string)$row['photo_url']) ?: '';
     if ($real === '' || strncmp($real, $base, strlen($base)) !== 0) {
         je('Photo unavailable.', 404);
+    }
+
+    // Owner's audit log (2026-12-14): signed-in viewers only, deduped
+    // hourly inside photoAccessLog(). Logged only once the file is known
+    // servable, so a broken path never writes a phantom view.
+    if (!$isOwner && $viewer !== null) {
+        photoAccessLog((string)$row['user_id'], $viewerId, $via);
+    }
+
+    // Reveal serves are watermarked with the viewer's name + date when GD
+    // can re-encode; every other path streams the original untouched.
+    if ($via === 'reveal' && $viewer !== null) {
+        $viewerName = 'a member';
+        try {
+            $nm = db()->prepare('SELECT display_name FROM profiles WHERE user_id = ? LIMIT 1');
+            $nm->execute([$viewerId]);
+            $viewerName = trim((string)($nm->fetch()['display_name'] ?? '')) ?: 'a member';
+        } catch (Throwable) {
+            // Label decoration only.
+        }
+        $bytes = watermarkedPhotoBytes(
+            $real,
+            'Private photo shared on ShiaRishta for ' . $viewerName . ' - ' . gmdate('j M Y') . ' - please do not forward'
+        );
+        if ($bytes !== null) {
+            header('Content-Type: image/jpeg');
+            header('Content-Length: ' . strlen($bytes));
+            header('Cache-Control: private, no-store, max-age=0');
+            header('X-Content-Type-Options: nosniff');
+            header('Content-Disposition: inline');
+            echo $bytes;
+            exit;
+        }
+        // GD unavailable: fall through to the original (see lib/photos.php).
     }
 
     // Same ext-fileinfo dependency as the sniffer: never call finfo unguarded.
@@ -2619,8 +2653,9 @@ function interestsReceived(): void
         $hasPhoto = (string)($row['photo_url'] ?? '') !== '' && empty($row['is_seeded']);
         $photoUrl = null;
         if ($hasPhoto && (string)($row['visibility'] ?? 'members') !== 'private') {
-            if ($tier === 'public' || $tier === 'members' || (int)$row['mutual']) {
-                $photoUrl = $tier === 'private' ? null : '/api/profiles/' . $row['user_id'] . '/photo';
+            $revealed = photoRevealActive((string)$row['user_id'], (string)$user['uid']);
+            if ($tier === 'public' || $tier === 'members' || (int)$row['mutual'] || $revealed) {
+                $photoUrl = ($tier === 'private' && !$revealed) ? null : '/api/profiles/' . $row['user_id'] . '/photo';
             } elseif ($tier !== 'private') {
                 $photoUrl = '/api/profiles/' . $row['user_id'] . '/photo-blur';
             }
@@ -2661,7 +2696,9 @@ function notifyUser(string $userId, string $type, string $title, ?string $body =
     // that were never sent — notifications only ever inserted in-app rows.
     // The in-app row above is the record; the email is best-effort and
     // respects the recipient's stored pref (NotificationService::maybeEmail).
-    $event = ['interest' => 'interest', 'match' => 'match', 'message' => 'message'][$type] ?? null;
+    // Family-stage updates ride the 'match' email preference — they are
+    // match-progress mail, and there is no separate toggle for them.
+    $event = ['interest' => 'interest', 'match' => 'match', 'message' => 'message', 'family' => 'match'][$type] ?? null;
     if ($event !== null) {
         NotificationService::maybeEmail($userId, $event, $title, $body ?? '');
     }
@@ -2703,3 +2740,372 @@ function notificationsUnreadCount(): void
     json(['unread' => (int)($row['c'] ?? 0)]);
 }
 
+
+// ─── Photo Control Centre (2026-12-14) ───────────────────────────────────────
+// One member surface for: current tier + who can see the photo, per-person
+// expiring reveal grants, the photo access audit log, and one-tap
+// hide/pause. Grants are restricted to members with an interest in either
+// direction — she reveals to someone already in her orbit, never to a
+// stranger picked from a directory, and the candidate list cannot be used
+// to enumerate members.
+
+function photoControlProfile(string $uid): array
+{
+    // paused_visibility may not exist pre-migration; fall back without it.
+    try {
+        $stmt = db()->prepare('SELECT photo_url, photos_visibility, visibility, paused_visibility, block_unverified FROM profiles WHERE user_id = ? LIMIT 1');
+        $stmt->execute([$uid]);
+        $row = $stmt->fetch();
+    } catch (Throwable) {
+        $stmt = db()->prepare('SELECT photo_url, photos_visibility, visibility, block_unverified FROM profiles WHERE user_id = ? LIMIT 1');
+        $stmt->execute([$uid]);
+        $row = $stmt->fetch();
+        if (is_array($row)) $row['paused_visibility'] = null;
+    }
+    if (!is_array($row)) {
+        je('Finish setting up your profile first.', 404);
+    }
+    return $row;
+}
+
+function photoControlGet(): void
+{
+    $user = requireAuthUser();
+    $uid = (string)$user['uid'];
+    $row = photoControlProfile($uid);
+    $tier = (string)($row['photos_visibility'] ?? 'members');
+    $visibility = (string)($row['visibility'] ?? 'members');
+
+    $grants = [];
+    $accessLog = [];
+    $available = true;
+    try {
+        $stmt = db()->prepare(
+            'SELECT r.viewer_id, r.expires_at, r.revoked_at, r.created_at, p.display_name, p.city
+               FROM photo_reveals r LEFT JOIN profiles p ON p.user_id = r.viewer_id
+              WHERE r.owner_id = ? ORDER BY r.updated_at DESC LIMIT 50'
+        );
+        $stmt->execute([$uid]);
+        foreach ($stmt->fetchAll() as $g) {
+            $grants[] = [
+                'viewerId' => (string)$g['viewer_id'],
+                'name' => $g['display_name'] ?: 'Member',
+                'city' => $g['city'],
+                'expiresAt' => $g['expires_at'],
+                'revokedAt' => $g['revoked_at'],
+                'active' => empty($g['revoked_at']) && strtotime((string)$g['expires_at']) > time(),
+                'createdAt' => $g['created_at'],
+            ];
+        }
+        $stmt = db()->prepare(
+            'SELECT l.viewer_id, l.via, l.created_at, p.display_name, p.city
+               FROM photo_access_log l LEFT JOIN profiles p ON p.user_id = l.viewer_id
+              WHERE l.owner_id = ? ORDER BY l.created_at DESC LIMIT 50'
+        );
+        $stmt->execute([$uid]);
+        foreach ($stmt->fetchAll() as $l) {
+            $accessLog[] = [
+                'viewerId' => (string)$l['viewer_id'],
+                'name' => $l['display_name'] ?: 'Member',
+                'city' => $l['city'],
+                'via' => (string)$l['via'],
+                'viewedAt' => $l['created_at'],
+            ];
+        }
+    } catch (Throwable) {
+        // Pre-migration: tier/pause still work, grants/log read as empty.
+        $available = false;
+    }
+
+    // Grant candidates: interest in either direction, blocked pairs out.
+    $candidates = [];
+    try {
+        $stmt = db()->prepare(
+            'SELECT DISTINCT u.id AS user_id, p.display_name, p.city,
+                    EXISTS(SELECT 1 FROM interests m WHERE m.from_user_id = ? AND m.to_user_id = u.id)
+                    AND EXISTS(SELECT 1 FROM interests m2 WHERE m2.from_user_id = u.id AND m2.to_user_id = ?) AS mutual
+               FROM interests i
+               JOIN users u ON u.id = CASE WHEN i.from_user_id = ? THEN i.to_user_id ELSE i.from_user_id END
+               LEFT JOIN profiles p ON p.user_id = u.id
+              WHERE (i.from_user_id = ? OR i.to_user_id = ?)
+                AND NOT EXISTS (SELECT 1 FROM blocks b
+                                 WHERE (b.blocker_id = ? AND b.blocked_id = u.id)
+                                    OR (b.blocker_id = u.id AND b.blocked_id = ?))
+              ORDER BY mutual DESC, p.display_name ASC LIMIT 50'
+        );
+        $stmt->execute([$uid, $uid, $uid, $uid, $uid, $uid, $uid]);
+        foreach ($stmt->fetchAll() as $c) {
+            $candidates[] = [
+                'userId' => (string)$c['user_id'],
+                'name' => $c['display_name'] ?: 'Member',
+                'city' => $c['city'],
+                'mutual' => (bool)$c['mutual'],
+            ];
+        }
+    } catch (Throwable) {
+        $candidates = [];
+    }
+
+    json([
+        'available' => $available,
+        'hasPhoto' => (string)($row['photo_url'] ?? '') !== '',
+        'tier' => $tier,
+        'visibility' => $visibility,
+        'paused' => $visibility === 'private',
+        'blockUnverified' => !empty($row['block_unverified']),
+        'grants' => $grants,
+        'accessLog' => $accessLog,
+        'candidates' => $candidates,
+    ]);
+}
+
+// POST /api/profiles/me/photo-control { tier?, paused? } — immediate-effect
+// controls. Pause stores the visibility to restore; unpause restores it
+// (default 'members'). Tier accepts the Settings vocabulary.
+function photoControlUpdate(): void
+{
+    $user = requireAuthUser();
+    requireNotBlocked($user);
+    $uid = (string)$user['uid'];
+    $row = photoControlProfile($uid);
+    $body = requestJson();
+
+    if (array_key_exists('tier', $body)) {
+        $tier = (string)$body['tier'];
+        if (!in_array($tier, ['public', 'members', 'private'], true)) {
+            je('Choose who can see your photo: public, members, or private.', 400);
+        }
+        db()->prepare('UPDATE profiles SET photos_visibility = ? WHERE user_id = ?')
+            ->execute([$tier, $uid]);
+    }
+
+    if (array_key_exists('paused', $body)) {
+        $visibility = (string)($row['visibility'] ?? 'members');
+        if (!empty($body['paused'])) {
+            if ($visibility !== 'private') {
+                try {
+                    db()->prepare('UPDATE profiles SET paused_visibility = ?, visibility = ? WHERE user_id = ?')
+                        ->execute([$visibility, 'private', $uid]);
+                } catch (Throwable) {
+                    db()->prepare('UPDATE profiles SET visibility = ? WHERE user_id = ?')
+                        ->execute(['private', $uid]);
+                }
+            }
+        } else {
+            $restore = (string)($row['paused_visibility'] ?? '');
+            if (!in_array($restore, ['public', 'members'], true)) $restore = 'members';
+            try {
+                db()->prepare('UPDATE profiles SET visibility = ?, paused_visibility = NULL WHERE user_id = ?')
+                    ->execute([$restore, $uid]);
+            } catch (Throwable) {
+                db()->prepare('UPDATE profiles SET visibility = ? WHERE user_id = ?')
+                    ->execute([$restore, $uid]);
+            }
+        }
+    }
+
+    photoControlGet();
+}
+
+// POST /api/profiles/me/photo-reveals { viewerId, days }
+function photoRevealGrant(): void
+{
+    $user = requireAuthUser();
+    requireNotBlocked($user);
+    $uid = (string)$user['uid'];
+    $row = photoControlProfile($uid);
+    if ((string)($row['photo_url'] ?? '') === '') {
+        je('Add a photo first — there is nothing to reveal yet.', 400);
+    }
+    $body = requestJson();
+    $viewerId = trim((string)($body['viewerId'] ?? ''));
+    $days = (int)($body['days'] ?? 7);
+    if (!in_array($days, [1, 3, 7, 14, 30], true)) $days = 7;
+    if ($viewerId === '' || $viewerId === $uid) {
+        je('Choose the member you want to reveal your photo to.', 400);
+    }
+    $target = db()->prepare('SELECT id FROM users WHERE id = ? LIMIT 1');
+    $target->execute([$viewerId]);
+    if (!$target->fetch()) {
+        je('Member not found.', 404);
+    }
+    if (isBlockedBetween($uid, $viewerId)) {
+        je('This member is not available.', 403);
+    }
+    // Orbit rule: an interest must exist in at least one direction.
+    $orbit = db()->prepare(
+        'SELECT 1 FROM interests WHERE (from_user_id = ? AND to_user_id = ?) OR (from_user_id = ? AND to_user_id = ?) LIMIT 1'
+    );
+    $orbit->execute([$uid, $viewerId, $viewerId, $uid]);
+    if (!$orbit->fetch()) {
+        je('You can reveal your photo to someone you have exchanged interest with.', 403);
+    }
+    try {
+        db()->prepare(
+            'INSERT INTO photo_reveals (id, owner_id, viewer_id, expires_at)
+             VALUES (?, ?, ?, DATE_ADD(UTC_TIMESTAMP(), INTERVAL ? DAY))
+             ON DUPLICATE KEY UPDATE expires_at = VALUES(expires_at), revoked_at = NULL'
+        )->execute([uuid(), $uid, $viewerId, $days]);
+    } catch (Throwable $e) {
+        error_log('[photo-control] grant failed: ' . substr($e->getMessage(), 0, 120));
+        je('Photo reveals are not available yet. Please try again shortly.', 503);
+    }
+    // Tell the grantee — a reveal nobody notices helps nobody. Neutral
+    // copy, no pressure, expiry stated.
+    try {
+        $nm = db()->prepare('SELECT display_name FROM profiles WHERE user_id = ? LIMIT 1');
+        $nm->execute([$uid]);
+        $ownerName = trim((string)($nm->fetch()['display_name'] ?? '')) ?: 'A member';
+        notifyUser(
+            $viewerId,
+            'match',
+            $ownerName . ' shared their photo with you',
+            $ownerName . ' has privately revealed their photo to you for ' . $days . ' day' . ($days === 1 ? '' : 's')
+                . '. It is shared in confidence — please do not forward it. View their profile: '
+                . publicBase() . '/profiles/' . $uid,
+            $uid
+        );
+    } catch (Throwable) {
+        // Notification is best-effort; the grant itself is saved.
+    }
+    photoControlGet();
+}
+
+// DELETE /api/profiles/me/photo-reveals/:viewerId — immediate effect.
+function photoRevealRevoke(string $viewerId): void
+{
+    $user = requireAuthUser();
+    try {
+        db()->prepare(
+            'UPDATE photo_reveals SET revoked_at = UTC_TIMESTAMP()
+              WHERE owner_id = ? AND viewer_id = ? AND revoked_at IS NULL'
+        )->execute([(string)$user['uid'], $viewerId]);
+    } catch (Throwable) {
+        je('Photo reveals are not available yet. Please try again shortly.', 503);
+    }
+    photoControlGet();
+}
+
+// ─── Family Introduction stages (2026-12-14) ─────────────────────────────────
+// Mutual pairs only. Stage logic is the pure familyIntroTransition(); this
+// layer persists it, writes the event row, and notifies the other side
+// (in-app + email mirror via the match preference). No message content is
+// read or scanned at any point.
+
+function familyIntroGate(string $uid, string $otherId): void
+{
+    if ($otherId === '' || $otherId === $uid) {
+        je('Member not found.', 404);
+    }
+    $target = db()->prepare('SELECT id FROM users WHERE id = ? LIMIT 1');
+    $target->execute([$otherId]);
+    if (!$target->fetch()) {
+        je('Member not found.', 404);
+    }
+    if (isBlockedBetween($uid, $otherId)) {
+        je('This introduction is unavailable.', 403);
+    }
+    if (!mutualInterest($uid, $otherId)) {
+        je('Family introduction stages unlock when you both express interest.', 403);
+    }
+}
+
+function familyIntroGet(string $otherId): void
+{
+    $user = requireAuthUser();
+    $uid = (string)$user['uid'];
+    familyIntroGate($uid, $otherId);
+    json(['introduction' => familyIntroPayload(familyIntroRow($uid, $otherId), $uid)]);
+}
+
+// POST /api/profiles/:id/family-introduction { action: advance|decline|reopen }
+function familyIntroAct(string $otherId): void
+{
+    $user = requireAuthUser();
+    requireNotBlocked($user);
+    $uid = (string)$user['uid'];
+    familyIntroGate($uid, $otherId);
+    $action = (string)(requestJson()['action'] ?? '');
+
+    $row = familyIntroRow($uid, $otherId);
+    $state = $row ?? [
+        'stage' => 'interest', 'pending_stage' => null, 'pending_by' => null,
+        'status' => 'active', 'declined_by' => null,
+    ];
+    $result = familyIntroTransition($state, $uid, $action);
+    if (!$result['ok']) {
+        je((string)$result['error'], 409);
+    }
+    $next = $result['state'];
+    [$ua, $ub] = familyPair($uid, $otherId);
+    $introId = $row ? (string)$row['id'] : uuid();
+    try {
+        if ($row) {
+            db()->prepare(
+                'UPDATE family_introductions
+                    SET stage = ?, pending_stage = ?, pending_by = ?, status = ?,
+                        declined_by = ?,
+                        declined_at = CASE WHEN ? = \'declined\' THEN UTC_TIMESTAMP()
+                                           WHEN ? = \'reopened\' THEN NULL ELSE declined_at END
+                  WHERE id = ?'
+            )->execute([
+                $next['stage'], $next['pending_stage'], $next['pending_by'], $next['status'],
+                $next['declined_by'], (string)$result['event'], (string)$result['event'], $introId,
+            ]);
+        } else {
+            db()->prepare(
+                'INSERT INTO family_introductions
+                    (id, user_a, user_b, stage, pending_stage, pending_by, status, declined_by, declined_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? = \'declined\' THEN UTC_TIMESTAMP() ELSE NULL END)'
+            )->execute([
+                $introId, $ua, $ub, $next['stage'], $next['pending_stage'], $next['pending_by'],
+                $next['status'], $next['declined_by'], (string)$result['event'],
+            ]);
+        }
+        db()->prepare(
+            'INSERT INTO family_introduction_events (intro_id, actor_id, event, from_stage, to_stage)
+             VALUES (?, ?, ?, ?, ?)'
+        )->execute([$introId, $uid, (string)$result['event'], (string)$state['stage'], (string)$next['stage']]);
+    } catch (Throwable $e) {
+        error_log('[family-intro] save failed: ' . substr($e->getMessage(), 0, 120));
+        je('Family introduction stages are not available yet. Please try again shortly.', 503);
+    }
+
+    // Notify the other side (in-app + email). Copy stays respectful and
+    // pressure-free, especially on decline: no reason is demanded or shown.
+    try {
+        $nm = db()->prepare('SELECT display_name FROM profiles WHERE user_id = ? LIMIT 1');
+        $nm->execute([$uid]);
+        $myName = trim((string)($nm->fetch()['display_name'] ?? '')) ?: 'Your match';
+        $stageLabel = familyStageLabel((string)$next['stage']);
+        $pendingLabel = !empty($next['pending_stage']) ? familyStageLabel((string)$next['pending_stage']) : '';
+        [$title, $body] = match ((string)$result['event']) {
+            'proposed' => [
+                $myName . ' suggested the next family step',
+                $myName . ' would like to move your introduction to: ' . $pendingLabel
+                    . '. Open your conversation when you are ready — there is no rush, and you can decline respectfully.',
+            ],
+            'confirmed' => [
+                'Your introduction moved forward',
+                'You and ' . $myName . ' are now at: ' . $stageLabel . '. May Allah bless the next step.',
+            ],
+            'completed' => [
+                'A decision, together',
+                'You and ' . $myName . ' have both confirmed your decision to proceed. May Allah bless your nikah journey.',
+            ],
+            'declined' => [
+                'An introduction has closed',
+                $myName . ' has respectfully closed this introduction. No reason is owed. May Allah grant you both what is best.',
+            ],
+            default => [
+                'An introduction reopened',
+                $myName . ' has reopened your introduction at: ' . $stageLabel . '.',
+            ],
+        };
+        notifyUser($otherId, 'family', $title, $body . "\n\nOpen Messages: " . publicBase() . '/messages', $uid);
+    } catch (Throwable) {
+        // Notification is best-effort; the stage itself is saved.
+    }
+
+    json(['introduction' => familyIntroPayload(familyIntroRow($uid, $otherId), $uid)]);
+}

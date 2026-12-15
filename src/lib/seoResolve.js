@@ -29,6 +29,9 @@ const PUBLIC_META = ROUTE_SEO;
 const NOINDEX_PREFIXES = [
   '/auth', '/dashboard', '/messages', '/onboard', '/profile', '/settings',
   '/drafts', '/verify', '/wali', '/claim', '/admin', '/login', '/signup', '/signin',
+  // Expiring biodata share links (2026-12-14): a family's private document,
+  // never an indexable page. Segment-boundary match keeps /biodata-maker public.
+  '/biodata/shared',
 ];
 
 // Known private routes that deserve a real title (not the 404 one).
