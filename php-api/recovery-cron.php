@@ -197,6 +197,28 @@ function recordSent(string $userId, string $stage): void
     )->execute([$userId, $stage]);
 }
 
+// Send one reminder; true only when the transport actually accepted it.
+// Callers record the stage ONLY on true (2026-12-14): this cron used to
+// recordSent() unconditionally, so with mail disabled or a send failing,
+// stages were marked sent, the drip advanced, and the member never got
+// the email — with no delivery log to show it. recovery_emails has no
+// status column (a failed row would poison the stage logic), so failures
+// are counted in the JSON report and logged here instead of recorded;
+// the stage simply retries on the next run.
+function sendReminder(string $stage, string $userId, array $mail): bool
+{
+    if (!mailEnabled()) {
+        error_log("[recovery] {$stage} not sent for user {$userId}: mail disabled");
+        return false;
+    }
+    $result = mailSend($mail);
+    if (empty($result['sent'])) {
+        error_log("[recovery] {$stage} send failed for user {$userId}: " . (string)($result['error'] ?? 'transport reported failure'));
+        return false;
+    }
+    return true;
+}
+
 function daysSince(?string $sentAt): float
 {
     if (!$sentAt) return 9999;
@@ -206,6 +228,7 @@ function daysSince(?string $sentAt): float
 // --- VERIFY drip -----------------------------------------------------------
 $verifySent = 0;
 $verifySkipped = 0;
+$verifyFailed = 0;
 $unverified = db()->query(
     "SELECT u.id, u.email, u.display_name FROM users u
      WHERE {$real} AND u.email_verified = 0
@@ -233,13 +256,21 @@ foreach ($unverified as $u) {
         continue;
     }
     $tpl = $verifyTemplates[$next];
+    // No token churn when mail is off: issuing one for an email that
+    // will not be sent only adds a dead link row.
+    if (!mailEnabled()) {
+        error_log("[recovery] {$next} not sent for user {$u['id']}: mail disabled");
+        $verifyFailed++;
+        continue;
+    }
     $url = verifyUrl($u['id']);
-    if (mailEnabled()) {
-        mailSend([
-            'to' => $u['email'],
-            'subject' => $tpl['subject'],
-            'text' => $tpl['body']($u['display_name'], $url),
-        ]);
+    if (!sendReminder($next, $u['id'], [
+        'to' => $u['email'],
+        'subject' => $tpl['subject'],
+        'text' => $tpl['body']($u['display_name'], $url),
+    ])) {
+        $verifyFailed++;
+        continue;
     }
     recordSent($u['id'], $next);
     $verifySent++;
@@ -248,6 +279,7 @@ foreach ($unverified as $u) {
 // --- COMPLETE drip ---------------------------------------------------------
 $completeSent = 0;
 $completeSkipped = 0;
+$completeFailed = 0;
 $incomplete = db()->query(
     "SELECT u.id, u.email, u.display_name FROM users u
      LEFT JOIN profiles p ON p.user_id = u.id
@@ -274,12 +306,13 @@ foreach ($incomplete as $u) {
         continue;
     }
     $tpl = $completeTemplates[$next];
-    if (mailEnabled()) {
-        mailSend([
-            'to' => $u['email'],
-            'subject' => $tpl['subject'],
-            'text' => $tpl['body']($u['display_name']),
-        ]);
+    if (!sendReminder($next, $u['id'], [
+        'to' => $u['email'],
+        'subject' => $tpl['subject'],
+        'text' => $tpl['body']($u['display_name']),
+    ])) {
+        $completeFailed++;
+        continue;
     }
     recordSent($u['id'], $next);
     $completeSent++;
@@ -288,6 +321,7 @@ foreach ($incomplete as $u) {
 // --- INTEREST drip -------------------------------------------------------
 $interestSent = 0;
 $interestSkipped = 0;
+$interestFailed = 0;
 $waiting = [];
 if (siteSettingBool('interest_nudge_enabled', true)) {
     $realS = str_replace('u.', 's.', $real);
@@ -345,12 +379,13 @@ foreach ($waiting as $u) {
         if ($first !== '') $firstNames[] = $first;
     }
     $tpl = $interestTemplates[$next];
-    if (mailEnabled()) {
-        mailSend([
-            'to' => $u['email'],
-            'subject' => $tpl['subject'],
-            'text' => $tpl['body']($u['display_name'], whoPhrase($firstNames), (bool)$u['email_verified']),
-        ]);
+    if (!sendReminder($next, $u['id'], [
+        'to' => $u['email'],
+        'subject' => $tpl['subject'],
+        'text' => $tpl['body']($u['display_name'], whoPhrase($firstNames), (bool)$u['email_verified']),
+    ])) {
+        $interestFailed++;
+        continue;
     }
     recordSent($u['id'], $next);
     $interestSent++;
@@ -358,7 +393,7 @@ foreach ($waiting as $u) {
 
 echo json_encode([
     'ok' => true,
-    'verify' => ['sent' => $verifySent, 'skipped' => $verifySkipped, 'total_unverified' => count($unverified)],
-    'complete' => ['sent' => $completeSent, 'skipped' => $completeSkipped, 'total_incomplete' => count($incomplete)],
-    'interest' => ['sent' => $interestSent, 'skipped' => $interestSkipped, 'total_waiting' => count($waiting)],
+    'verify' => ['sent' => $verifySent, 'skipped' => $verifySkipped, 'failed' => $verifyFailed, 'total_unverified' => count($unverified)],
+    'complete' => ['sent' => $completeSent, 'skipped' => $completeSkipped, 'failed' => $completeFailed, 'total_incomplete' => count($incomplete)],
+    'interest' => ['sent' => $interestSent, 'skipped' => $interestSkipped, 'failed' => $interestFailed, 'total_waiting' => count($waiting)],
 ]);

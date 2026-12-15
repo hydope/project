@@ -75,7 +75,8 @@ function socialLogin(): void
         // account may therefore be created with date_of_birth NULL: the
         // session carries needsDob, the client locks the member to the
         // DOB step, profile saves refuse until it is set (profileUpdate),
-        // and an under-18 DOB deletes the account on the spot (authSetDob).
+        // and an under-18 DOB deletes the account on the spot (authSetDob;
+        // admin accounts are never deleted there).
         // A DOB sent anyway is still validated and stored as before.
         $dobProvided = trim((string)($body['dateOfBirth'] ?? ''));
         $dobRaw = $dobProvided !== '' ? validateDateOfBirth($dobProvided) : null;
@@ -147,6 +148,10 @@ function socialLogin(): void
  *   - Malformed/future dates are a plain 400 — the account stays.
  *   - An under-18 date removes the just-created account outright (it was
  *     made minutes ago by the social flow and holds nothing) and 403s.
+ *   - Admin exception (2026-12-14): an admin account is NEVER deleted
+ *     here. A social-signup admin starts with date_of_birth NULL like
+ *     everyone else, and one mistyped DOB must not destroy the admin
+ *     account — the date is rejected (not stored) and can be re-entered.
  */
 function authSetDob(): void
 {
@@ -173,6 +178,15 @@ function authSetDob(): void
         je('Your date of birth cannot be in the future.', 400);
     }
     if ($today->diff($dob)->y < 18) {
+        // Admin guard: check the DB flag AND the admin-email list (a
+        // social-signup admin gets is_admin set from that list, but an
+        // older row may predate the flag). Reject without storing the
+        // date and without touching the account.
+        $isAdmin = !empty($row['is_admin'])
+            || in_array(strtolower(trim((string)($row['email'] ?? ''))), adminEmails(), true);
+        if ($isAdmin) {
+            je('That date of birth is under 18, so it was not saved. Your admin account has not been changed — please enter your correct date of birth.', 400);
+        }
         $pdo->prepare('DELETE FROM profiles WHERE user_id = ?')->execute([$uid]);
         $pdo->prepare('DELETE FROM sessions WHERE user_id = ?')->execute([$uid]);
         $pdo->prepare('DELETE FROM users WHERE id = ?')->execute([$uid]);

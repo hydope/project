@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { http } from '../lib/api/transport';
+import { logEvent } from '../lib/eventLog';
 
 // Social sign-in: Google + Facebook (Meta). Instagram sign-in is handled
 // through the Facebook button — Meta consolidated Instagram login into
@@ -40,15 +41,41 @@ function loadScript(src, id) {
   });
 }
 
-export default function SocialLogin({ mode = 'signin', placement = 'bottom' }) {
+export default function SocialLogin({ mode = 'signin', placement = 'bottom', onRegisterStart }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  // A configured provider whose SDK/button failed to load or render.
+  // Failed providers are hidden (with a fallback message) instead of
+  // leaving an empty slot and an orphan "or" divider on the form.
+  const [googleFailed, setGoogleFailed] = useState(false);
+  const [googleRendered, setGoogleRendered] = useState(false);
+  const [fbFailed, setFbFailed] = useState(false);
   const googleBtnRef = useRef(null);
+  const registerStartedRef = useRef(false);
 
+  // Facebook is rendered only when an App ID is configured (and its SDK
+  // actually loaded); Google likewise only with a client ID.
   const googleReady = !!GOOGLE_CLIENT_ID;
   const fbReady = !!FACEBOOK_APP_ID;
 
+  // Funnel integrity (2026-12-14): register_start used to fire only from
+  // the email form's first field touch, so social signups counted as
+  // registrations with no start and the funnel ran over 100%. Fire the
+  // same event for social signup initiation, once. Register passes its
+  // own markStart as onRegisterStart so email-touch + social-click in
+  // one visit still counts a single start; standalone use beacons
+  // directly. Sign-in mode never fires it (no register_view there).
+  const markRegisterStart = (provider) => {
+    if (mode !== 'signup' || registerStartedRef.current) return;
+    registerStartedRef.current = true;
+    if (onRegisterStart) onRegisterStart(provider);
+    else logEvent('onboarding', 'register_start', { form: 'register', provider });
+  };
+
   const exchange = async (provider, token) => {
+    // Backstop: every completed social signup passes through here, so a
+    // start is always recorded before the account can exist.
+    markRegisterStart(provider);
     setBusy(true);
     setError('');
     try {
@@ -62,7 +89,9 @@ export default function SocialLogin({ mode = 'signin', placement = 'bottom' }) {
       // Store the session exactly like a normal login does.
       if (res.token) http.setToken(res.token);
       if (res.user) localStorage.setItem('session', JSON.stringify(res.user));
-      if (res.user?.needsDob) {
+      // Admins are exempt from the DOB gate (see RequireAuth): never
+      // land the admin account on the /auth/dob form.
+      if (res.user?.needsDob && res.user?.isAdmin !== true) {
         window.location.href = '/auth/dob';
       } else {
         window.location.href = res.isNew ? '/onboard' : '/dashboard';
@@ -81,14 +110,32 @@ export default function SocialLogin({ mode = 'signin', placement = 'bottom' }) {
   useEffect(() => {
     if (!googleReady || !googleBtnRef.current) return;
     let cancelled = false;
+    let renderCheck = null;
+    const failGoogle = (err) => {
+      if (cancelled) return;
+      // Never swallow this: a silently missing Google button reads as a
+      // broken form. Log it and tell the visitor to use email instead.
+      console.error('Google sign-in unavailable:', err);
+      setGoogleFailed(true);
+      setError('Google sign-in isn’t available right now. Please use email or another sign-in option instead.');
+    };
     loadScript('https://accounts.google.com/gsi/client', 'google-gsi')
       .then(() => {
-        if (cancelled || !window.google?.accounts?.id || !googleBtnRef.current) return;
+        if (cancelled || !googleBtnRef.current) return;
+        if (!window.google?.accounts?.id) {
+          failGoogle(new Error('Google Identity Services did not initialise'));
+          return;
+        }
         window.google.accounts.id.initialize({
           client_id: GOOGLE_CLIENT_ID,
           callback: (resp) => {
-            if (resp?.credential) exchange('google', resp.credential);
-            else setError('Google sign-in was cancelled.');
+            // The official button is a cross-origin iframe, so its click
+            // is not observable here; the credential callback is the
+            // earliest reliable signup-initiation signal.
+            if (resp?.credential) {
+              markRegisterStart('google');
+              exchange('google', resp.credential);
+            } else setError('Google sign-in was cancelled.');
           },
         });
         window.google.accounts.id.renderButton(googleBtnRef.current, {
@@ -103,25 +150,46 @@ export default function SocialLogin({ mode = 'signin', placement = 'bottom' }) {
             ? Math.min(400, Math.max(240, googleBtnRef.current.clientWidth || 320))
             : 320,
         });
+        if (googleBtnRef.current.childElementCount > 0) {
+          setGoogleRendered(true);
+        } else {
+          // renderButton normally populates the container synchronously;
+          // give it a grace period, then treat an empty slot as failure
+          // rather than leaving a blank gap above the divider.
+          renderCheck = setTimeout(() => {
+            if (cancelled) return;
+            if (googleBtnRef.current?.childElementCount > 0) setGoogleRendered(true);
+            else failGoogle(new Error('Google button did not render'));
+          }, 1500);
+        }
       })
-      .catch(() => {});
-    return () => { cancelled = true; };
-    // exchange is stable enough for this one-shot render; mode changes
-    // remount the component on the auth pages.
+      .catch(failGoogle);
+    return () => { cancelled = true; if (renderCheck) clearTimeout(renderCheck); };
+    // exchange/markRegisterStart are stable enough for this one-shot
+    // render; mode changes remount the component on the auth pages.
   }, [googleReady, mode]);
 
   useEffect(() => {
-    if (fbReady) {
-      loadScript('https://connect.facebook.net/en_US/sdk.js', 'facebook-jssdk')
-        .then(() => {
-          window.fbAsyncInit = window.fbAsyncInit || function () {};
-          window.FB?.init({ appId: FACEBOOK_APP_ID, cookie: true, xfbml: false, version: 'v21.0' });
-        })
-        .catch(() => {});
-    }
+    if (!fbReady) return;
+    let cancelled = false;
+    loadScript('https://connect.facebook.net/en_US/sdk.js', 'facebook-jssdk')
+      .then(() => {
+        if (cancelled) return;
+        if (!window.FB) throw new Error('Facebook SDK did not initialise');
+        window.fbAsyncInit = window.fbAsyncInit || function () {};
+        window.FB.init({ appId: FACEBOOK_APP_ID, cookie: true, xfbml: false, version: 'v21.0' });
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        console.error('Facebook sign-in unavailable:', err);
+        setFbFailed(true);
+        setError('Facebook sign-in isn’t available right now. Please use email or another sign-in option instead.');
+      });
+    return () => { cancelled = true; };
   }, [fbReady]);
 
   const signInWithFacebook = () => {
+    markRegisterStart('facebook');
     if (!window.FB) {
       setError('Facebook sign-in is still loading. Please wait a moment and try again.');
       return;
@@ -139,6 +207,13 @@ export default function SocialLogin({ mode = 'signin', placement = 'bottom' }) {
 
   const label = mode === 'signup' ? 'Sign up' : 'Continue';
   const top = placement === 'top';
+  const showGoogle = googleReady && !googleFailed;
+  const showFacebook = fbReady && !fbFailed;
+  // The "or" divider separates social from the email form, so it only
+  // renders when a social button is actually on screen: Google counts
+  // once its button has rendered (not while the slot is still empty or
+  // after it failed), Facebook while configured and not failed.
+  const showDivider = (showGoogle && googleRendered) || showFacebook;
   const divider = (
     <div className="flex items-center gap-3">
       <div className="flex-1 h-px" style={{ background: 'var(--color-border)' }} />
@@ -149,15 +224,15 @@ export default function SocialLogin({ mode = 'signin', placement = 'bottom' }) {
 
   return (
     <div className="space-y-3">
-      {!top && divider}
+      {!top && showDivider && divider}
 
-      {googleReady && (
+      {showGoogle && (
         <div className={top ? 'w-full' : 'flex justify-center'} aria-busy={busy}>
           <div ref={googleBtnRef} style={top ? { width: '100%' } : undefined} />
         </div>
       )}
 
-      {fbReady && (
+      {showFacebook && (
         <button
           type="button"
           onClick={signInWithFacebook}
@@ -173,16 +248,16 @@ export default function SocialLogin({ mode = 'signin', placement = 'bottom' }) {
       )}
 
       {error && (
-        <p className="text-sm text-center" style={{ color: 'var(--color-danger)' }}>{error}</p>
+        <p role="alert" className="text-sm text-center" style={{ color: 'var(--color-danger)' }}>{error}</p>
       )}
 
-      {fbReady && (
+      {showFacebook && (
         <p className="text-[11px] text-center" style={{ color: 'var(--color-ink-faint)' }}>
           Facebook login also works with your Instagram-linked Meta account.
         </p>
       )}
 
-      {top && divider}
+      {top && showDivider && divider}
     </div>
   );
 }

@@ -1,4 +1,5 @@
 import { useState, useCallback, useMemo, useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import { motion, AnimatePresence } from '../lib/motion';
 import { Heart, Bookmark, MapPin, Shield, Sparkles, Check, Lock } from 'lucide-react';
 import { computeCompatibility, getMyProfile } from '../lib/compatibility';
@@ -201,7 +202,7 @@ export default function CuratedMatchFeed({ profiles = [], onExpressInterest }) {
                     decoding="async"
                     style={{ objectPosition: photoObjectPosition(current), filter: 'blur(6px) saturate(1.05)', transform: 'scale(1.05)' }}
                   />
-                  <span className="absolute top-4 right-4 text-xs font-semibold flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-white" style={{ background: 'rgba(11,15,23,0.65)', border: '1px solid rgba(255,255,255,0.18)' }}>
+                  <span className="absolute top-4 right-4 text-xs font-semibold flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-white pointer-events-none" style={{ background: 'rgba(11,15,23,0.65)', border: '1px solid rgba(255,255,255,0.18)' }}>
                     <Lock className="w-3.5 h-3.5" /> Photos private
                   </span>
                 </>
@@ -220,10 +221,16 @@ export default function CuratedMatchFeed({ profiles = [], onExpressInterest }) {
               {/* Gradient scrim */}
               <div className="absolute inset-x-0 bottom-0 h-2/3" style={{ background: 'linear-gradient(to top, rgba(6,20,15,0.92), transparent)' }} />
 
+              <Link
+                to={'/profiles/' + current.id}
+                className="absolute inset-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/80"
+                aria-label={`View profile of ${current.displayName}`}
+              />
+
               {/* Match score */}
               {matchScore !== null && (
                 <div
-                  className="absolute top-4 left-4 px-3 py-1.5 rounded-full text-xs font-bold"
+                  className="absolute top-4 left-4 px-3 py-1.5 rounded-full text-xs font-bold pointer-events-none"
                   style={{ background: 'rgba(11,15,23,0.7)', border: '1px solid rgba(255,255,255,0.18)', color: 'var(--color-success)' }}
                 >
                   {matchScore}% match
@@ -235,14 +242,14 @@ export default function CuratedMatchFeed({ profiles = [], onExpressInterest }) {
                 verifiedKind={current.verified_kind}
                 variant="icon"
                 size={32}
-                className="absolute top-4 right-4"
+                className="absolute top-4 right-4 pointer-events-none"
               />
 
               {/* Identity overlay — every separator is earned: a missing
                   age, city, country or profession must not leave a
                   dangling ", " or " · " behind (Syed's live audit,
                   2026-11-29). */}
-              <div className="absolute bottom-4 left-4 right-4">
+              <div className="absolute bottom-4 left-4 right-4 pointer-events-none">
                 <h3 className="text-white font-bold text-2xl leading-tight">
                   {current.displayName}{current.age ? `, ${current.age}` : ''}
                 </h3>

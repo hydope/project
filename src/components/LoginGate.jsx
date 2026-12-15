@@ -1,3 +1,5 @@
+import { useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { Lock } from 'lucide-react';
 
@@ -27,8 +29,24 @@ export default function LoginGate({ onClose, reason = 'community' }) {
     },
   };
   const copy = COPY[reason] ?? COPY.community;
-  return (
-    <div className="ai-backdrop" style={{ zIndex: 400 }} onClick={onClose}>
+
+  // Scroll-lock while the gate is open, restoring whatever the page (or
+  // another overlay, e.g. the mobile nav) had set before us.
+  useEffect(() => {
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => { document.body.style.overflow = previousOverflow; };
+  }, []);
+
+  // Portal to <body>: this gate is rendered inside ProfileCard, whose
+  // motion.article carries a hover transform (and .premium-card:hover
+  // transforms too). A transformed ancestor becomes the containing
+  // block for position:fixed descendants, so the .ai-backdrop's
+  // inset:0 was sizing to the card — clipped by its overflow-hidden —
+  // instead of the viewport. The portal escapes every transformed or
+  // clipping ancestor, wherever the gate is mounted from.
+  return createPortal(
+    <div className="ai-backdrop" style={{ zIndex: 400, overflowY: 'auto' }} onClick={onClose}>
       <div className="ai-drawer" style={{ width: '380px', maxWidth: '95vw', margin: '2rem auto', borderRadius: 'var(--radius-xl)', position: 'relative', top: '20vh' }} onClick={e => e.stopPropagation()} role="dialog" aria-label={copy.title}>
         <div className="ai-drawer-header">
           <div className="ai-orb"><Lock className="w-4 h-4" /></div>
@@ -56,6 +74,7 @@ export default function LoginGate({ onClose, reason = 'community' }) {
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
