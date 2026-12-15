@@ -26,6 +26,8 @@ require __DIR__ . '/lib/util.php';
 require __DIR__ . '/lib/photos.php';
 require __DIR__ . '/lib/SocialPublisher.php';
 require __DIR__ . '/lib/SocialStorage.php';
+require __DIR__ . '/lib/ai.php';
+require __DIR__ . '/lib/SocialAutopilot.php';
 
 // Auth: HTTP callers must present the SEEDER_CRON_KEY header. PHP CLI
 // callers (the server-local cPanel cron) skip the key entirely —
@@ -113,16 +115,6 @@ try {
         }
         $summary[] = ['post' => (string)$row['id'], 'status' => $result['status'], 'targets' => $targets];
     }
-    // Storage lifecycle sweep (Social-Storage plan §3.3): purge server
-    // media whose lifecycle ended — published >72h, failed >7d,
-    // cancelled >24h. Dry-run for the first 48h (see SocialStorage.php).
-    // A purge failure must never fail the publishing output.
-    try {
-        $purge = socialPurgeSweep(false);
-    } catch (Throwable $e) {
-        error_log('[social-publish-cron] purge sweep failed: ' . substr($e->getMessage(), 0, 160));
-        $purge = ['error' => 'purge sweep failed'];
-    }
     // Watchdog (reliability layer, 2026-11-22): retry past-due targets
     // the main selection above cannot see — above all, targets of a
     // post whose aggregate flipped to 'failed' (never re-selected),
@@ -145,11 +137,39 @@ try {
         error_log('[social-publish-cron] reconcile sweep failed: ' . substr($e->getMessage(), 0, 160));
         $reconcile = ['error' => 'reconcile sweep failed'];
     }
+    // Storage lifecycle sweep (Social-Storage plan §3.3): purge server
+    // media whose lifecycle ended — published >72h, failed >7d,
+    // cancelled >24h. Dry-run for the first 48h (see SocialStorage.php).
+    // A purge failure must never fail the publishing output.
+    try {
+        $purge = socialPurgeSweep(false);
+    } catch (Throwable $e) {
+        error_log('[social-publish-cron] purge sweep failed: ' . substr($e->getMessage(), 0, 160));
+        $purge = ['error' => 'purge sweep failed'];
+    }
     $processed = count($summary) + (int)($watchdog['retried'] ?? 0);
+    // Autopilot fallback generation, hourly self-gated (2026-12-15):
+    // social-autopilot-cron.php had NO trigger wired anywhere in the
+    // repo, so fallback generation + the storage watchdog silently
+    // never ran. Riding the publish cron (which demonstrably fires)
+    // fixes that without a new workflow; socialAutopilotRun() itself
+    // no-ops when autopilot is OFF.
+    $autopilot = ['skipped' => 'not due'];
+    try {
+        $lastAuto = socialStateGet('autopilot_last_run_at');
+        $lastTs = $lastAuto ? strtotime($lastAuto . ' UTC') : false;
+        if ($lastTs === false || time() - $lastTs >= 3300) {
+            socialStateSet('autopilot_last_run_at', gmdate('Y-m-d H:i:s'));
+            $autopilot = socialAutopilotRun();
+        }
+    } catch (Throwable $e) {
+        error_log('[social-publish-cron] autopilot failed: ' . substr($e->getMessage(), 0, 160));
+        $autopilot = ['error' => 'autopilot failed'];
+    }
     // Heartbeat LAST: the admin's "publisher last ran" reads this row,
     // so it is written only once the run's real work is done.
     socialRecordHeartbeat($processed, true, $isCli ? 'cli' : 'http');
-    echo json_encode(['ok' => true, 'processed' => $processed, 'posts' => $summary, 'purge' => $purge, 'watchdog' => $watchdog, 'reconcile' => $reconcile]) . ($isCli ? "\n" : '');
+    echo json_encode(['ok' => true, 'processed' => $processed, 'posts' => $summary, 'purge' => $purge, 'watchdog' => $watchdog, 'reconcile' => $reconcile, 'autopilot' => $autopilot]) . ($isCli ? "\n" : '');
 } catch (Throwable $e) {
     error_log('[social-publish-cron] ' . $e->getMessage());
     socialRecordHeartbeat(0, false, $isCli ? 'cli' : 'http');

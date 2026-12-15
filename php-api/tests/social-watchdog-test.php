@@ -71,7 +71,8 @@ check('not eligible: attempts exhausted', !socialWatchdogTargetEligible($target(
 check('not eligible: backoff not yet elapsed', !socialWatchdogTargetEligible($target(['retry_attempts' => 2, 'next_retry_at' => '2026-11-22 14:10:00']), $post(), $now));
 check('eligible: backoff elapsed', socialWatchdogTargetEligible($target(['retry_attempts' => 2, 'next_retry_at' => '2026-11-22 13:55:00']), $post(), $now));
 check('not eligible: fresh publishing claim (a live run owns it)', !socialWatchdogTargetEligible($target(['status' => 'publishing', 'updated_at' => '2026-11-22 13:55:00']), $post(), $now));
-check('not eligible: unscheduled post', !socialWatchdogTargetEligible($target(), $post(['scheduled_at' => null]), $now));
+check('not eligible: unscheduled post with no created_at', !socialWatchdogTargetEligible($target(), $post(['scheduled_at' => null]), $now));
+check('eligible: unscheduled publish-now post falls back to created_at', socialWatchdogTargetEligible($target(), $post(['scheduled_at' => null, 'created_at' => '2026-11-22 07:00:00']), $now));
 
 // ── Sweep wiring contracts ─────────────────────────────────────────────
 check('sweep: selects by target joined to post schedule, not by post aggregate',

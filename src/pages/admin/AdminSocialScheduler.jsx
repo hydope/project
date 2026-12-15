@@ -52,6 +52,9 @@ export default function AdminSocialScheduler() {
   const [posts, setPosts] = useState([]);
   const [publisher, setPublisher] = useState(null);
   const [deadTargets, setDeadTargets] = useState([]);
+  const [deadTotal, setDeadTotal] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [runningPublisher, setRunningPublisher] = useState(false);
   const [failureSummary, setFailureSummary] = useState(null);
   const [retryingAll, setRetryingAll] = useState(false);
   const [autopilot, setAutopilot] = useState(null);
@@ -88,26 +91,29 @@ export default function AdminSocialScheduler() {
   const [saving, setSaving] = useState(false);
 
   const load = useCallback(async () => {
-    try {
-      const [acc, list, ap, st, act] = await Promise.all([
-        http.get('/api/admin/social/accounts'),
-        http.get('/api/admin/social/posts'),
-        http.get('/api/admin/social/autopilot'),
-        http.get('/api/admin/social/settings'),
-        http.get('/api/admin/social/activity'),
-      ]);
-      setAccounts(acc.accounts || []);
-      setConfig(acc.config || {});
-      setPosts(list.posts || []);
-      setPublisher(list.publisher || null);
-      setDeadTargets(list.deadTargets || []);
-      setFailureSummary(list.failureSummary || null);
-      setAutopilot(ap.autopilot || null);
-      applySettings(st.settings || null);
-      setActivity(act.events || []);
-    } catch (e) {
-      setError(e.message || 'Could not load the social scheduler.');
-    }
+    // allSettled: one failing section must never blank the whole panel
+    // (queue, heartbeat and accounts are the outage instruments).
+    const [acc, list, ap, st, act] = await Promise.allSettled([
+      http.get('/api/admin/social/accounts'),
+      http.get('/api/admin/social/posts'),
+      http.get('/api/admin/social/autopilot'),
+      http.get('/api/admin/social/settings'),
+      http.get('/api/admin/social/activity'),
+    ]);
+    const failed = [];
+    if (acc.status === 'fulfilled') { setAccounts(acc.value.accounts || []); setConfig(acc.value.config || {}); } else failed.push('accounts');
+    if (list.status === 'fulfilled') {
+      setPosts(list.value.posts || []);
+      setPublisher(list.value.publisher || null);
+      setDeadTargets(list.value.deadTargets || []);
+      setDeadTotal(list.value.deadTotal ?? (list.value.deadTargets || []).length);
+      setFailureSummary(list.value.failureSummary || null);
+    } else failed.push('queue');
+    if (ap.status === 'fulfilled') setAutopilot(ap.value.autopilot || null); else failed.push('autopilot');
+    if (st.status === 'fulfilled') applySettings(st.value.settings || null); else failed.push('settings');
+    if (act.status === 'fulfilled') setActivity(act.value.events || []); else failed.push('activity');
+    setError(failed.length ? `Could not load: ${failed.join(', ')}. Everything else below is live.` : '');
+    setLoading(false);
   }, [applySettings]);
 
   const saveSettings = async (patch, msg) => {
@@ -125,6 +131,10 @@ export default function AdminSocialScheduler() {
   };
 
   useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    const t = setInterval(() => { if (!document.hidden) load(); }, 60000);
+    return () => clearInterval(t);
+  }, [load]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -207,7 +217,7 @@ export default function AdminSocialScheduler() {
     setError('');
     try {
       if (action === 'delete') await http.del(`/api/admin/social/posts/${id}`);
-      else await http.post(`/api/admin/social/posts/${id}/${action}`, {});
+      else await http.post(`/api/admin/social/posts/${id}/${action}`, {}, { timeout: 55000 });
       await load();
     } catch (e) { setError(e.message || 'Action failed.'); }
   };
@@ -257,12 +267,26 @@ export default function AdminSocialScheduler() {
     }
   };
 
+  const runPublisher = async () => {
+    setRunningPublisher(true); setError(''); setNotice('');
+    try {
+      const res = await http.post('/api/admin/social/run-publisher', {}, { timeout: 55000 });
+      setNotice(`Publisher ran — ${res.processed ?? 0} target(s) processed.`);
+      await load();
+    } catch (e) { setError(e.message || 'Publisher run failed.'); }
+    finally { setRunningPublisher(false); }
+  };
+
   const saveAutopilot = async (next) => {
+    const prev = autopilot;
     setAutopilot(next);
     try {
       const res = await http.put('/api/admin/social/autopilot', next);
       setAutopilot(res.autopilot);
-    } catch (e) { setError(e.message || 'Could not save autopilot settings.'); }
+    } catch (e) {
+      setAutopilot(prev);
+      setError(e.message || 'Could not save autopilot settings — reverted.');
+    }
   };
 
   const connectedByPlatform = (p) => accounts.filter((a) => a.platform === p && a.status !== 'disconnected');
@@ -302,8 +326,11 @@ export default function AdminSocialScheduler() {
           publisher.stale ? (
             <p role="alert" className="mb-4 text-sm px-3 py-2 rounded flex items-center gap-2" style={{ background: '#fdecec', color: 'var(--color-danger)' }}>
               <AlertTriangle className="w-4 h-4" />
-              Publisher last ran {publisher.ageSeconds == null ? 'never (no heartbeat recorded)' : `${Math.floor(publisher.ageSeconds / 60)} min ago`}
+              Publisher last ran {publisher.ageSeconds == null ? 'never (no heartbeat recorded)' : publisher.ageSeconds >= 3600 ? `${Math.floor(publisher.ageSeconds / 3600)}h ${Math.floor((publisher.ageSeconds % 3600) / 60)}m ago` : `${Math.floor(publisher.ageSeconds / 60)} min ago`}
               {' '}— publishing may be stalled. Posts will not go out until the publisher runs again.
+              <button type="button" className="underline ml-2 font-semibold disabled:opacity-40" disabled={runningPublisher} onClick={runPublisher}>
+                {runningPublisher ? 'Running publisher…' : 'Run publisher now'}
+              </button>
             </p>
           ) : (
             <p className="mb-4 text-xs" style={{ color: 'var(--color-ink-secondary)' }}>
@@ -340,7 +367,7 @@ export default function AdminSocialScheduler() {
           <div role="alert" className="mb-4 text-sm px-3 py-2 rounded" style={{ background: '#fdecec', color: 'var(--color-danger)' }}>
             <p className="font-bold flex items-center gap-2">
               <AlertTriangle className="w-4 h-4" />
-              Needs attention: {deadTargets.length} target(s) failed permanently after repeated retries
+              Needs attention: {deadTotal} target(s) failed permanently after repeated retries{deadTotal > deadTargets.length ? ` (showing oldest ${deadTargets.length})` : ''}
             </p>
             <ul className="mt-1 space-y-1">
               {deadTargets.map((d) => (
@@ -399,9 +426,16 @@ export default function AdminSocialScheduler() {
                         <button type="button" className="underline ml-1" onClick={() => reactivate(a.id)}>I checked it — reactivate</button>
                       </p>
                     )}
-                    <button type="button" onClick={() => disconnect(a.id)} className="text-xs mt-1 flex items-center gap-1 opacity-70 hover:opacity-100">
-                      <Trash2 className="w-3.5 h-3.5" /> Disconnect
-                    </button>
+                    <div className="flex gap-3 mt-1">
+                      <button type="button" disabled={!configured} onClick={() => connect(platform === 'youtube' ? 'youtube' : 'meta')}
+                        className="text-xs flex items-center gap-1 underline disabled:opacity-40">
+                        <Plug className="w-3.5 h-3.5" /> Reconnect
+                      </button>
+                      <button type="button" onClick={() => { if (window.confirm('Disconnect this account? Stored tokens are wiped and queued posts for it will fail.')) disconnect(a.id); }}
+                        className="text-xs flex items-center gap-1 opacity-70 hover:opacity-100">
+                        <Trash2 className="w-3.5 h-3.5" /> Disconnect
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -451,12 +485,15 @@ export default function AdminSocialScheduler() {
                     <label className="flex items-center gap-2 mt-2 text-xs" style={{ color: 'var(--color-ink-secondary)' }}>
                       Daily cap
                       <input
-                        type="number" min="0" max="100" value={cfg.dailyCap}
+                        type="number" min="0" max="100" defaultValue={cfg.dailyCap} key={`${platform}-${cfg.dailyCap}`}
                         className="input px-2 py-1 text-sm" style={{ width: 70 }}
-                        onChange={(e) => saveAutopilot({
-                          ...autopilot,
-                          platforms: { ...autopilot.platforms, [platform]: { ...cfg, dailyCap: Number(e.target.value) } },
-                        })}
+                        onBlur={(e) => {
+                          const v = e.target.value === '' ? cfg.dailyCap : Number(e.target.value);
+                          if (v !== cfg.dailyCap) saveAutopilot({
+                            ...autopilot,
+                            platforms: { ...autopilot.platforms, [platform]: { ...cfg, dailyCap: v } },
+                          });
+                        }}
                       />
                       / day
                     </label>
@@ -682,6 +719,9 @@ export default function AdminSocialScheduler() {
                     <AlertTriangle className="w-3.5 h-3.5" /> Token EXPIRED {fmtDate(a.tokenExpiresAt)} — reconnect this account.
                   </span>
                 )}
+                {a.tokenHealth === 'refreshable' && (
+                  <span className="text-xs" style={{ color: 'var(--color-success, #1a7f37)' }}>Access token refreshes automatically.</span>
+                )}
                 {a.tokenHealth === 'unknown' && (
                   <span className="text-xs" style={{ color: 'var(--color-ink-secondary)' }}>Token expiry not tracked for this account.</span>
                 )}
@@ -799,7 +839,7 @@ export default function AdminSocialScheduler() {
                       <> · <a href={t.platformUrl} target="_blank" rel="noreferrer" className="underline">view live post</a></>
                     )}
                     {t.error && <span style={{ color: 'var(--color-danger)' }}> · {t.error.slice(0, 120)}</span>}
-                    {t.status !== 'published' && (
+                    {['failed', 'dead'].includes(t.status) && (
                       <button
                         type="button"
                         className="underline ml-1 disabled:opacity-40"
@@ -826,7 +866,7 @@ export default function AdminSocialScheduler() {
             </div>
           ))}
           {posts.length === 0 && (
-            <p className="py-6 text-sm text-center" style={{ color: 'var(--color-ink-secondary)' }}>Nothing queued yet.</p>
+            <p className="py-6 text-sm text-center" style={{ color: 'var(--color-ink-secondary)' }}>{loading ? 'Loading scheduler…' : 'Nothing queued yet.'}</p>
           )}
         </div>
       </div>

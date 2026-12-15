@@ -104,7 +104,7 @@ function socialAccountToken(array $account): string
 /** Refresh a YouTube access token if expired (or forced); persists the new token. */
 function socialYouTubeAccessToken(array $account, bool $force = false): ?string
 {
-    $expires = !empty($account['token_expires_at']) ? strtotime((string)$account['token_expires_at']) : 0;
+    $expires = !empty($account['token_expires_at']) ? strtotime((string)$account['token_expires_at'] . ' UTC') : 0;
     if (!$force && $expires && $expires > time() + 120) {
         $t = socialAccountToken($account);
         return $t !== '' ? $t : null;
@@ -179,6 +179,9 @@ function socialPublishFacebook(array $account, array $post, string $caption): ar
         $id = (string)($res['json']['post_id'] ?? $res['json']['id'] ?? '');
         if ($id !== '') return ['ok' => true, 'platform_post_id' => $id, 'platform_url' => 'https://www.facebook.com/' . $id];
         return ['ok' => false, 'error' => socialGraphError($res, 'Facebook photo post')];
+    }
+    if (in_array(($post['media_type'] ?? ''), ['video', 'image'], true)) {
+        return ['ok' => false, 'error' => 'Facebook media file is missing on the server — not publishing a text-only post instead. Re-upload the media, then retry.'];
     }
     // Text / link post.
     $body = ['access_token' => $token, 'message' => $caption];
@@ -1083,10 +1086,10 @@ function socialPublishTarget(array $target): array
         // of restarting Meta's processing from zero; a successful
         // publish overwrites the field with the real media id.
         if (!empty($result['resume_id'])) {
-            $pdo->prepare("UPDATE social_post_targets SET status = 'pending', platform_post_id = ?, error = ?, updated_at = UTC_TIMESTAMP() WHERE id = ?")
+            $pdo->prepare("UPDATE social_post_targets SET status = 'pending', platform_post_id = ?, error = ?, next_retry_at = UTC_TIMESTAMP() + INTERVAL 5 MINUTE, updated_at = UTC_TIMESTAMP() WHERE id = ?")
                 ->execute([(string)$result['resume_id'], substr((string)($result['error'] ?? 'Will retry.'), 0, 1000), $target['id']]);
         } else {
-            $pdo->prepare("UPDATE social_post_targets SET status = 'pending', error = ?, updated_at = UTC_TIMESTAMP() WHERE id = ?")
+            $pdo->prepare("UPDATE social_post_targets SET status = 'pending', error = ?, next_retry_at = UTC_TIMESTAMP() + INTERVAL 5 MINUTE, updated_at = UTC_TIMESTAMP() WHERE id = ?")
                 ->execute([substr((string)($result['error'] ?? 'Will retry.'), 0, 1000), $target['id']]);
         }
         return $result;
@@ -1138,6 +1141,7 @@ function socialRecalcPostStatus(string $postId): string
         $pending > 0 && $published === 0 && $failed === 0 => 'scheduled',
         $failed === count($statuses) => 'failed',
         $published > 0 => 'partial',
+        $pending > 0 => 'scheduled',
         default => 'failed',
     };
     // Never downgrade a draft with no due intent: pending targets on a
@@ -1154,7 +1158,7 @@ function socialRecalcPostStatus(string $postId): string
  * Publish every due/pending target of a post (or only failed ones when
  * $onlyFailed). Used by publish-now, retry, and social-publish-cron.
  */
-function socialPublishPost(string $postId, bool $onlyFailed = false, ?int $deadline = null): array
+function socialPublishPost(string $postId, bool $onlyFailed = false, ?int $deadline = null, bool $force = false): array
 {
     $pdo = db();
     $pdo->prepare("UPDATE social_posts SET status = 'publishing', updated_at = UTC_TIMESTAMP() WHERE id = ? AND status <> 'draft'")
@@ -1168,7 +1172,8 @@ function socialPublishPost(string $postId, bool $onlyFailed = false, ?int $deadl
     // so a fresher 'publishing' row belongs to a live run and is left
     // alone — this is what keeps a dead run from wedging a target
     // forever without ever double-posting an active one.
-    $stmt = $pdo->prepare("SELECT * FROM social_post_targets WHERE post_id = ? AND (status IN ('pending', 'failed') OR (status = 'publishing' AND updated_at <= UTC_TIMESTAMP() - INTERVAL 20 MINUTE))");
+    $park = $force ? '' : ' AND (next_retry_at IS NULL OR next_retry_at <= UTC_TIMESTAMP())';
+    $stmt = $pdo->prepare("SELECT * FROM social_post_targets WHERE post_id = ? AND (status IN ('pending', 'failed') OR (status = 'publishing' AND updated_at <= UTC_TIMESTAMP() - INTERVAL 20 MINUTE)){$park}");
     $stmt->execute([$postId]);
     $results = [];
     foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $target) {
@@ -1197,7 +1202,17 @@ function socialPublishPost(string $postId, bool $onlyFailed = false, ?int $deadl
  */
 function socialTargetRetryRefusal(array $target): ?string
 {
-    if ((string)($target['status'] ?? '') === 'published') {
+    $st = (string)($target['status'] ?? '');
+    if ($st === 'publishing') {
+        $upd = !empty($target['updated_at']) ? strtotime((string)$target['updated_at'] . ' UTC') : false;
+        if ($upd !== false && $upd > time() - 1200) {
+            return 'This target is publishing right now — retrying it could double-post. Wait a few minutes; a stuck claim can be retried after 20 minutes.';
+        }
+    }
+    if ($st === 'pending') {
+        return 'This target is already queued to publish — no retry needed. Use Publish now on the post to send it immediately.';
+    }
+    if ($st === 'published') {
         return 'Already published on ' . (string)($target['platform'] ?? 'that platform')
             . ' — a published target is never retried, so it can never be posted twice.';
     }
@@ -1425,7 +1440,8 @@ function socialWatchdogAfterFailure(int $retryAttempts, ?int $maxAttempts = null
 function socialWatchdogTargetEligible(array $target, array $post, int $now, ?int $maxAttempts = null): bool
 {
     if (($post['status'] ?? '') === 'draft') return false;
-    $due = !empty($post['scheduled_at']) ? strtotime((string)$post['scheduled_at'] . ' UTC') : false;
+    $dueRaw = $post['scheduled_at'] ?? $post['created_at'] ?? null;
+    $due = !empty($dueRaw) ? strtotime((string)$dueRaw . ' UTC') : false;
     if ($due === false || $due > $now - 900) return false;   // past due > 15 min
     $status = (string)($target['status'] ?? '');
     if ($status === 'publishing') {
@@ -1458,12 +1474,11 @@ function socialWatchdogSweep(?int $deadline = null): array
     $maxAttempts = socialWatchdogMaxAttempts();
     $backoffBase = (int)(socialSchedulerSettings()['retry']['backoffMinutes'] ?? 5);
     $stmt = $pdo->query(
-        "SELECT t.*, p.scheduled_at AS post_scheduled_at, p.status AS post_status
+        "SELECT t.*, COALESCE(p.scheduled_at, p.created_at) AS post_scheduled_at, p.status AS post_status
            FROM social_post_targets t
            JOIN social_posts p ON p.id = t.post_id
-          WHERE p.scheduled_at IS NOT NULL
-            AND p.scheduled_at <= UTC_TIMESTAMP() - INTERVAL 15 MINUTE
-            AND p.status <> 'draft'
+          WHERE COALESCE(p.scheduled_at, p.created_at) <= UTC_TIMESTAMP() - INTERVAL 15 MINUTE
+            AND p.status NOT IN ('draft', 'cancelled')
             AND (t.status IN ('pending', 'failed')
                  OR (t.status = 'publishing' AND t.updated_at <= UTC_TIMESTAMP() - INTERVAL 20 MINUTE))
             AND (t.next_retry_at IS NULL OR t.next_retry_at <= UTC_TIMESTAMP())

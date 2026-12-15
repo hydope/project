@@ -25,14 +25,15 @@ require __DIR__ . '/lib/SocialPublisher.php';
 require __DIR__ . '/lib/SocialAutopilot.php';
 require __DIR__ . '/lib/SocialStorage.php';
 
+$isCli = php_sapi_name() === 'cli';
 $expected = getenv('SEEDER_CRON_KEY');
-if (!is_string($expected) || $expected === '') {
+if (!$isCli && (!is_string($expected) || $expected === '')) {
     http_response_code(500);
     echo json_encode(['ok' => false, 'error' => 'cron key not configured']);
     exit;
 }
 $provided = $_SERVER['HTTP_X_SEEDER_CRON_KEY'] ?? '';
-if (!hash_equals($expected, (string)$provided)) {
+if (!$isCli && !hash_equals((string)$expected, (string)$provided)) {
     http_response_code(403);
     echo json_encode(['ok' => false, 'error' => 'forbidden']);
     exit;

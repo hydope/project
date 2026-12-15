@@ -312,6 +312,7 @@ function routeAdminSocial(string $method, array $segments): void
         if ($method === 'PUT' || $method === 'POST') { socialSettingsUpdate(); return; }
     }
     if ($sub === 'activity' && $method === 'GET') { socialActivityList(); return; }
+    if ($sub === 'run-publisher' && $method === 'POST') { socialRunPublisherNow(); return; }
     // Chunked retry-all-failed (2026-12-14): must precede posts/:id.
     if ($sub === 'posts' && $method === 'POST' && ($segments[1] ?? null) === 'retry-failed') {
         socialRetryAllFailed();
@@ -800,6 +801,7 @@ function socialPostsList(): void
         'posts' => $out,
         'publisher' => socialHeartbeatPayload(socialPublisherHeartbeat(), time()),
         'deadTargets' => $dead,
+        'deadTotal' => (int)(db()->query("SELECT COUNT(*) FROM social_post_targets WHERE status = 'dead'")->fetchColumn() ?: 0),
         'failureSummary' => socialFailureSummary(),
     ]);
 }
@@ -927,8 +929,8 @@ function socialPostPublishNow(string $id): void
     $post = socialLoadPost($id);
     if (!$post) je('Post not found.', 404);
     if ($post['status'] === 'published') je('This post is already published.', 409);
-    db()->prepare("UPDATE social_posts SET status = 'scheduled', updated_at = UTC_TIMESTAMP() WHERE id = ?")->execute([$id]);
-    $result = socialPublishPost($id);
+    db()->prepare("UPDATE social_posts SET status = 'scheduled', scheduled_at = COALESCE(scheduled_at, UTC_TIMESTAMP()), updated_at = UTC_TIMESTAMP() WHERE id = ?")->execute([$id]);
+    $result = socialPublishPost($id, false, null, true);
     auditLog('social.post.publish_now', 'social_post', $id, ['result' => $result['status']]);
     json(['ok' => true, 'post' => socialLoadPost($id), 'publish' => $result]);
 }
@@ -938,7 +940,7 @@ function socialPostRetry(string $id): void
     requireAdminUser();
     $post = socialLoadPost($id);
     if (!$post) je('Post not found.', 404);
-    $result = socialPublishPost($id, true);
+    $result = socialPublishPost($id, true, null, true);
     auditLog('social.post.retry', 'social_post', $id, ['result' => $result['status']]);
     json(['ok' => true, 'post' => socialLoadPost($id), 'publish' => $result]);
 }
@@ -1014,7 +1016,7 @@ function socialSettingsPayload(): array
     $pdo = db();
 
     $accounts = [];
-    $rows = $pdo->query('SELECT id, platform, account_name, status, token_expires_at FROM social_accounts ORDER BY platform ASC, created_at ASC')
+    $rows = $pdo->query("SELECT id, platform, account_name, status, token_expires_at, (refresh_token_enc IS NOT NULL AND refresh_token_enc <> '') AS has_refresh FROM social_accounts WHERE status <> 'disconnected' ORDER BY platform ASC, created_at ASC")
         ->fetchAll(PDO::FETCH_ASSOC);
     foreach ($rows as $r) {
         $exp = !empty($r['token_expires_at']) ? strtotime((string)$r['token_expires_at'] . ' UTC') : false;
@@ -1022,7 +1024,7 @@ function socialSettingsPayload(): array
         $days = null;
         if ($exp !== false) {
             $days = (int)floor(($exp - time()) / 86400);
-            $health = $exp <= time() ? 'expired' : ($days < 7 ? 'expiring' : 'ok');
+            $health = $exp <= time() ? (!empty($r['has_refresh']) ? 'refreshable' : 'expired') : ($days < 7 && empty($r['has_refresh']) ? 'expiring' : 'ok');
         }
         $accounts[] = [
             'id' => (string)$r['id'],
@@ -1409,9 +1411,10 @@ function socialRetryAllFailed(): void
     }
     $chunk = max(1, min(200, (int)($body['chunk'] ?? 50)));
     $where = "status IN ('failed', 'dead')" . ($platform !== '' ? ' AND platform = ?' : '');
+    $whereT = "t.status IN ('failed', 'dead')" . ($platform !== '' ? ' AND t.platform = ?' : '');
     $params = $platform !== '' ? [$platform] : [];
 
-    $stmt = db()->prepare("SELECT id, post_id FROM social_post_targets WHERE {$where} ORDER BY updated_at ASC LIMIT {$chunk}");
+    $stmt = db()->prepare("SELECT t.id, t.post_id FROM social_post_targets t JOIN social_accounts a ON a.id = t.social_account_id WHERE {$whereT} AND a.status <> 'disconnected' ORDER BY t.updated_at ASC LIMIT {$chunk}");
     $stmt->execute($params);
     $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
     $reset = 0;
@@ -1431,6 +1434,9 @@ function socialRetryAllFailed(): void
         $reset = $upd->rowCount();
         foreach ($rows as $r) $postIds[(string)$r['post_id']] = true;
         foreach (array_keys($postIds) as $postId) {
+            // Pull the post due NOW and into a selectable aggregate, or
+            // reset targets sit invisible to the main publisher flow.
+            db()->prepare("UPDATE social_posts SET scheduled_at = LEAST(COALESCE(scheduled_at, UTC_TIMESTAMP()), UTC_TIMESTAMP()), updated_at = UTC_TIMESTAMP() WHERE id = ?")->execute([$postId]);
             if (function_exists('socialRecalcPostStatus')) {
                 socialRecalcPostStatus($postId);
             }
@@ -1448,4 +1454,43 @@ function socialRetryAllFailed(): void
         'remaining' => $remaining,
     ]);
     json(['ok' => true, 'reset' => $reset, 'remaining' => $remaining]);
+}
+
+/**
+ * POST /api/admin/social/run-publisher — drain due posts + watchdog
+ * inline, budgeted to ~55s. The GitHub schedule that normally triggers
+ * the publish cron fires sporadically (observed 5+ hour gaps), so the
+ * panel needs its own recovery button instead of a stale heartbeat
+ * with no remedy. Atomic target claims make overlap with the cron safe.
+ */
+function socialRunPublisherNow(): void
+{
+    requireAdminUser();
+    $deadline = time() + 55;
+    $due = db()->query(
+        "SELECT id FROM social_posts
+          WHERE scheduled_at IS NOT NULL AND scheduled_at <= UTC_TIMESTAMP()
+            AND (status IN ('scheduled', 'partial')
+                 OR (status = 'publishing' AND updated_at <= UTC_TIMESTAMP() - INTERVAL 20 MINUTE))
+            AND EXISTS (SELECT 1 FROM social_post_targets t
+                         WHERE t.post_id = social_posts.id
+                           AND (t.status IN ('pending', 'failed')
+                                OR (t.status = 'publishing' AND t.updated_at <= UTC_TIMESTAMP() - INTERVAL 20 MINUTE))
+                           AND (t.next_retry_at IS NULL OR t.next_retry_at <= UTC_TIMESTAMP()))
+          ORDER BY scheduled_at ASC LIMIT 5"
+    )->fetchAll(PDO::FETCH_ASSOC);
+    $processed = 0;
+    foreach ($due as $row) {
+        if ($processed > 0 && time() >= $deadline) break;
+        socialPublishPost((string)$row['id'], false, $deadline);
+        $processed++;
+    }
+    $watchdog = ['retried' => 0];
+    try { $watchdog = socialWatchdogSweep($deadline); } catch (Throwable $e) {
+        error_log('[social] run-publisher watchdog failed: ' . substr($e->getMessage(), 0, 120));
+    }
+    $processed += (int)($watchdog['retried'] ?? 0);
+    if (function_exists('socialRecordHeartbeat')) socialRecordHeartbeat($processed, true, 'admin');
+    auditLog('social.run_publisher', 'social_post', '', ['processed' => $processed]);
+    json(['ok' => true, 'processed' => $processed, 'watchdog' => $watchdog]);
 }
