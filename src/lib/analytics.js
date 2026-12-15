@@ -62,6 +62,15 @@ export function captureUtm() {
   }
 }
 
+/** First-touch attribution for registration payloads (2026-12-14). */
+export function signupAttribution() {
+  const utm = captureUtm() || {};
+  return {
+    ...utm,
+    signup_referrer: typeof document !== 'undefined' ? document.referrer || '' : '',
+  };
+}
+
 /** First-party pageview beacon. Fire-and-forget — never blocks rendering. */
 export function beaconPageView(path) {
   try {

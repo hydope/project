@@ -88,6 +88,7 @@ function migrateSchema(): void
     migrateAddSocialFirstCommentColumn();
     migrateAddSocialReliability();
     migrateAddPhotoFocusColumns();
+    migrateAddSignupAttributionColumns();
 
     // Cheap "already migrated" probe. Must check a LATE table too: probing only
     // users.* would skip migration forever after a partial run (a lesson learned
@@ -1905,6 +1906,30 @@ function migrateAddPageviewAttributionColumns(): void
         }
     } catch (Throwable $e) {
         error_log('[api] migration (pageview attribution) issue: ' . substr($e->getMessage(), 0, 120));
+    }
+}
+
+/** Signup attribution columns on users (2026-12-14). Declared in schema.sql. */
+function migrateAddSignupAttributionColumns(): void
+{
+    try {
+        $have = [];
+        foreach (db()->query("SHOW COLUMNS FROM users")->fetchAll() as $c) {
+            $have[(string)$c['Field']] = true;
+        }
+        $add = [
+            'signup_utm_source'    => "VARCHAR(120) DEFAULT NULL",
+            'signup_utm_medium'    => "VARCHAR(120) DEFAULT NULL",
+            'signup_utm_campaign'  => "VARCHAR(160) DEFAULT NULL",
+            'signup_referrer_host' => "VARCHAR(255) DEFAULT NULL",
+        ];
+        foreach ($add as $col => $def) {
+            if (!isset($have[$col])) {
+                db()->exec("ALTER TABLE users ADD COLUMN {$col} {$def}");
+            }
+        }
+    } catch (Throwable $e) {
+        error_log('[api] migration (signup attribution) issue: ' . substr($e->getMessage(), 0, 120));
     }
 }
 

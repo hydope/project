@@ -289,3 +289,26 @@ function mailEnabled(): bool
 {
     return strtolower(trim((string)(getenv('MAIL_ENABLED') ?: ''))) === 'true';
 }
+
+/**
+ * Signup attribution (2026-12-14): sanitise first-touch UTM + referrer host
+ * from a register/social payload. Returns [source, medium, campaign,
+ * referrerHost], each ?string. Values are length-capped and stripped of
+ * control characters; referrer is reduced to host only, never full URL.
+ */
+function signupAttribution(array $payload): array
+{
+    $clean = static function (string $key, int $max) use ($payload): ?string {
+        $v = trim((string)($payload[$key] ?? ''));
+        $v = preg_replace('/[\x00-\x1F\x7F]/', '', $v) ?? '';
+        if ($v === '') return null;
+        return mb_substr($v, 0, $max);
+    };
+    $ref = $clean('signup_referrer', 500);
+    $refHost = null;
+    if ($ref !== null) {
+        $host = parse_url($ref, PHP_URL_HOST);
+        if (is_string($host) && $host !== '') $refHost = mb_substr(strtolower($host), 0, 255);
+    }
+    return [$clean('utm_source', 120), $clean('utm_medium', 120), $clean('utm_campaign', 160), $refHost];
+}

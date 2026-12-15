@@ -95,8 +95,15 @@ try {
             . "Turn it off there any time.\n\n"
             . "— Shia Rishta";
         try {
-            mailSend(['to' => $email, 'subject' => $subject, 'text' => $body]);
-            $sent++;
+            $result = mailSend(['to' => $email, 'subject' => $subject, 'text' => $body]);
+            if (!empty($result['sent'])) {
+                $sent++;
+            } else {
+                // False-sent guard (2026-12-14): dev/disabled/failed transport
+                // is a failure, never a sent digest.
+                $failed++;
+                error_log('[weekly-digest] send failed for member ' . $uid . ': ' . (string)($result['error'] ?? 'unknown'));
+            }
         } catch (Throwable) {
             $failed++;
         }
@@ -152,9 +159,14 @@ try {
                     . "You asked for new-profile alerts on shiarishta.com. Unsubscribe any time: {$unsub}\n\n"
                     . "— Shia Rishta";
                 try {
-                    mailSend(['to' => $leadEmail, 'subject' => $subject, 'text' => $body]);
-                    db()->prepare('UPDATE guest_leads SET last_sent_at = NOW() WHERE email = ?')->execute([$leadEmail]);
-                    $leadStats['sent']++;
+                    $result = mailSend(['to' => $leadEmail, 'subject' => $subject, 'text' => $body]);
+                    if (!empty($result['sent'])) {
+                        db()->prepare('UPDATE guest_leads SET last_sent_at = NOW() WHERE email = ?')->execute([$leadEmail]);
+                        $leadStats['sent']++;
+                    } else {
+                        $leadStats['failed']++;
+                        error_log('[weekly-digest] lead send failed: ' . (string)($result['error'] ?? 'unknown'));
+                    }
                 } catch (Throwable) {
                     $leadStats['failed']++;
                 }

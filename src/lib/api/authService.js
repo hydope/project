@@ -3,6 +3,7 @@
 // per-member storage, same session shape the backend returns.
 import { read, write, clearUserData } from './storage';
 import { http, useRemote } from './transport';
+import { signupAttribution } from '../analytics';
 
 // LOCAL DEMO ONLY password hash. The fallback's user store lives in this
 // browser's localStorage, so a real password hash buys nothing there —
@@ -48,7 +49,7 @@ function toSession(user) {
 export const auth = {
   async register({ email, password, displayName, sect, dateOfBirth }) {
     if (useRemote) {
-      const data = await http.post('/api/auth/register', { email, password, displayName, sect, dateOfBirth });
+      const data = await http.post('/api/auth/register', { email, password, displayName, sect, dateOfBirth, ...signupAttribution() });
       http.setToken(data.token);
       write(SESSION_KEY, data.user);
       return data.user;

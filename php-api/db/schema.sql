@@ -65,6 +65,12 @@ CREATE TABLE IF NOT EXISTS users (
   -- Last active (2026-11-10): updated on login + profile/chat writes, never
   -- per-request. NULL = never recorded; the UI shows nothing, never a claim.
   last_active_at          DATETIME     DEFAULT NULL,
+  -- Signup attribution (2026-12-14): first-touch UTM + referrer host joined
+  -- to the account at registration, so a Reel/campaign can be credited.
+  signup_utm_source       VARCHAR(120) DEFAULT NULL,
+  signup_utm_medium       VARCHAR(120) DEFAULT NULL,
+  signup_utm_campaign     VARCHAR(160) DEFAULT NULL,
+  signup_referrer_host    VARCHAR(255) DEFAULT NULL,
   created_at              DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
   UNIQUE KEY uq_users_email (email),
   KEY idx_users_role (role),

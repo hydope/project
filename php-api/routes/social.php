@@ -85,15 +85,10 @@ function socialLogin(): void
         $isAdmin = in_array($email, $adminEmails, true);
         $pdo->beginTransaction();
         try {
-            if ($dobRaw === null) {
-                $pdo->prepare(
-                    'INSERT INTO users (id, email, password_hash, display_name, is_admin, email_verified, date_of_birth) VALUES (?, ?, ?, ?, ?, 1, NULL)'
-                )->execute([$userId, $email, 'social:' . $provider, $name, $isAdmin ? 1 : 0]);
-            } else {
-                $pdo->prepare(
-                    'INSERT INTO users (id, email, password_hash, display_name, is_admin, email_verified, date_of_birth) VALUES (?, ?, ?, ?, ?, 1, ?)'
-                )->execute([$userId, $email, 'social:' . $provider, $name, $isAdmin ? 1 : 0, $dobRaw]);
-            }
+            [$utmSource, $utmMedium, $utmCampaign, $refHost] = signupAttribution($body);
+            $pdo->prepare(
+                'INSERT INTO users (id, email, password_hash, display_name, is_admin, email_verified, date_of_birth, signup_utm_source, signup_utm_medium, signup_utm_campaign, signup_referrer_host) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)'
+            )->execute([$userId, $email, 'social:' . $provider, $name, $isAdmin ? 1 : 0, $dobRaw, $utmSource, $utmMedium, $utmCampaign, $refHost]);
             $pdo->prepare(
                 'INSERT INTO profiles (user_id, display_name, sect) VALUES (?, ?, ?)'
             )->execute([$userId, $name, 'Ithna Ashari (Twelver)']);

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { http } from '../lib/api/transport';
 import { logEvent } from '../lib/eventLog';
+import { signupAttribution } from '../lib/analytics';
 
 // Social sign-in: Google + Facebook (Meta). Instagram sign-in is handled
 // through the Facebook button — Meta consolidated Instagram login into
@@ -85,7 +86,7 @@ export default function SocialLogin({ mode = 'signin', placement = 'bottom', onR
       // One Tap button was dead, and threw "api.post is not a function"
       // the first time the fixed button actually returned a credential
       // (proven in the 2026-11-16 end-to-end test).
-      const res = await http.post('/api/auth/social', { provider, token });
+      const res = await http.post('/api/auth/social', { provider, token, ...signupAttribution() });
       // Store the session exactly like a normal login does.
       if (res.token) http.setToken(res.token);
       if (res.user) localStorage.setItem('session', JSON.stringify(res.user));

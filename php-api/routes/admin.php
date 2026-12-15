@@ -1236,8 +1236,27 @@ function adminAnalytics(): void
     $acqStarts = $count("SELECT COUNT(DISTINCT visitor_hash) AS n FROM client_events WHERE kind = 'onboarding' AND name = 'register_start' AND created_at >= {$acqSince}");
     $acqSignups = $count("SELECT COUNT(*) AS n FROM users u {$joinP} WHERE {$real} AND u.created_at >= {$acqSince}");
     $acqRate = static fn(int $num, int $den): float => $den > 0 ? round($num * 100 / $den, 1) : 0.0;
+    // Signup sources (2026-12-14): UTM/referrer stored on the account at
+    // registration. Pre-attribution accounts group under 'unknown'.
+    $signupSources = [];
+    try {
+        $srcRows = db()->query(
+            "SELECT COALESCE(NULLIF(signup_utm_source, ''), NULLIF(signup_referrer_host, ''), 'unknown') AS source,
+                    COALESCE(NULLIF(signup_utm_campaign, ''), '') AS campaign,
+                    COUNT(*) AS n
+               FROM users u {$joinP}
+              WHERE {$real} AND u.created_at >= {$acqSince}
+              GROUP BY source, campaign ORDER BY n DESC LIMIT 12"
+        )->fetchAll();
+        $signupSources = array_map(fn($r) => [
+            'source' => (string)$r['source'],
+            'campaign' => (string)$r['campaign'],
+            'signups' => (int)$r['n'],
+        ], $srcRows);
+    } catch (Throwable) { $signupSources = []; }
     $acquisition = [
         'window' => 'Last 30 days',
+        'signupSources' => $signupSources,
         'visitors' => $acqVisitors,
         'registerViews' => $acqViews,
         'registerStarts' => $acqStarts,

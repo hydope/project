@@ -337,6 +337,26 @@ export default function AdminAnalytics() {
                 <strong className="text-ink">{data.acquisition.visitorToSignup}%</strong>.
                 This is the number the conversion work moves — if it does not move, the change did not work.
               </p>
+              <p className="text-xs text-muted mt-2">
+                How to read this: register starts fire once per visit from the email form and from
+                social signup (Google/Facebook). Accounts created by matchmaker-claim or direct API
+                have no start event, so signed-up can read above 100% of starts — that is missing
+                starts, not extra members. Signup source (UTM/referrer) is now stored on the account
+                at registration for new members.
+              </p>
+              {Array.isArray(data.acquisition.signupSources) && data.acquisition.signupSources.length > 0 && (
+                <div className="mt-4">
+                  <p className="text-xs font-semibold text-ink mb-2">Signups by source (30 days)</p>
+                  <ul className="space-y-1">
+                    {data.acquisition.signupSources.map((s, i) => (
+                      <li key={i} className="flex justify-between text-xs text-muted">
+                        <span>{s.source}{s.campaign ? ` · ${s.campaign}` : ''}</span>
+                        <span className="font-bold text-ink">{s.signups}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
             </div>
           </section>
         )}
