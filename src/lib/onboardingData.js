@@ -268,9 +268,15 @@ export const SUB_ETHNICITIES = {
 
 export const COUNTRIES = [
   'USA', 'Canada', 'United Kingdom', 'Germany', 'France', 'Netherlands',
-  'Sweden', 'Norway', 'Australia', 'UAE', 'Saudi Arabia', 'Qatar', 'Kuwait',
-  'Pakistan', 'India', 'Iran', 'Iraq', 'Lebanon', 'Turkey', 'Tanzania',
-  'Kenya', 'Other'
+  'Belgium', 'Sweden', 'Norway', 'Denmark', 'Finland', 'Ireland', 'Italy',
+  'Spain', 'Portugal', 'Switzerland', 'Austria', 'Poland', 'Greece',
+  'Australia', 'New Zealand', 'UAE', 'Saudi Arabia', 'Qatar', 'Kuwait',
+  'Bahrain', 'Oman', 'Pakistan', 'India', 'Bangladesh', 'Afghanistan',
+  'Iran', 'Iraq', 'Lebanon', 'Syria', 'Yemen', 'Turkey', 'Azerbaijan',
+  'Egypt', 'Morocco', 'Algeria', 'Tunisia', 'Libya', 'Sudan', 'Somalia',
+  'Ethiopia', 'Nigeria', 'Ghana', 'Tanzania', 'Kenya', 'South Africa',
+  'Malaysia', 'Indonesia', 'Singapore', 'Sri Lanka', 'Japan', 'South Korea',
+  'China', 'Russia', 'Ukraine', 'Other'
 ];
 
 export const HEIGHT_OPTIONS = [

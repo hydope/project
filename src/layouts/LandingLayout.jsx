@@ -458,6 +458,11 @@ export default function LandingLayout({ children }) {
   const location = useLocation();
 
   useEffect(() => {
+    document.body.classList.toggle('route-home', location.pathname === '/');
+    return () => document.body.classList.remove('route-home');
+  }, [location.pathname]);
+
+  useEffect(() => {
     writeIsDark(dark);
     applyIsDark(dark);
   }, [dark]);
@@ -474,7 +479,7 @@ export default function LandingLayout({ children }) {
       >
         {children}
       </div>
-      <SiteFooter />
+      <SiteFooter hideNewsletter={location.pathname === '/'} />
 
       {!hideFabs(location.pathname) && (
         <>

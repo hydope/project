@@ -68,7 +68,7 @@ class ProfileService
         'bombay' => 'Mumbai', 'madras' => 'Chennai', 'calcutta' => 'Kolkata',
         'bangalore' => 'Bengaluru', 'nyc' => 'New York',
         'new york city' => 'New York', 'washington dc' => 'Washington',
-        'washington d.c.' => 'Washington', 'kuwait' => 'Kuwait City',
+        'washington d.c.' => 'Washington', 'kuwait' => 'Kuwait City', 'mutan' => 'Multan', 'karchi' => 'Karachi',
     ];
 
     /** Hobby spellings that mean the same chip in the filter list. */

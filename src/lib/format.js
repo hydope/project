@@ -62,8 +62,22 @@ export const LEGACY_LOCATION_SLUGS = {
   'i-zmir': 'izmir',
 };
 
+// Display-only city typo aliases (mirrors CITY_CANONICAL in
+// php-api/lib/ProfileService.php, which fixes them at save time).
+const CITY_DISPLAY_ALIASES = {
+  mutan: 'Multan', karchi: 'Karachi', bombay: 'Mumbai', madras: 'Chennai',
+  calcutta: 'Kolkata', bangalore: 'Bengaluru', nyc: 'New York',
+};
 export function formatCity(raw) {
-  return String(raw || '').trim();
+  const s = String(raw || '').trim().replace(/\s+/g, ' ');
+  if (!s) return '';
+  const alias = CITY_DISPLAY_ALIASES[s.toLowerCase()];
+  if (alias) return alias;
+  // Title-case only all-lower/all-upper input; styled names pass through.
+  if (s === s.toLowerCase() || s === s.toUpperCase()) {
+    return s.toLowerCase().replace(/(^|\s|-)(\p{L})/gu, (m, sep, ch) => sep + ch.toUpperCase());
+  }
+  return s;
 }
 
 const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];

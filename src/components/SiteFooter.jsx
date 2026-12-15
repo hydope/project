@@ -33,7 +33,7 @@ function BrandIcon({ name, className }) {
 // badges + status pill, Platform / Resources link columns, newsletter capture,
 // and a hairline bottom bar. Fully theme-aware (warm light + warm dusk).
 const TRUST_BADGES = [
-  { icon: ShieldCheck, label: 'ID-verified badges' },
+  { icon: ShieldCheck, label: 'Optional ID verification' },
   { icon: Lock, label: 'Privacy-first' },
   { icon: Users, label: 'Wali-supported' },
 ];
@@ -61,7 +61,7 @@ const RESOURCE_LINKS = [
   { to: '/contact', label: 'Contact Us' },
 ];
 
-export default function SiteFooter({ compact = false }) {
+export default function SiteFooter({ compact = false, hideNewsletter = false }) {
   const { isLoggedIn } = useAuth();
   const [email, setEmail] = useState('');
   const [saved, setSaved] = useState(false);
@@ -99,7 +99,7 @@ export default function SiteFooter({ compact = false }) {
             </Link>
             <p className="site-footer-tagline">
               Privacy-first Shia matchmaking where intention meets introduction.
-              Built on trust, verification, and wali-supported journeys.
+              Built on trust, optional verification, and wali-supported journeys.
             </p>
             <div className="site-footer-badges">
               {TRUST_BADGES.map(({ icon: Icon, label }) => (
@@ -112,7 +112,7 @@ export default function SiteFooter({ compact = false }) {
               <span className="site-footer-pulse" aria-hidden="true" />
               All systems operational
             </p>
-            <div className="demo-banner">
+            <div className="demo-banner" style={{ display: 'flex', marginTop: '0.5rem' }}>
               <BadgeCheck className="w-3.5 h-3.5" aria-hidden="true" />
               {useRemote
                 ? 'Accounts and verification data are stored on our servers.'
@@ -136,7 +136,8 @@ export default function SiteFooter({ compact = false }) {
             ))}
           </nav>
 
-          {/* Newsletter */}
+          {/* Newsletter — hidden where the page already captures email (homepage LeadCapture) */}
+          {!hideNewsletter && (
           <div className="site-footer-col site-footer-news">
             <h2 className="site-footer-title">Stay Updated</h2>
             <p className="site-footer-news-copy">
@@ -165,6 +166,7 @@ export default function SiteFooter({ compact = false }) {
               </form>
             )}
           </div>
+          )}
         </div>
 
         {/* ── Bottom bar ── */}

@@ -300,6 +300,9 @@ body {
    because they are used as small in-card labels, not page headings. */
 h1, h2, h3 {
   font-family: var(--font-display);
+  /* Cormorant's "li" ligature made "wali" read as "wall" — disable
+     ligatures in headings so letterforms stay distinct. */
+  font-feature-settings: "liga" 0, "clig" 0;
 }
 
 .text-gradient-violet {
@@ -3836,7 +3839,7 @@ button, a, input, select, textarea {
   font-size: clamp(2rem, 3.6vw, 2.85rem);
   font-weight: 600;
   line-height: 1.08;
-  letter-spacing: -0.025em;
+  letter-spacing: -0.01em;
 }
 .hp-lede {
   margin: 0;
@@ -3937,10 +3940,10 @@ button, a, input, select, textarea {
 }
 .hp-hero h1 {
   margin: 0 0 1.1rem;
-  font-size: clamp(3.4rem, 8vw, 5.6rem);
+  font-size: clamp(2.6rem, 6vw, 4.4rem);
   font-weight: 600;
-  line-height: 0.98;
-  letter-spacing: -0.03em;
+  line-height: 1.04;
+  letter-spacing: -0.01em;
   background: linear-gradient(120deg, #17130f 30%, #21483b 70%, #b98334 105%);
   -webkit-background-clip: text;
   background-clip: text;
@@ -4320,3 +4323,26 @@ button, a, input, select, textarea {
   }
   .js .reveal.is-visible { opacity: 1; transform: none; }
 }
+
+/* ── Homepage critic fixes (2026-12-15) ── */
+/* One thumb-zone CTA on mobile homepage: hide FABs there (sticky bar is
+   the single floating action; it only appears past the hero). */
+@media (max-width: 640px) {
+  body.route-home .ai-fab,
+  body.route-home [data-feedback-widget] { display: none !important; }
+  .hp-home { padding-bottom: calc(6.5rem + env(safe-area-inset-bottom)); gap: clamp(2.5rem, 7vw, 4rem); }
+}
+/* Community tiles: even padding / alignment */
+.hp-stats { padding-block: clamp(1.25rem, 3vw, 2rem); }
+.hp-stat { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; padding: clamp(1.1rem, 2.5vw, 1.6rem) 1rem; }
+.hp-stat dd { min-height: 1.15em; display: flex; align-items: center; }
+/* How-it-works steps as 3 columns on desktop */
+@media (min-width: 900px) {
+  .hp-how-steps { grid-template-columns: repeat(3, 1fr); gap: 1.75rem; }
+  .hp-how-steps li:not(:last-child)::before { display: none; }
+}
+/* Footer status/demo run-on fix */
+.site-footer-status { display: flex; margin: 0.75rem 0 0; }
+.demo-banner { display: flex; align-items: center; margin-top: 0.5rem; clear: both; }
+/* Skeleton matches emerald/gold theme, not blank cream */
+.skeleton { background: linear-gradient(90deg, rgba(33,72,59,0.10) 25%, rgba(212,175,105,0.22) 50%, rgba(33,72,59,0.10) 75%); background-size: 200% 100%; }

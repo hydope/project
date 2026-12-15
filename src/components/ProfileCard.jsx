@@ -49,7 +49,7 @@ function excerptText(value, maxLength = 90) {
   return text.slice(0, maxLength).replace(/\s+\S*$/, '').trim() + '...';
 }
 
-export default function ProfileCard({ profile, className = '' }) {
+export default function ProfileCard({ profile, className = '', homepage = false }) {
   // ── Favourites ──
   // Persisted on the server so a save survives a reload and a new device.
   // Seeded from the profile payload (favourited) the server sends, then driven
@@ -158,7 +158,7 @@ export default function ProfileCard({ profile, className = '' }) {
   // is destroyed, not CSS-hidden. The original is never sent to a
   // locked viewer. Needs no auth header: the derivative itself is the
   // protection, so a plain <img> is correct here.
-  const blurUrl = photoLocked && profile.photoBlur ? apiUrl(profile.photoBlur) : null;
+  const blurUrl = !homepage && photoLocked && profile.photoBlur ? apiUrl(profile.photoBlur) : null;
   // The API returns `bio` (and `expectations` / `aboutFamily`). There is no
   // `about` field on the payload — reading it made excerptText() fall through
   // to "No profile summary yet." for EVERY member, no matter what they wrote.
@@ -352,6 +352,9 @@ export default function ProfileCard({ profile, className = '' }) {
           {profile.isDemo === true && (
             <SampleProfileBadge className="w-fit" />
           )}
+          {homepage && (profile.verified_kind === 'id_document' || profile.verified_kind === 'selfie') && (
+            <VerifiedBadge verifiedKind={profile.verified_kind} variant="pill" className="w-fit" />
+          )}
           {profile.city || profile.country ? (
             <p className="flex items-center gap-1.5 text-[13px] leading-6 truncate mt-1" style={{ color: 'var(--color-ink-secondary)' }}>
               <MapPin className="w-4 h-4 flex-shrink-0" style={{ color: 'var(--color-primary)' }} />
@@ -361,7 +364,7 @@ export default function ProfileCard({ profile, className = '' }) {
               <span className="truncate">
                 {profile.city ? (
                   <Link
-                    to={`/city/${slugifyLocation(profile.city)}`}
+                    to={`/city/${slugifyLocation(formatCity(profile.city))}`}
                     className="relative z-10 underline decoration-dotted underline-offset-2 font-semibold px-1 py-1 -mx-1"
                     style={{ color: 'var(--color-primary)' }}
                     onClick={(e) => e.stopPropagation()}
@@ -395,7 +398,7 @@ export default function ProfileCard({ profile, className = '' }) {
             </p>
           ) : (
             <>
-              {profile.profession && (
+              {profile.profession && !/prefer not to say/i.test(profile.profession) && (
                 <p className="flex items-center gap-1 text-xs" style={{ color: 'var(--color-ink-secondary)' }}>
                   <Briefcase className="w-3 h-3 flex-shrink-0" /> {profile.profession}
                 </p>
@@ -408,7 +411,7 @@ export default function ProfileCard({ profile, className = '' }) {
                   two badges sat side by side. */}
               {(profile.religiosity || profile.managementMode === 'guardian' || profile.isMatchmaker === true || profile.openToIntroductions === true) && (
               <span className="flex flex-wrap gap-1.5">
-              {profile.religiosity && (
+              {profile.religiosity && profile.religiosity !== 'prefer-not-to-say' && (
                 <span className="badge-primary text-[10px] px-2 py-0.5 rounded-full font-semibold" style={{ background: 'var(--color-primary-subtle)', color: 'var(--color-primary)' }}>{enumLabel(profile.religiosity)}</span>
               )}
               {/* Guardian-managed (2026-11-09): the same wording as the
@@ -443,8 +446,8 @@ export default function ProfileCard({ profile, className = '' }) {
         <button
           onClick={handleInterest}
           disabled={interestBusy || profile.isDemo === true}
-          className={'flex-1 py-2.5 min-h-[38px] text-xs font-semibold flex items-center justify-center gap-1 rounded-lg transition-all disabled:opacity-60 ' + (showInterested ? '' : 'btn-primary')}
-          style={{ minHeight: '38px', ...(showInterested ? { background: 'var(--color-primary-subtle)', color: 'var(--color-primary)', border: '1px solid var(--color-primary-subtle)' } : undefined) }}
+          className={'flex-1 py-2.5 min-h-[42px] text-xs font-semibold flex items-center justify-center gap-1 rounded-lg transition-all disabled:opacity-60 ' + (showInterested ? '' : 'btn-primary')}
+          style={{ minHeight: '42px', ...(showInterested ? { background: 'var(--color-primary-subtle)', color: 'var(--color-primary)', border: '1px solid var(--color-primary-subtle)' } : undefined) }}
           title={interestError || (showInterested ? 'Click to withdraw interest' : undefined)}
           aria-label={showInterested ? `Withdraw interest in ${displayName}` : `Express interest in ${displayName}`}
         >
@@ -458,7 +461,7 @@ export default function ProfileCard({ profile, className = '' }) {
           aria-pressed={saved}
           aria-label={saved ? `Remove ${displayName} from favourites` : `Save ${displayName} to favourites`}
           title={saveError || (saved ? 'Remove from favourites' : 'Save to favourites')}
-          style={{ minWidth: '38px', minHeight: '38px' }}
+          style={{ minWidth: '42px', minHeight: '42px', height: '42px' }}
         >
           <Bookmark
             className="w-3.5 h-3.5"
@@ -470,7 +473,7 @@ export default function ProfileCard({ profile, className = '' }) {
             sharing is just opening a link. Skipped for sample profiles,
             same as interest/save. The actions row sits outside the card
             Link, so a plain anchor works here. */}
-        {profile.isDemo !== true && (
+        {!homepage && profile.isDemo !== true && (
           <a
             href={whatsappShareUrl(profile)}
             target="_blank"
@@ -478,7 +481,7 @@ export default function ProfileCard({ profile, className = '' }) {
             className="btn-secondary p-2.5 flex items-center justify-center"
             aria-label={`Share ${displayName} on WhatsApp`}
             title="Share on WhatsApp"
-            style={{ minWidth: '38px', minHeight: '38px' }}
+            style={{ minWidth: '42px', minHeight: '42px', height: '42px' }}
           >
             <MessageCircle className="w-3.5 h-3.5" style={{ color: 'var(--color-primary)' }} />
           </a>

@@ -1,9 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useReducedMotion } from '../lib/motion';
 import Reveal from '../components/Reveal';
 import {
-  ArrowRight, BadgeCheck, BookOpen, CheckCircle2, Eye, EyeOff, Globe, Heart,
+  ArrowRight, BadgeCheck, BookOpen, Globe, Heart,
   Lock, ShieldCheck, Sparkles, Users,
 } from 'lucide-react';
 import Layout from '../layouts/LandingLayout';
@@ -20,47 +20,32 @@ import { useProfiles, useStats } from '../lib/api/client';
 // the FAQPage JSON-LD in FaqSection is eligible for rich results.
 const HOME_FAQS = [
   { q: 'What is Shia Rishta?', a: 'Shia Rishta is a nikah-first matchmaking platform built specifically for Shia Muslims and their families. Unlike generic dating apps, every profile is created with marriage intent, identity verification is available as an optional badge, and wali/family workflows are part of the journey from the start.' },
+  { q: 'Is Shia Rishta legit and safe?', a: 'Shia Rishta is a real, operating platform for Shia families seeking nikah. Members can express interest right away; email verification is required before messaging, and identity verification is available as an optional badge. Photos stay private by default, contact details are never published, conversations open only after mutual interest, and blocking and reporting are instant.' },
+  { q: 'Can a woman join without a wali?', a: 'Yes. Anyone can create a profile and search on their own. Wali and guardian involvement is available where a member wants it, but it is not required to join or browse.' },
   { q: 'Is Shia Rishta free?', a: 'Yes. Creating a profile, browsing, expressing interest, and using guardian tools are all free during early access. There is no payment system today, and core access is intended to stay free — paid tiers, if they ever arrive, would only add convenience features.' },
   { q: 'How does Shia Rishta protect my privacy?', a: 'You control exactly who sees your photos: everyone, signed-in members only, or only you. Your contact details are never shown publicly, conversations require mutual interest, and you can block anyone instantly.' },
   { q: 'Can my family or wali be involved?', a: 'Yes — that is the point. Shia Rishta has built-in wali and guardian workflows: approvals, family-to-family introductions, and chaperoned communication. Per Ayatollah Sistani\u2019s Code of Practice for Muslims in the West, in marrying a virgin woman it is necessary to get the consent of her father or paternal grandfather if she is not independent, and it is precautionarily obligatory to seek their consent even if she is independent. Positions vary by marja — follow your own marja — so the platform is designed around family involvement from day one.' },
   { q: 'Who can join Shia Rishta?', a: 'Shia Muslims who are seriously seeking nikah, along with their parents, guardians, and trusted matchmakers acting on their behalf. Profiles are created with marriage intent.' },
   { q: 'How is this different from other matrimonial sites?', a: 'Three things: it is Shia-specific (marja, sect, and practice filters that generic sites don\u2019t have), privacy-first (photo tiers instead of public galleries), and nikah-first (no swiping culture — conversations are limited and purposeful).' },
   { q: 'What is a rishta?', a: 'A rishta is a marriage proposal or match — the person, and usually the family, being considered for marriage. A Shia rishta is a match sought within the Shia community, where sect, marja and practice matter to both families from the start.' },
-  { q: 'How much does Shia Rishta cost?', a: 'Nothing. Creating a profile, browsing, expressing interest, messaging a match and using the guardian tools are all free. There is no payment system and no paid tier.' },
   { q: 'Does Shia Rishta allow mut\u2019ah (temporary marriage)?', a: 'No. Shia Rishta is for permanent marriage (nikah) only. Every profile is created with permanent-marriage intent.' },
   { q: 'Can parents or a matchmaker search on behalf of their son or daughter?', a: 'Yes. Parents, guardians and trusted matchmakers can search and manage introductions on a member\u2019s behalf through the built-in guardian and matchmaker workflows — and the person the profile concerns stays in control throughout.' },
-  { q: 'Can a woman join without a wali?', a: 'Yes. Anyone can create a profile and search on their own. Wali and guardian involvement is available where a member wants it, but it is not required to join or browse.' },
   { q: 'Is there a Shia Rishta app?', a: 'Yes. Shia Rishta has apps for Android and iOS, and the full platform also works in any web browser — same profiles, same privacy controls.' },
   { q: 'What is the best Shia matrimony site?', a: 'That depends on what a family needs. Shia Rishta is built specifically for Shia marriage: sect, marja, religiosity and prayer practice are searchable fields rather than biography text, photos are private by default, conversations require mutual interest, and it is free. Families comparing sites should check whether a platform is Shia-specific, or a general site with a sect dropdown.' },
-  { q: 'Is Shia Rishta legit and safe?', a: 'Shia Rishta is a real, operating platform for Shia families seeking nikah. Members can express interest right away; email verification is required before messaging, and identity verification is available as an optional badge. Photos stay private by default, contact details are never published, conversations open only after mutual interest, and blocking and reporting are instant.' },
 ];
 
 // ── Reference-parity copy (shiarishta12.netlify.app) ────────────────────────
 const HERO_CHIPS = [
-  { icon: BadgeCheck, label: 'ID-verified badges', className: 'c1' },
+  { icon: BadgeCheck, label: 'Optional ID verification', className: 'c1' },
   { icon: Sparkles, label: 'Smart matching', className: 'c2' },
   { icon: Lock, label: 'Photo privacy', className: 'c3' },
   { icon: Users, label: 'Wali workflow', className: 'c4' },
 ];
 
-const QUIET_FEATURES = [
-  { icon: BadgeCheck, title: 'Stated marriage intent', desc: 'Every profile is created with nikah as its stated purpose.' },
-  { icon: EyeOff, title: 'Privacy-first photos', desc: 'Members can show photos to everyone, signed-in members only, or no one but themselves.' },
-  { icon: Users, title: 'Family supported', desc: 'Wali and family workflows are built into the journey from the start.' },
-  { icon: Sparkles, title: 'Daily suggestions', desc: 'A limited number of higher-quality matches based on values, practice, and life stage.' },
-];
-
-const TRUST_STEPS = [
-  { title: 'Intent assessment', desc: 'Marriage goals, religious practice, family background, and timeline.' },
-  { title: 'ID-verified badge', desc: 'Members can earn an ID-verified badge (government ID) or a Photo-verified badge (selfie).' },
-  { title: 'Private introduction', desc: 'Intro messages are limited, contact exchange requires agreement, and families can be included.' },
-];
-
-const PREMIUM_TOOLS = [
-  'Email-verified members only access',
-  'Contact exchange after mutual agreement',
-  'Family-to-family communication tools',
-  'Nikah planning and guidance resources',
+const HOW_STEPS = [
+  { title: 'Create your free profile', desc: 'Say who you are and what you seek in a spouse — sect, marja, practice and timeline. Your photo stays hidden until you choose who sees it.' },
+  { title: 'Browse and express interest', desc: 'Search by country, sect and age. Interest is private; messaging opens only after mutual interest and a verified email. ID or photo verification is optional — badges appear only on profiles that completed it.' },
+  { title: 'Introduce the families', desc: 'When both sides agree, bring in your wali or family for a respectful introduction toward nikah. No wali? You can join and search on your own — family involvement is your choice, never a requirement to join.' },
 ];
 
 // Self-hosted WebP hero (was a hotlinked Unsplash JPEG): 34KB vs 91KB,
@@ -80,7 +65,18 @@ export default function Home() {
   // 2026-11-04 (Syed's call), so they never reach this list. (2026-10-24:
   // a separate "New members" section was tried and rejected by Syed — one
   // members section, not two.)
-  const featured = (data || []).slice(0, 6);
+  // Ordering only (counts/definitions untouched): real profiles before
+  // sample/demo ones, then interleave female/male so the row is balanced
+  // whenever the fetched data allows it.
+  const featured = (() => {
+    const all = [...(data || [])].sort((a, b) => Number(a?.isDemo === true) - Number(b?.isDemo === true));
+    const f = all.filter((p) => String(p?.gender || '').toLowerCase() === 'female');
+    const m = all.filter((p) => String(p?.gender || '').toLowerCase() === 'male');
+    const rest = all.filter((p) => !f.includes(p) && !m.includes(p));
+    const out = [];
+    while ((f.length || m.length) && out.length < 6) { if (f.length) out.push(f.shift()); if (m.length && out.length < 6) out.push(m.shift()); }
+    return [...out, ...rest].slice(0, 6);
+  })();
 
   // Community counts, straight from the database. Until this resolves we show
   // nothing rather than a placeholder number — a wrong figure on a marriage
@@ -88,6 +84,13 @@ export default function Home() {
   const { data: stats } = useStats();
   // Sticky mobile CTA dismissal (2026-11-15, Batch C): session-only, so a
   // guest who closes it is not nagged again on every page of the visit.
+  const [pastHero, setPastHero] = useState(false);
+  useEffect(() => {
+    const onScroll = () => setPastHero(window.scrollY > 640);
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
   const [ctaDismissed, setCtaDismissed] = useState(() => {
     try { return sessionStorage.getItem('sr_sticky_cta_closed') === '1'; } catch { return false; }
   });
@@ -108,15 +111,15 @@ export default function Home() {
           <div className="hp-hero-inner">
             <Reveal className="hp-hero-copy">
               <p className="hp-eyebrow"><span aria-hidden="true" /> Private Shia matchmaking</p>
-              <h1>{isLoggedIn ? `Welcome back, ${user?.displayName || "friend"}` : "Shia Rishta"}</h1>
+              <h1>{isLoggedIn ? `Welcome back, ${user?.displayName || "friend"}` : "Nikah, with your photo private and your family welcome"}</h1>
               <p className="hp-lede">
                 Nikah-first matchmaking built on trust: your photo stays hidden
                 until you allow it, your wali can be part of the conversation,
                 and messaging opens only after mutual interest and a verified email.
               </p>
               <div className="hp-cta-row">
-                {isLoggedIn ? (<Link to="/dashboard" className="hp-btn-primary">Go to your dashboard <ArrowRight className="w-4 h-4" aria-hidden="true" /></Link>) : (<Link to="/profiles/" className="hp-btn-primary">Browse profiles <ArrowRight className="w-4 h-4" aria-hidden="true" /></Link>)}
-                {isLoggedIn ? (<Link to="/profiles/" className="hp-btn-ghost">Continue browsing</Link>) : (<Link to="/auth/register" className="hp-btn-ghost">Create free account</Link>)}
+                {isLoggedIn ? (<Link to="/dashboard" className="hp-btn-primary">Go to your dashboard <ArrowRight className="w-4 h-4" aria-hidden="true" /></Link>) : (<Link to="/auth/register" className="hp-btn-primary">Create free account <ArrowRight className="w-4 h-4" aria-hidden="true" /></Link>)}
+                {isLoggedIn ? (<Link to="/profiles/" className="hp-btn-ghost">Continue browsing</Link>) : (<Link to="/profiles/" className="hp-btn-ghost">Browse profiles</Link>)}
               </div>
               {!isLoggedIn && display.heroSearch && <HeroSearch />}
             </Reveal>
@@ -171,6 +174,30 @@ export default function Home() {
           </div>
         )}
 
+        {/* ── How it works (3 steps) + safety / no-wali, high on page ── */}
+        <section className="hp-section" aria-label="How it works">
+          <Reveal className="hp-section-head">
+            <p className="hp-eyebrow"><span aria-hidden="true" /> How it works</p>
+            <h2>Three steps, at your pace</h2>
+            <p className="hp-lede hp-lede-center">
+              Safe by design: photos private until you allow it, contact details never public,
+              messaging only after mutual interest — and you can block or report anyone instantly.
+              No wali? You can still join and search on your own.
+            </p>
+          </Reveal>
+          <Reveal as="ol" className="hp-steps hp-how-steps">
+            {HOW_STEPS.map((step, i) => (
+              <li key={step.title}>
+                <span className="hp-step-num" aria-hidden="true">{i + 1}</span>
+                <div>
+                  <h3>{step.title}</h3>
+                  <p>{step.desc}</p>
+                </div>
+              </li>
+            ))}
+          </Reveal>
+        </section>
+
         {/* ── Community proof ──
             Real numbers only. If the endpoint fails this band renders nothing,
             so a broken API can never leave a stale or invented claim on the
@@ -215,70 +242,21 @@ export default function Home() {
           </section>
         )}
 
-        {/* ── Quiet feature grid ── */}
-        <section className="hp-features" aria-label="Platform principles">
-          {QUIET_FEATURES.map(({ icon: Icon, title, desc }, i) => (
-            <Reveal as="article" key={title} className="hp-feature" delay={i * 0.06}>
-              <span className="hp-feature-icon"><Icon className="w-5 h-5" aria-hidden="true" /></span>
-              <h3>{title}</h3>
-              <p>{desc}</p>
-            </Reveal>
-          ))}
-        </section>
-
-        {/* ── Designed for trust (split + steps) ── */}
-        <section className="hp-section">
-          <div className="hp-split">
-            <Reveal className="hp-split-copy">
-              <p className="hp-eyebrow"><span aria-hidden="true" /> Privacy by design</p>
-              <h2>Designed for trust</h2>
-              <p className="hp-lede">Attractive, simple, and protective by design.</p>
-              <div className="hp-member-cards">
-                <div className="hp-member-card">
-                  <span className="hp-feature-icon"><Sparkles className="w-4 h-4" aria-hidden="true" /></span>
-                  <div>
-                    <strong>For female members</strong>
-                    <p>Present themselves beautifully without giving up control.</p>
-                  </div>
-                </div>
-                <div className="hp-member-card">
-                  <span className="hp-feature-icon"><Eye className="w-4 h-4" aria-hidden="true" /></span>
-                  <div>
-                    <strong>For male members</strong>
-                    <p>See enough to understand compatibility, while private details open through respectful steps.</p>
-                  </div>
-                </div>
-              </div>
-            </Reveal>
-            <Reveal as="ol" className="hp-steps" delay={0.1}>
-              {TRUST_STEPS.map((step, i) => (
-                <li key={step.title}>
-                  <span className="hp-step-num" aria-hidden="true">{i + 1}</span>
-                  <div>
-                    <h3>{step.title}</h3>
-                    <p>{step.desc}</p>
-                  </div>
-                </li>
-              ))}
-            </Reveal>
-          </div>
-        </section>
-
         {/* ── Featured profiles ── */}
         <section className="hp-section">
           <Reveal className="hp-section-head">
             <p className="hp-eyebrow"><span aria-hidden="true" /> Featured profiles</p>
             <h2>Curated profiles that feel premium at first glance</h2>
             <p className="hp-lede hp-lede-center">
-              A quiet look at the member experience — privacy is the default, and members who have
-              completed identity verification carry a visible badge.
+              A quiet look at the member experience — privacy is the default. Verification is optional:
+              a labelled badge appears only on profiles that completed ID or photo verification.
             </p>
           </Reveal>
           <div className="profile-grid">
-            {(featured.length ? featured : Array.from({ length: 6 })).map((p, i) => (
+            {(featured.length ? featured : profilesLoading ? Array.from({ length: 6 }) : []).map((p, i) => (
               <Reveal key={p?.id || i} delay={(i % 3) * 0.06}>
                 {p ? (
-                  <ProfileCard profile={p} actions={false} />
+                  <ProfileCard profile={p} homepage />
                 ) : (
                   /* Geometry-stable skeleton (Phase 2, 2026-11-24, diagnosis
                      F4): the old skeleton used the retired .profiles-card
@@ -305,6 +283,9 @@ export default function Home() {
               </Reveal>
             ))}
           </div>
+          {!profilesLoading && featured.length === 0 && (
+            <p className="hp-lede hp-lede-center" style={{ textAlign: 'center' }}>New profiles are joining — browse to see who is here.</p>
+          )}
           <div className="hp-featured-cta">
             {isLoggedIn ? (<Link to="/dashboard" className="hp-btn-primary">Go to your dashboard <ArrowRight className="w-4 h-4" aria-hidden="true" /></Link>) : (<Link to="/profiles/" className="hp-btn-primary">Browse all profiles <ArrowRight className="w-4 h-4" aria-hidden="true" /></Link>)}
             {/* Reserve two lines of height (Phase 2, 2026-11-24, diagnosis
@@ -327,31 +308,6 @@ export default function Home() {
             <LeadCapture source="home" />
           </section>
         )}
-
-        {/* ── Premium experience ── */}
-        <section className="hp-section">
-          <div className="hp-premium">
-            <Reveal>
-              <p className="hp-eyebrow"><span aria-hidden="true" /> Serious tools</p>
-              <h2>Serious tools for serious nikah conversations</h2>
-              <p className="hp-lede">
-                Everything is built to protect dignity while keeping momentum toward nikah.
-              </p>
-              <div className="hp-cta-row">
-                <Link to={isLoggedIn ? "/dashboard" : "/auth/register"} className="hp-btn-primary">
-                  {isLoggedIn ? "Go to your dashboard" : "Create free account"} <ArrowRight className="w-4 h-4" aria-hidden="true" />
-                </Link>
-              </div>
-            </Reveal>
-            <Reveal as="ul" className="hp-checklist" delay={0.1}>
-              {PREMIUM_TOOLS.map((tool) => (
-                <li key={tool}>
-                  <CheckCircle2 className="w-4 h-4" aria-hidden="true" /> {tool}
-                </li>
-              ))}
-            </Reveal>
-          </div>
-        </section>
 
         {/* ── FAQ (visible + FAQPage JSON-LD for rich results) ── */}
         <FaqSection heading="Shia matrimony, answered" items={HOME_FAQS} id="home" />
@@ -377,7 +333,7 @@ export default function Home() {
       {/* Sticky mobile CTA (2026-11-15, Batch C — homepage→signup funnel):
           guests on phones are most of the traffic and the register CTA
           otherwise scrolls away. Mobile-only, guests-only, dismissible. */}
-      {!isLoggedIn && !ctaDismissed && (
+      {!isLoggedIn && !ctaDismissed && pastHero && (
         <div className="sm:hidden" style={{ position: 'fixed', left: 12, right: 12, bottom: 'calc(12px + env(safe-area-inset-bottom))', zIndex: 60 }}>
           <div className="flex items-center gap-2 rounded-2xl px-3 py-2.5 shadow-2xl" style={{ background: 'var(--color-primary)', color: '#fff' }}>
             <p className="flex-1 text-[13px] font-semibold leading-tight">Join free — see Shia profiles near you</p>
