@@ -204,11 +204,9 @@ export default function Home() {
                 <p className="hp-stat-sub">join, browse &amp; message a match</p>
               </div>
             </dl>
-            {stats.topCities?.length > 0 && (
-              <p className="hp-stats-cities">
-                {`Families from ${stats.topCities.join(', ')}`}
-              </p>
-            )}
+            <p className="hp-stats-cities">
+              For Shia families seeking nikah, at home and across the diaspora
+            </p>
             <p className="hp-stats-note">
               Member and city counts are live from our database and update as members join.
               ID &amp; photo verification is available to every member — verified profiles carry
