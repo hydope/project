@@ -1424,6 +1424,9 @@ body.route-profiles .ai-fab {
 }
 
 .landing-header-inner {
+  /* width:100% is load-bearing: without it this flex child shrink-wraps
+     and centres, leaving dead gaps either side of the logo on mobile. */
+  width: 100%;
   max-width: 1200px;
   margin: 0 auto;
   padding: 0.8rem 1.5rem;
@@ -4346,3 +4349,13 @@ button, a, input, select, textarea {
 .demo-banner { display: flex; align-items: center; margin-top: 0.5rem; clear: both; }
 /* Skeleton matches emerald/gold theme, not blank cream */
 .skeleton { background: linear-gradient(90deg, rgba(33,72,59,0.10) 25%, rgba(212,175,105,0.22) 50%, rgba(33,72,59,0.10) 75%); background-size: 200% 100%; }
+
+/* Mobile spacing tightening (2026-12-15, user screenshot): no dead side
+   gaps in header, no cavernous vertical gaps between homepage sections. */
+@media (max-width: 640px) {
+  .landing-header-inner { width: 100%; justify-content: space-between; }
+  .hp-home { gap: 1.75rem; }
+  .hp-stats { padding-block: 0.5rem; }
+  .hp-stats-note { margin-top: 0.75rem; }
+  .hp-section { padding-inline: 1rem; }
+}
