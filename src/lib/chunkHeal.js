@@ -66,6 +66,23 @@ let bootSawChunkError = false;
 // If `error` is a chunk-load failure and no heal happened inside the
 // window, start one hard reload and return true. Otherwise return false
 // and let the caller fall through to its normal error UI.
+// Cache-busting hard reload. A plain reload can re-serve the same stale
+// document from the shared cache (index.html carries s-maxage=600) or a
+// mobile browser's back/forward cache, pointing at chunks the deploy
+// already deleted — the heal then lands on the same error screen
+// (observed on iPhone during back-to-back deploys, 2026-12-14). A unique
+// query parameter bypasses every cache layer and forces a fresh document
+// whose chunk names match the live build.
+export function hardReload() {
+  try {
+    const url = new URL(window.location.href);
+    url.searchParams.set('_heal', String(Date.now()));
+    window.location.replace(url.toString());
+  } catch {
+    window.location.reload();
+  }
+}
+
 export function healChunkLoadError(error) {
   if (!isChunkLoadError(error)) return false;
   bootSawChunkError = true;
@@ -76,7 +93,7 @@ export function healChunkLoadError(error) {
   } catch {
     return false; // no storage → cannot guard → never risk a loop
   }
-  window.location.reload();
+  hardReload();
   return true;
 }
 

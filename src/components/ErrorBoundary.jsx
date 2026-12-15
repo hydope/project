@@ -1,6 +1,6 @@
 import { Component } from 'react';
 import { AlertTriangle, RefreshCw, Home } from 'lucide-react';
-import { healChunkLoadError } from '../lib/chunkHeal.js';
+import { healChunkLoadError, hardReload } from '../lib/chunkHeal.js';
 
 export default class ErrorBoundary extends Component {
   constructor(props) {
@@ -37,7 +37,7 @@ export default class ErrorBoundary extends Component {
             </p>
             <div className="flex items-center justify-center gap-3">
               <button
-                onClick={() => window.location.reload()}
+                onClick={() => hardReload()}
                 className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg text-sm font-semibold text-white transition-all hover:opacity-90"
                 style={{ background: 'var(--primary)' }}
               >
