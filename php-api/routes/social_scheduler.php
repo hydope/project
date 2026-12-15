@@ -740,7 +740,9 @@ function socialUpsertAccount(string $platform, string $platformId, string $name,
 function socialMediaUpload(): void
 {
     requireAdminUser();
-    $kind = (($_POST['kind'] ?? 'image') === 'video') ? 'video' : 'image';
+    // VIDEOS ONLY (2026-12-15): image uploads to the scheduler refused.
+    if (($_POST['kind'] ?? 'video') !== 'video') je('Scheduler is videos only — images are not posted through the social media scheduler.', 400);
+    $kind = 'video';
     $file = $_FILES['media'] ?? null;
     if (!is_array($file)) je('Attach a media file.', 400);
     [$rel, $mediaType] = socialStoreUpload($file, $kind);
@@ -845,6 +847,10 @@ function socialPostCreate(): void
     $body = requestJson();
     $caption = trim((string)($body['caption'] ?? ''));
     if ($caption === '') je('Write a caption first.', 400);
+    // VIDEOS ONLY (2026-12-15): manual compose must attach a video.
+    if (($body['mediaType'] ?? '') !== 'video' || empty($body['mediaPath'])) {
+        je('Scheduler is videos only — attach a video. Image/text posts are disabled.', 400);
+    }
     $accounts = socialResolveAccounts(is_array($body['accountIds'] ?? null) ? $body['accountIds'] : []);
     $publishNow = !empty($body['publishNow']);
     $scheduledAt = trim((string)($body['scheduledAt'] ?? ''));
@@ -1435,7 +1441,8 @@ function socialRetryAllFailed(): void
     $whereT = "t.status IN ('failed', 'dead')" . ($platform !== '' ? ' AND t.platform = ?' : '');
     $params = $platform !== '' ? [$platform] : [];
 
-    $stmt = db()->prepare("SELECT t.id, t.post_id FROM social_post_targets t JOIN social_accounts a ON a.id = t.social_account_id WHERE {$whereT} AND a.status <> 'disconnected' ORDER BY t.updated_at ASC LIMIT {$chunk}");
+    // VIDEOS ONLY (2026-12-15): never revive image/text targets.
+    $stmt = db()->prepare("SELECT t.id, t.post_id FROM social_post_targets t JOIN social_accounts a ON a.id = t.social_account_id JOIN social_posts p ON p.id = t.post_id WHERE {$whereT} AND a.status <> 'disconnected' AND p.media_type = 'video' ORDER BY t.updated_at ASC LIMIT {$chunk}");
     $stmt->execute($params);
     $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
     $reset = 0;

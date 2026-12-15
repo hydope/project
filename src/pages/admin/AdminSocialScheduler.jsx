@@ -176,7 +176,8 @@ export default function AdminSocialScheduler() {
     try {
       const fd = new FormData();
       fd.append('media', file);
-      fd.append('kind', file.type.startsWith('video/') ? 'video' : 'image');
+      if (!file.type.startsWith('video/')) { setError('Scheduler is videos only — attach a video, not an image.'); setUploading(false); return; }
+      fd.append('kind', 'video');
       const res = await http.upload('/api/admin/social/media', fd);
       setMedia({ mediaPath: res.mediaPath, mediaType: res.mediaType });
     } catch (err) {
@@ -347,7 +348,7 @@ export default function AdminSocialScheduler() {
             <AlertTriangle className="w-4 h-4" />
             No videos queued — the reel feed has stopped. Last video {videoFeed.lastVideoAt ? fmtDate(videoFeed.lastVideoAt) : 'never'}.
             {videoFeed.lastIngestAttemptAt ? ` Last ingest attempt ${fmtDate(videoFeed.lastIngestAttemptAt)} (${videoFeed.lastIngestResult || 'no result recorded'}).` : ' No ingest attempt recorded — the external video generator is not feeding this scheduler.'}
-            {' '}Image fallbacks may still publish; they are not videos.
+            {' '}Images are disabled — scheduler is videos only, so nothing posts until a video is fed in.
           </p>
         )}
         {videoFeed && !videoFeed.starved && (
@@ -786,8 +787,8 @@ export default function AdminSocialScheduler() {
           )}
           <div className="flex flex-wrap items-center gap-3 mt-3">
             <label className="btn px-3 py-1.5 text-sm cursor-pointer">
-              {uploading ? 'Uploading…' : media ? `Media: ${media.mediaType} attached` : 'Attach image or video'}
-              <input type="file" accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime,video/webm" className="hidden" onChange={onMedia} />
+              {uploading ? 'Uploading…' : media ? `Media: ${media.mediaType} attached` : 'Attach video (videos only)'}
+              <input type="file" accept="video/mp4,video/quicktime,video/webm" className="hidden" onChange={onMedia} />
             </label>
             {media && (
               <button type="button" className="text-xs underline" onClick={() => setMedia(null)}>Remove media</button>

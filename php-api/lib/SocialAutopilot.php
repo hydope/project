@@ -3,11 +3,11 @@
 // queues them as ordinary social_posts (source='autopilot'); the SAME
 // social-publish-cron worker publishes them. No separate publish path.
 //
-// FORMAT PRIORITY (Syed, 2026-11-21): the main autopilot format is REELS
-// produced on the Muse side (ShortSmash pipeline) and fed in through
-// the ingest endpoint (source='autopilot_reel'). This generator is the
-// FALLBACK: if the next hour's slot has no reel waiting, it fills the
-// slot with a text/image post so the hour is never missed.
+// VIDEOS ONLY (Syed, 2026-12-15): "Dont post images through social
+// media scheduler." Reels arrive via the ingest endpoint
+// (source='autopilot_reel'). The old text/image fallback generator is
+// DISABLED — an empty slot stays empty and the starvation banner
+// shows it, instead of an image masking a stopped video feed.
 //
 // Safety rails (all enforced here + in SocialPublisher):
 //   · Autopilot defaults to OFF — nothing generates until an admin turns
@@ -247,6 +247,11 @@ function socialAutopilotTodayCount(string $platform): int
  */
 function socialAutopilotRun(): array
 {
+    // VIDEOS ONLY (2026-12-15): never generate image/text fallback
+    // posts. Also cancel any non-video posts still queued so nothing
+    // image/text can publish from an earlier queueing.
+    $cancelled = function_exists('socialCancelNonVideoQueued') ? socialCancelNonVideoQueued() : ['posts' => 0, 'targets' => 0];
+    return ['ok' => true, 'skipped' => 'videos only — image/text fallback disabled', 'cancelledNonVideo' => $cancelled];
     $settings = socialAutopilotSettings();
     if (empty($settings['enabled'])) {
         return ['ok' => true, 'skipped' => 'autopilot is OFF'];

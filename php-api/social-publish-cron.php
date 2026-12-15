@@ -63,6 +63,8 @@ ignore_user_abort(true);
 set_time_limit(0);
 
 try {
+    // VIDEOS ONLY (2026-12-15): cancel queued image/text first.
+    $cancelledNonVideo = socialCancelNonVideoQueued();
     // Due = scheduled time reached AND the post still has work: fresh
     // 'scheduled' posts, 'partial' posts with pending/failed targets
     // left, and 'publishing' posts whose run died >20 min ago (stale —
@@ -77,7 +79,7 @@ try {
     // selectable again the moment any target's park expires.
     $due = db()->query(
         "SELECT id FROM social_posts
-          WHERE scheduled_at IS NOT NULL AND scheduled_at <= UTC_TIMESTAMP()
+          WHERE media_type = 'video' AND scheduled_at IS NOT NULL AND scheduled_at <= UTC_TIMESTAMP()
             AND (status IN ('scheduled', 'partial')
                  OR (status = 'publishing' AND updated_at <= UTC_TIMESTAMP() - INTERVAL 20 MINUTE))
             AND EXISTS (SELECT 1 FROM social_post_targets t
@@ -169,7 +171,7 @@ try {
     // Heartbeat LAST: the admin's "publisher last ran" reads this row,
     // so it is written only once the run's real work is done.
     socialRecordHeartbeat($processed, true, $isCli ? 'cli' : 'http');
-    echo json_encode(['ok' => true, 'processed' => $processed, 'posts' => $summary, 'purge' => $purge, 'watchdog' => $watchdog, 'reconcile' => $reconcile, 'autopilot' => $autopilot]) . ($isCli ? "\n" : '');
+    echo json_encode(['ok' => true, 'processed' => $processed, 'posts' => $summary, 'purge' => $purge, 'watchdog' => $watchdog, 'reconcile' => $reconcile, 'autopilot' => $autopilot, 'cancelledNonVideo' => $cancelledNonVideo]) . ($isCli ? "\n" : '');
 } catch (Throwable $e) {
     error_log('[social-publish-cron] ' . $e->getMessage());
     socialRecordHeartbeat(0, false, $isCli ? 'cli' : 'http');

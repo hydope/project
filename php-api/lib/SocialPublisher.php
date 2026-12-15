@@ -979,6 +979,29 @@ function socialNextSlotTs(int $now, array $times): ?int
  * Also maintains the account failure rail: 3 consecutive failures mark
  * the account 'needs_attention' (autopilot + admin surface read this).
  */
+/** VIDEOS ONLY (2026-12-15): cancel queued non-video posts/targets. Published rows untouched. */
+function socialCancelNonVideoQueued(): array
+{
+    $pdo = db();
+    $t = $pdo->prepare(
+        "UPDATE social_post_targets t JOIN social_posts p ON p.id = t.post_id
+            SET t.status = 'skipped', t.error = 'Cancelled: scheduler is videos only — image/text posts are disabled.', t.next_retry_at = NULL, t.updated_at = UTC_TIMESTAMP()
+          WHERE (p.media_type IS NULL OR p.media_type <> 'video')
+            AND p.status IN ('scheduled', 'publishing', 'partial', 'failed')
+            AND t.status IN ('pending', 'failed')"
+    );
+    $t->execute();
+    $targets = $t->rowCount();
+    $p = $pdo->prepare(
+        "UPDATE social_posts SET status = 'cancelled', updated_at = UTC_TIMESTAMP()
+          WHERE (media_type IS NULL OR media_type <> 'video')
+            AND status IN ('scheduled', 'failed')
+            AND NOT EXISTS (SELECT 1 FROM social_post_targets t WHERE t.post_id = social_posts.id AND t.status = 'published')"
+    );
+    $p->execute();
+    return ['posts' => $p->rowCount(), 'targets' => $targets];
+}
+
 function socialPublishTarget(array $target): array
 {
     $pdo = db();
@@ -993,6 +1016,13 @@ function socialPublishTarget(array $target): array
         $stmt = $pdo->prepare('SELECT * FROM social_posts WHERE id = ? LIMIT 1');
         $stmt->execute([$target['post_id']]);
         $post = $stmt->fetch(PDO::FETCH_ASSOC) ?: [];
+        // VIDEOS ONLY (2026-12-15): hard guard — no image/text target
+        // ever reaches a platform call, whatever queued it.
+        if (($post['media_type'] ?? '') !== 'video') {
+            db()->prepare("UPDATE social_post_targets SET status = 'skipped', error = 'Cancelled: scheduler is videos only — image/text posts are disabled.', next_retry_at = NULL, updated_at = UTC_TIMESTAMP() WHERE id = ? AND status IN ('pending', 'failed')")
+                ->execute([$target['id']]);
+            return ['ok' => false, 'skipped' => true, 'error' => 'Videos only — image/text post cancelled, not published.'];
+        }
         $caption = socialCaptionFor($post, (string)$target['platform']);
         // ATOMIC CLAIM: exactly one concurrent worker wins the target;
         // a loser returns 'skipped' BEFORE any platform call and
@@ -1479,6 +1509,7 @@ function socialWatchdogSweep(?int $deadline = null): array
            JOIN social_posts p ON p.id = t.post_id
           WHERE COALESCE(p.scheduled_at, p.created_at) <= UTC_TIMESTAMP() - INTERVAL 15 MINUTE
             AND p.status NOT IN ('draft', 'cancelled')
+            AND p.media_type = 'video'
             AND (t.status IN ('pending', 'failed')
                  OR (t.status = 'publishing' AND t.updated_at <= UTC_TIMESTAMP() - INTERVAL 20 MINUTE))
             AND (t.next_retry_at IS NULL OR t.next_retry_at <= UTC_TIMESTAMP())
