@@ -34,7 +34,7 @@ function createWaliLink(): void
         je('Family viewing is turned off in your privacy settings.', 403);
     }
     $token = randomBase64Url(24);
-    db()->prepare('INSERT INTO wali_links (token, user_id) VALUES (?, ?)')->execute([$token, $user['uid']]);
+    db()->prepare('INSERT INTO wali_links (token, user_id, expires_at) VALUES (?, ?, DATE_ADD(UTC_TIMESTAMP(), INTERVAL 90 DAY))')->execute([$token, $user['uid']]);
 
     json(['ok' => true, 'url' => publicBase() . '/wali/' . $token], 201);
 }
@@ -42,7 +42,7 @@ function createWaliLink(): void
 function listWaliLinks(): void
 {
     $user = requireAuthUser();
-    $stmt = db()->prepare('SELECT token, created_at, revoked, revoked_at FROM wali_links WHERE user_id = ? ORDER BY created_at DESC LIMIT 20');
+    $stmt = db()->prepare('SELECT token, created_at, revoked, revoked_at, expires_at FROM wali_links WHERE user_id = ? ORDER BY created_at DESC LIMIT 20');
     $stmt->execute([$user['uid']]);
     $rows = $stmt->fetchAll();
 
@@ -61,6 +61,8 @@ function listWaliLinks(): void
             'revoked' => $revoked,
             'revokedAt' => $revokedAt,
             'restorable' => $restorable,
+            'expiresAt' => $row['expires_at'] ?? null,
+            'expired' => !empty($row['expires_at']) && strtotime((string)$row['expires_at']) <= time(),
         ];
     }
     json(['links' => $links]);
@@ -69,7 +71,7 @@ function listWaliLinks(): void
 function publicWaliView(string $token): void
 {
     $stmt = db()->prepare(
-        'SELECT u.id, p.display_name, p.age, p.city, p.country, p.sect, p.profession, p.bio, p.is_verified, p.verified_kind, p.allow_family_view, l.revoked
+        'SELECT u.id, p.display_name, p.age, p.city, p.country, p.sect, p.profession, p.bio, p.is_verified, p.verified_kind, p.allow_family_view, l.revoked, l.expires_at
            FROM wali_links l
            JOIN users u ON u.id = l.user_id
            LEFT JOIN profiles p ON p.user_id = u.id
@@ -82,7 +84,8 @@ function publicWaliView(string $token): void
     // that same act — the link reads as invalid, same as a revoked one, so
     // the setting itself is never disclosed to the link holder.
     $familyViewOff = is_array($row) && array_key_exists('allow_family_view', $row) && empty($row['allow_family_view']);
-    if (!$row || !empty($row['revoked']) || $familyViewOff) {
+    $expired = is_array($row) && !empty($row['expires_at']) && strtotime((string)$row['expires_at']) <= time();
+    if (!$row || !empty($row['revoked']) || $familyViewOff || $expired) {
         je('This wali link is invalid or was revoked.', 404);
     }
 

@@ -448,10 +448,10 @@ function videoServe(string $id): void
     // (An earlier draft called optionalAuthUser(), which does not exist
     // anywhere in the codebase; the deploy gate caught it.)
     $viewer = currentUser();
-    $stmt = db()->prepare('SELECT user_id, video_url, visibility, photos_visibility FROM profiles WHERE user_id = ? LIMIT 1');
+    $stmt = db()->prepare('SELECT user_id, video_url, visibility, photos_visibility, is_blocked, blocked_until, is_seeded, block_unverified FROM profiles WHERE user_id = ? LIMIT 1');
     $stmt->execute([$id]);
     $row = $stmt->fetch();
-    if ($row === false || (string)($row['video_url'] ?? '') === '') {
+    if ($row === false || blockIsActive($row) || (string)($row['video_url'] ?? '') === '') {
         je('Not found.', 404);
     }
     if ((string)($row['visibility'] ?? 'members') === 'private' && ($viewer === null || (string)$viewer['uid'] !== (string)$row['user_id'])) {
@@ -463,6 +463,12 @@ function videoServe(string $id): void
     // private. photoServe computes $isOwner first; this does the same.)
     $isOwner = $viewer !== null && (string)$viewer['uid'] === (string)$row['user_id'];
     if (!$isOwner) {
+        if (!empty($row['is_seeded'])) {
+            je('Not found.', 404);
+        }
+        if (!empty($row['block_unverified']) && ($viewer === null || !viewerIsEmailVerified($viewer))) {
+            je('Not found.', 404);
+        }
         $tier = (string)($row['photos_visibility'] ?? 'members');
         if ($tier === 'private') {
             je('Not found.', 404);
@@ -524,7 +530,7 @@ function imageIsComplete(string $bytes, string $mime): bool
 // photos takes effect immediately for any link that was already shared.
 function photoServe(string $id): void
 {
-    $stmt = db()->prepare('SELECT user_id, photo_url, photos_visibility, visibility, is_blocked, blocked_until, is_seeded FROM profiles WHERE user_id = ? LIMIT 1');
+    $stmt = db()->prepare('SELECT user_id, photo_url, photos_visibility, visibility, is_blocked, blocked_until, is_seeded, block_unverified FROM profiles WHERE user_id = ? LIMIT 1');
     $stmt->execute([$id]);
     $row = $stmt->fetch();
 
@@ -544,6 +550,9 @@ function photoServe(string $id): void
     if (!$isOwner) {
         // A private profile is invisible, photo or not — same 404, no probing.
         if ((string)($row['visibility'] ?? 'members') === 'private') {
+            je('Not found.', 404);
+        }
+        if (!empty($row['block_unverified']) && ($viewer === null || !viewerIsEmailVerified($viewer))) {
             je('Not found.', 404);
         }
         $tier = (string)($row['photos_visibility'] ?? 'members');
@@ -625,7 +634,7 @@ function photoServe(string $id): void
  */
 function photoBlurServe(string $id): void
 {
-    $stmt = db()->prepare('SELECT user_id, photo_url, photos_visibility, visibility, is_blocked, blocked_until, is_seeded FROM profiles WHERE user_id = ? LIMIT 1');
+    $stmt = db()->prepare('SELECT user_id, photo_url, photos_visibility, visibility, is_blocked, blocked_until, is_seeded, block_unverified FROM profiles WHERE user_id = ? LIMIT 1');
     $stmt->execute([$id]);
     $row = $stmt->fetch();
 
@@ -644,6 +653,9 @@ function photoBlurServe(string $id): void
             je('Not found.', 404);
         }
         if ((string)($row['photos_visibility'] ?? 'members') === 'private') {
+            je('Not found.', 404);
+        }
+        if (!empty($row['block_unverified']) && ($viewer === null || !viewerIsEmailVerified($viewer))) {
             je('Not found.', 404);
         }
         if ($viewer !== null && pairBlocked((string)$row['user_id'], (string)$viewer['uid'])) {
@@ -2575,7 +2587,7 @@ function interestsReceived(): void
 {
     $user = requireAuthUser();
     $stmt = db()->prepare(
-        'SELECT u.id AS user_id, p.display_name, p.city, p.country, p.photo_url,
+        'SELECT u.id AS user_id, p.display_name, p.city, p.country, p.photo_url, p.photos_visibility, p.visibility, p.is_seeded,
                 i.created_at,
                 EXISTS(SELECT 1 FROM interests m WHERE m.from_user_id = ? AND m.to_user_id = u.id) AS mutual,
                 EXISTS(SELECT 1 FROM conversations c
@@ -2591,12 +2603,24 @@ function interestsReceived(): void
     $out = [];
     foreach ($stmt->fetchAll() as $row) {
         if ((int)$row['has_chat']) continue; // mutual chats live under Chats
+        // Gated photo URL only (2026-12-14): never the raw stored path.
+        // Tier rules mirror photoServe for a signed-in viewer.
+        $tier = (string)($row['photos_visibility'] ?? 'members');
+        $hasPhoto = (string)($row['photo_url'] ?? '') !== '' && empty($row['is_seeded']);
+        $photoUrl = null;
+        if ($hasPhoto && (string)($row['visibility'] ?? 'members') !== 'private') {
+            if ($tier === 'public' || $tier === 'members' || (int)$row['mutual']) {
+                $photoUrl = $tier === 'private' ? null : '/api/profiles/' . $row['user_id'] . '/photo';
+            } elseif ($tier !== 'private') {
+                $photoUrl = '/api/profiles/' . $row['user_id'] . '/photo-blur';
+            }
+        }
         $out[] = [
             'userId' => $row['user_id'],
             'name' => $row['display_name'] ?: 'Member',
             'city' => $row['city'],
             'country' => $row['country'],
-            'photoUrl' => $row['photo_url'],
+            'photoUrl' => $photoUrl,
             'mutual' => (bool)$row['mutual'],
             'receivedAt' => $row['created_at'],
         ];

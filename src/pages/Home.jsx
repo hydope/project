@@ -3,8 +3,8 @@ import { Link } from 'react-router-dom';
 import { useReducedMotion } from '../lib/motion';
 import Reveal from '../components/Reveal';
 import {
-  ArrowRight, BadgeCheck, BookOpen, CheckCircle2, Eye, EyeOff, Heart,
-  Lock, Sparkles, Users,
+  ArrowRight, BadgeCheck, BookOpen, CheckCircle2, Eye, EyeOff, Globe, Heart,
+  Lock, ShieldCheck, Sparkles, Users,
 } from 'lucide-react';
 import Layout from '../layouts/LandingLayout';
 import HeroSearch from '../components/HeroSearch.jsx';
@@ -98,7 +98,6 @@ export default function Home() {
   // `members` only if the endpoint predates the `browsable` field.
   const memberCount = Number(stats?.browsable ?? stats?.members ?? 0);
   const cityCount = Number(stats?.cities ?? 0);
-  const verifiedCount = Number(stats?.verified ?? 0);
   const hasStats = !!stats;
 
   return (
@@ -181,22 +180,28 @@ export default function Home() {
             <p className="hp-eyebrow"><span aria-hidden="true" /> Community at a glance</p>
             <dl className="hp-stats-row">
               <div className="hp-stat">
+                <span className="hp-stat-icon" aria-hidden="true"><Users className="w-5 h-5" /></span>
                 <dt>Members</dt>
                 <dd>{memberCount}</dd>
+                <p className="hp-stat-sub">seeking nikah, family welcome</p>
               </div>
               <div className="hp-stat">
+                <span className="hp-stat-icon" aria-hidden="true"><Globe className="w-5 h-5" /></span>
                 <dt>Cities</dt>
                 <dd>{cityCount}</dd>
+                <p className="hp-stat-sub">across the diaspora worldwide</p>
               </div>
-              {verifiedCount > 0 && (
-                <div className="hp-stat">
-                  <dt>Identity verified</dt>
-                  <dd>{verifiedCount}</dd>
-                </div>
-              )}
               <div className="hp-stat">
+                <span className="hp-stat-icon" aria-hidden="true"><Lock className="w-5 h-5" /></span>
+                <dt>Photos private</dt>
+                <dd className="hp-stat-word">Your control</dd>
+                <p className="hp-stat-sub">hidden until you allow it — wali &amp; family welcome</p>
+              </div>
+              <div className="hp-stat">
+                <span className="hp-stat-icon" aria-hidden="true"><ShieldCheck className="w-5 h-5" /></span>
                 <dt>Cost</dt>
                 <dd>Free</dd>
+                <p className="hp-stat-sub">join, browse &amp; message a match</p>
               </div>
             </dl>
             {stats.topCities?.length > 0 && (
@@ -205,8 +210,9 @@ export default function Home() {
               </p>
             )}
             <p className="hp-stats-note">
-              Counts are live from our database and update as members join. Verification is
-              reviewed by a human, so the number moves only as reviews complete.
+              Member and city counts are live from our database and update as members join.
+              ID &amp; photo verification is available to every member — verified profiles carry
+              a badge, reviewed by a human, and your documents are never shown to members.
             </p>
           </section>
         )}

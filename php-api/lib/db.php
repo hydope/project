@@ -666,18 +666,7 @@ function visibleProfile(array $row, ?array $viewer): ?array
             // applyHiddenFields() below — the stored values stay usable
             // for matching and filters. (educationInstitution and employer
             // moved to signed-in-only in the Phase 4 guest trim above.)
-            'educationField' => $row['education_field'] ?? null,
-            'residencyStatus' => $row['residency_status'] ?? null,
-            'build' => $row['build'] ?? null,
             'hobbies' => $row['hobbies'] ?? null,
-            'convertStatus' => $row['convert_status'] ?? null,
-            'prefAgeMin' => isset($row['pref_age_min']) && $row['pref_age_min'] !== null ? (int)$row['pref_age_min'] : null,
-            'prefAgeMax' => isset($row['pref_age_max']) && $row['pref_age_max'] !== null ? (int)$row['pref_age_max'] : null,
-            'prefHeightMinCm' => isset($row['pref_height_min_cm']) && $row['pref_height_min_cm'] !== null ? (int)$row['pref_height_min_cm'] : null,
-            'prefHeightMaxCm' => isset($row['pref_height_max_cm']) && $row['pref_height_max_cm'] !== null ? (int)$row['pref_height_max_cm'] : null,
-            'prefEducation' => $row['pref_education'] ?? null,
-            'prefLocation' => $row['pref_location'] ?? null,
-            'prefMustHaves' => $row['pref_must_haves'] ?? null,
             // Last active (2026-11-10): 'today' / 'this week' / 'over a week
             // ago' / null (never recorded — shown as nothing). The raw
             // lastActiveAt instant (2026-11-11) is signed-in-only after the

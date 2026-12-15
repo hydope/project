@@ -405,6 +405,8 @@ CREATE TABLE IF NOT EXISTS wali_links (
   -- Revocation timestamp (2026-11-10): a revoked link can be restored by
   -- the member within 24h of revocation; after that it is gone for good.
   revoked_at DATETIME    DEFAULT NULL,
+  -- Expiry (2026-12-14): new links expire after 90 days; NULL = legacy link.
+  expires_at DATETIME    DEFAULT NULL,
   created_at DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 

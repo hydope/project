@@ -90,6 +90,7 @@ function migrateSchema(): void
     migrateAddPhotoFocusColumns();
     migrateAddSignupAttributionColumns();
     migrateAddMarjaVisibleColumn();
+    migrateAddWaliExpiryColumn();
 
     // Cheap "already migrated" probe. Must check a LATE table too: probing only
     // users.* would skip migration forever after a partial run (a lesson learned
@@ -1907,6 +1908,19 @@ function migrateAddPageviewAttributionColumns(): void
         }
     } catch (Throwable $e) {
         error_log('[api] migration (pageview attribution) issue: ' . substr($e->getMessage(), 0, 120));
+    }
+}
+
+/** Wali link expiry column (2026-12-14). Declared in schema.sql. */
+function migrateAddWaliExpiryColumn(): void
+{
+    try {
+        $cols = db()->query("SHOW COLUMNS FROM wali_links LIKE 'expires_at'")->fetchAll();
+        if (!$cols) {
+            db()->exec("ALTER TABLE wali_links ADD COLUMN expires_at DATETIME DEFAULT NULL AFTER revoked_at");
+        }
+    } catch (Throwable $e) {
+        error_log('[api] migration (wali expiry) issue: ' . substr($e->getMessage(), 0, 120));
     }
 }
 
