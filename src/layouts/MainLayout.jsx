@@ -331,6 +331,11 @@ function getMatchmakerNavItems(pendingCount) {
 }
 
 // ── Main Layout ──────────────────────────────────────────────────────────────
+// Floating assistant/feedback buttons stay off auth and onboarding
+// gates, where they cover form actions and read as part of the gate.
+const FAB_HIDDEN_PATHS = [/^\/auth\//, /^\/onboard\/?$/, /^\/verify-pending\/?$/, /^\/verify-email\/?$/, /^\/verify\//];
+const hideFabs = (pathname) => FAB_HIDDEN_PATHS.some((re) => re.test(pathname));
+
 export default function MainLayout({ children }) {
   const { isLoggedIn, isAdmin, user, logout } = useAuth();
   const display = useDisplaySettings();
@@ -407,7 +412,12 @@ export default function MainLayout({ children }) {
   }, [dark]);
 
   const isActive = useCallback(
-    (path) => location.pathname === path || location.pathname.startsWith(path + '/'),
+    (path) => {
+      // Trailing-slash hard loads (/profiles/) must still highlight.
+      const here = location.pathname.replace(/\/+$/, '') || '/';
+      const target = String(path).replace(/\/+$/, '') || '/';
+      return here === target || here.startsWith(target + '/');
+    },
     [location.pathname]
   );
 
@@ -595,15 +605,19 @@ export default function MainLayout({ children }) {
         <CommandPalette open={cmdOpen} onClose={() => setCmdOpen(false)} toggleTheme={() => setDark(d => !d)} isAdmin={isAdmin} />
       </AnimatePresence>
 
-      {/* AI Assistant FAB + drawer — member pages get it too, not just landing */}
-      <Suspense fallback={null}>
-        <AIAssistant />
-      </Suspense>
+      {!hideFabs(location.pathname) && (
+        <>
+          {/* AI Assistant FAB + drawer — member pages get it too, not just landing */}
+          <Suspense fallback={null}>
+            <AIAssistant />
+          </Suspense>
 
-      {/* Feedback widget — bottom-left, clear of the AI assistant FAB */}
-      <Suspense fallback={null}>
-        <FeedbackWidget />
-      </Suspense>
+          {/* Feedback widget — bottom-left, clear of the AI assistant FAB */}
+          <Suspense fallback={null}>
+            <FeedbackWidget />
+          </Suspense>
+        </>
+      )}
     </div>
   );
 }

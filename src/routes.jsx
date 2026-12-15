@@ -72,9 +72,12 @@ const MatchmakerConfirm = lazy(() => import('./pages/MatchmakerConfirm'));
 const BiodataMaker = lazy(() => import('./pages/BiodataMaker'));
 const NotFound = lazy(() => import('./pages/NotFound'));
 
-function PageSkeleton() {
+function PageSkeleton({ dark = false }) {
+  // Admin routes get a dark full-screen skeleton: the transparent
+  // fallback over the cream body flashed light before the dark console
+  // chunk arrived.
   return (
-    <div className="min-h-[70vh] flex items-center justify-center">
+    <div className="min-h-[70vh] flex items-center justify-center" style={dark ? { background: '#0d1117', minHeight: '100vh' } : undefined}>
       <div className="text-center">
         <div className="skeleton rounded-xl" style={{ width: 64, height: 8, margin: '0 auto 0.9rem' }} />
         <div className="skeleton rounded-xl" style={{ width: 180, height: 10, margin: '0 auto' }} />
@@ -136,12 +139,12 @@ class ChunkErrorBoundary extends Component {
   }
 }
 
-function LazyRoute({ component: Component }) {
+function LazyRoute({ component: Component, dark = false }) {
   return (
     <ChunkErrorBoundary>
       <Seo />
       <ScrollToTop />
-      <Suspense fallback={<PageSkeleton />}>
+      <Suspense fallback={<PageSkeleton dark={dark} />}>
         <Component />
       </Suspense>
     </ChunkErrorBoundary>
@@ -280,32 +283,32 @@ const router = createBrowserRouter([
   {
     path: '/admin',
     children: [
-      { index: true, element: <LazyRoute component={AdminLogin} /> },
-      { path: 'login', element: <LazyRoute component={AdminLogin} /> },
+      { index: true, element: <LazyRoute component={AdminLogin} dark /> },
+      { path: 'login', element: <LazyRoute component={AdminLogin} dark /> },
       {
         element: <RequireAdmin />,
         children: [
-          { path: 'dashboard', element: <LazyRoute component={AdminDashboard} /> },
+          { path: 'dashboard', element: <LazyRoute component={AdminDashboard} dark /> },
           // The queue is the admin landing surface: reports and pending
           // verifications ranked together instead of split across two tabs.
-          { path: 'queue', element: <LazyRoute component={AdminQueue} /> },
-          { path: 'verify-accounts', element: <LazyRoute component={AdminVerifyAccounts} /> },
-          { path: 'members', element: <LazyRoute component={AdminMembers} /> },
-          { path: 'deleted-profiles', element: <LazyRoute component={AdminDeletedProfiles} /> },
-          { path: 'leads', element: <LazyRoute component={AdminLeads} /> },
-          { path: 'audit', element: <LazyRoute component={AdminAudit} /> },
-          { path: 'events', element: <LazyRoute component={AdminEvents} /> },
-          { path: 'mail', element: <LazyRoute component={AdminMail} /> },
-          { path: 'settings', element: <LazyRoute component={AdminSettings} /> },
-          { path: 'content', element: <LazyRoute component={AdminContent} /> },
-          { path: 'biodata', element: <LazyRoute component={AdminBiodata} /> },
-          { path: 'support', element: <LazyRoute component={AdminSupport} /> },
-          { path: 'verifications', element: <LazyRoute component={AdminVerifications} /> },
-          { path: 'roles', element: <LazyRoute component={AdminRoles} /> },
-          { path: 'guardians', element: <LazyRoute component={AdminGuardians} /> },
-          { path: 'analytics', element: <LazyRoute component={AdminAnalytics} /> },
-          { path: 'matchmaker', element: <LazyRoute component={AdminMatchmaker} /> },
-          { path: 'social-scheduler', element: <LazyRoute component={AdminSocialScheduler} /> },
+          { path: 'queue', element: <LazyRoute component={AdminQueue} dark /> },
+          { path: 'verify-accounts', element: <LazyRoute component={AdminVerifyAccounts} dark /> },
+          { path: 'members', element: <LazyRoute component={AdminMembers} dark /> },
+          { path: 'deleted-profiles', element: <LazyRoute component={AdminDeletedProfiles} dark /> },
+          { path: 'leads', element: <LazyRoute component={AdminLeads} dark /> },
+          { path: 'audit', element: <LazyRoute component={AdminAudit} dark /> },
+          { path: 'events', element: <LazyRoute component={AdminEvents} dark /> },
+          { path: 'mail', element: <LazyRoute component={AdminMail} dark /> },
+          { path: 'settings', element: <LazyRoute component={AdminSettings} dark /> },
+          { path: 'content', element: <LazyRoute component={AdminContent} dark /> },
+          { path: 'biodata', element: <LazyRoute component={AdminBiodata} dark /> },
+          { path: 'support', element: <LazyRoute component={AdminSupport} dark /> },
+          { path: 'verifications', element: <LazyRoute component={AdminVerifications} dark /> },
+          { path: 'roles', element: <LazyRoute component={AdminRoles} dark /> },
+          { path: 'guardians', element: <LazyRoute component={AdminGuardians} dark /> },
+          { path: 'analytics', element: <LazyRoute component={AdminAnalytics} dark /> },
+          { path: 'matchmaker', element: <LazyRoute component={AdminMatchmaker} dark /> },
+          { path: 'social-scheduler', element: <LazyRoute component={AdminSocialScheduler} dark /> },
         ],
       },
     ],

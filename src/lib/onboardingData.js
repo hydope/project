@@ -296,6 +296,38 @@ const SCORED_FIELDS = [
   'prefEducation', 'prefLocation', 'prefMustHaves',
 ];
 
+// Display labels for stored enum slugs (2026-12-14 P1): cards, curated
+// feed and the profile glance rendered raw values ("very-practicing",
+// "prefer-not-to-say") because only the wizard knew the labels. One map
+// built from the option lists above, plus a humanising fallback for
+// slug-shaped values from older rows. Free text (a profession, a city)
+// passes through untouched — only slug-shaped strings are rewritten.
+const ENUM_LABELS = {};
+for (const list of [RELIGIOSITY_LEVELS, SYED_OPTIONS, TIMELINE_OPTIONS,
+  RELOCATION_OPTIONS, FAMILY_INVOLVEMENT_OPTIONS, PHOTO_ACCESS_OPTIONS,
+  PROFILE_VISIBILITY_OPTIONS, MANAGEMENT_MODES]) {
+  for (const o of list) ENUM_LABELS[o.value] = o.label;
+}
+Object.assign(ENUM_LABELS, {
+  male: 'Male', female: 'Female',
+  guardian: 'Wali / guardian managed', self: 'Self-managed',
+  match: 'After match', request: 'After interest',
+});
+
+export function enumLabel(value) {
+  if (value === null || value === undefined) return value;
+  const s = String(value).trim();
+  if (!s) return s;
+  if (ENUM_LABELS[s]) return ENUM_LABELS[s];
+  const lower = s.toLowerCase();
+  if (ENUM_LABELS[lower]) return ENUM_LABELS[lower];
+  if (/^[a-z0-9]+([-_][a-z0-9]+)+$/.test(lower)) {
+    const words = lower.replace(/[-_]+/g, ' ');
+    return words.charAt(0).toUpperCase() + words.slice(1);
+  }
+  return s;
+}
+
 export function computeProfileCompleteness(data = {}) {
   const filled = SCORED_FIELDS.filter(f => {
     const v = data[f];

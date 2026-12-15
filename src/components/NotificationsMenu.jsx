@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Bell } from 'lucide-react';
+import { Bell, X } from 'lucide-react';
 import { useAuth } from '../lib/auth/AuthContext';
 import { http } from '../lib/api/transport';
 
@@ -29,12 +29,16 @@ export default function NotificationsMenu({ className = 'landing-icon-btn' }) {
 
   const openNotification = async (n) => {
     setOpen(false);
-    // Mark this one read (best-effort) then navigate.
-    try {
-      await http.post('/api/profiles/notifications/read', {});
-    } catch { /* ignore */ }
-    setNotifications(prev => prev.map(x => x.id === n.id ? { ...x, isRead: true } : x));
-    setUnreadCount(prev => Math.max(0, prev - 1));
+    // Mark ONLY this one read (best-effort) then navigate. The endpoint
+    // accepts {ids:[...]}; posting {} marked every notification read
+    // server-side while the badge only dropped by one.
+    if (!n.isRead) {
+      try {
+        await http.post('/api/profiles/notifications/read', { ids: [n.id] });
+      } catch { /* ignore */ }
+      setNotifications(prev => prev.map(x => x.id === n.id ? { ...x, isRead: true } : x));
+      setUnreadCount(prev => Math.max(0, prev - 1));
+    }
     navigate(targetFor(n));
   };
 
@@ -122,11 +126,21 @@ export default function NotificationsMenu({ className = 'landing-icon-btn' }) {
         >
           <div className="flex items-center justify-between" style={{ padding: '6px 8px 10px' }}>
             <span className="text-xs font-bold" style={{ color: 'var(--color-ink)' }}>Notifications</span>
-            {unreadCount > 0 && (
-              <button onClick={markAllRead} className="text-xs" style={{ color: 'var(--color-primary)' }}>
-                Mark all read
+            <span className="flex items-center gap-2">
+              {unreadCount > 0 && (
+                <button onClick={markAllRead} className="text-xs" style={{ color: 'var(--color-primary)' }}>
+                  Mark all read
+                </button>
+              )}
+              <button
+                onClick={() => { setOpen(false); buttonRef.current?.focus(); }}
+                aria-label="Close notifications"
+                className="flex items-center justify-center rounded-md"
+                style={{ color: 'var(--color-ink-tertiary)', width: 28, height: 28 }}
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
               </button>
-            )}
+            </span>
           </div>
           {loading ? (
             <p className="text-xs" style={{ color: 'var(--color-ink-tertiary)', padding: '8px' }}>Loading...</p>

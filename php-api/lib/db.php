@@ -860,9 +860,10 @@ function visibleProfile(array $row, ?array $viewer): ?array
 }
 
 /**
- * Location slugify — the frontend's slugify, exactly
- * (ProfileCard.jsx / CityPage.jsx / scripts/prerender-routes.mjs):
- * lowercase, every run of non-[a-z0-9] → '-', trim dashes.
+ * Location slugify — the frontend's slugifyLocation, exactly
+ * (src/lib/format.js / scripts/prerender-routes.mjs): lowercase,
+ * transliterate Latin diacritics (o-umlaut -> o), every run of
+ * non-[a-z0-9] -> '-', trim dashes.
  *
  * mb_strtolower (not strtolower) so Unicode lowercase matches JS
  * toLowerCase: 'İzmir' lowercases to 'i̇zmir' in both, giving slug
@@ -878,6 +879,27 @@ if (!function_exists('slugifyLocation')) {
 function slugifyLocation(string $s): string
 {
     $s = function_exists('mb_strtolower') ? mb_strtolower($s, 'UTF-8') : strtolower($s);
+    // Diacritic transliteration (2026-12-14): the old slugify dropped
+    // every non-[a-z0-9] run, so "Malmo" with an o-umlaut became "malm".
+    // Hand map (no intl/iconv dependency) mirroring the frontend's NFD
+    // strip in src/lib/format.js for the Latin letters place names use.
+    $s = strtr($s, [
+        'à' => 'a', 'á' => 'a', 'â' => 'a', 'ã' => 'a', 'ä' => 'a', 'å' => 'a', 'ā' => 'a', 'ă' => 'a', 'ą' => 'a', 'æ' => 'ae',
+        'ç' => 'c', 'ć' => 'c', 'č' => 'c',
+        'ď' => 'd', 'đ' => 'd', 'ð' => 'd',
+        'è' => 'e', 'é' => 'e', 'ê' => 'e', 'ë' => 'e', 'ē' => 'e', 'ĕ' => 'e', 'ė' => 'e', 'ę' => 'e', 'ě' => 'e',
+        'ğ' => 'g',
+        'ì' => 'i', 'í' => 'i', 'î' => 'i', 'ï' => 'i', 'ī' => 'i', 'ı' => 'i', "i\u{0307}" => 'i',
+        'ł' => 'l', 'ľ' => 'l',
+        'ñ' => 'n', 'ń' => 'n', 'ň' => 'n',
+        'ò' => 'o', 'ó' => 'o', 'ô' => 'o', 'õ' => 'o', 'ö' => 'o', 'ø' => 'o', 'ō' => 'o', 'ő' => 'o', 'œ' => 'oe',
+        'ŕ' => 'r', 'ř' => 'r',
+        'ś' => 's', 'ş' => 's', 'š' => 's', 'ș' => 's', 'ß' => 'ss',
+        'ť' => 't', 'ț' => 't', 'þ' => 'th',
+        'ù' => 'u', 'ú' => 'u', 'û' => 'u', 'ü' => 'u', 'ū' => 'u', 'ŭ' => 'u', 'ů' => 'u', 'ű' => 'u', 'ų' => 'u',
+        'ý' => 'y', 'ÿ' => 'y',
+        'ź' => 'z', 'ż' => 'z', 'ž' => 'z',
+    ]);
     $s = preg_replace('/[^a-z0-9]+/', '-', $s);
     return trim((string)$s, '-');
 }
@@ -925,6 +947,10 @@ function resolveLocationFilterValues(string $column, string $requested): array
     // stored value whose slug is in its group. Cities keep exact-slug
     // matching: "York" and "New York" must never merge.
     $slugs = [$slug];
+    // Legacy slugs from before transliteration still resolve to the
+    // canonical place (old /city/malm links, saved searches).
+    $legacySlugs = ['malm' => 'malmo', 'z-rich' => 'zurich', 's-o-paulo' => 'sao-paulo', 'i-zmir' => 'izmir'];
+    if (isset($legacySlugs[$slug])) $slugs[] = $legacySlugs[$slug];
     if ($col === 'country') {
         $groups = [
             ['uk', 'united-kingdom', 'great-britain', 'britain', 'england'],

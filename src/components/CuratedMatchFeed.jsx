@@ -4,6 +4,7 @@ import { motion, AnimatePresence } from '../lib/motion';
 import { Heart, Bookmark, MapPin, Shield, Sparkles, Check, Lock } from 'lucide-react';
 import { computeCompatibility, getMyProfile } from '../lib/compatibility';
 import { photoObjectPosition } from '../lib/format';
+import { enumLabel } from '../lib/onboardingData';
 import VerifiedBadge from './VerifiedBadge';
 import { useAuth } from '../lib/auth/AuthContext';
 import LoginGate from './LoginGate';
@@ -271,7 +272,7 @@ export default function CuratedMatchFeed({ profiles = [], onExpressInterest }) {
               <div className="space-y-4 overflow-y-auto" style={{ minHeight: 0 }}>
               {/* Tags */}
               <div className="flex flex-wrap gap-2">
-                {[current.sect, current.religiosity, current.intentions].filter(Boolean).map(chip => (
+                {[current.sect, enumLabel(current.religiosity), enumLabel(current.intentions)].filter(Boolean).map(chip => (
                   <span
                     key={chip}
                     className="px-2.5 py-1 rounded-full text-[11px] font-semibold"

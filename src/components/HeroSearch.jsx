@@ -16,7 +16,7 @@ const AGE_OPTIONS = [];
 for (let a = 18; a <= 65; a++) AGE_OPTIONS.push(a);
 
 const selectStyle = {
-  background: 'var(--color-surface)',
+  backgroundColor: 'var(--color-surface)',
   borderColor: 'var(--color-border)',
   color: 'var(--color-ink)',
 };
@@ -50,35 +50,35 @@ export default function HeroSearch() {
         Start with who you are looking for
       </p>
       <div className="grid grid-cols-2 lg:grid-cols-[1.1fr_1.3fr_0.8fr_0.8fr_auto] gap-2">
-        <label className="block">
-          <span className="sr-only">Looking for</span>
-          <select value={gender} onChange={(e) => setGender(e.target.value)} className="input w-full" style={selectStyle}>
+        <label className="block min-w-0">
+          <span className="block text-xs font-semibold mb-1" style={{ color: 'var(--color-ink-secondary)' }}>Looking for</span>
+          <select value={gender} onChange={(e) => setGender(e.target.value)} className="input w-full min-w-0 truncate" style={selectStyle}>
             <option value="Female">Female</option>
             <option value="Male">Male</option>
           </select>
         </label>
-        <label className="block">
-          <span className="sr-only">Country</span>
-          <select value={country} onChange={(e) => setCountry(e.target.value)} className="input w-full" style={selectStyle}>
+        <label className="block min-w-0">
+          <span className="block text-xs font-semibold mb-1" style={{ color: 'var(--color-ink-secondary)' }}>Country</span>
+          <select value={country} onChange={(e) => setCountry(e.target.value)} className="input w-full min-w-0 truncate" style={selectStyle}>
             <option value="">Anywhere</option>
             {COUNTRIES.map((c) => <option key={c} value={c}>{c}</option>)}
           </select>
         </label>
-        <label className="block">
-          <span className="sr-only">Minimum age</span>
-          <select value={minAge} onChange={(e) => setMinAge(e.target.value)} className="input w-full" style={selectStyle}>
+        <label className="block min-w-0">
+          <span className="block text-xs font-semibold mb-1" style={{ color: 'var(--color-ink-secondary)' }}>Age from</span>
+          <select value={minAge} onChange={(e) => setMinAge(e.target.value)} className="input w-full min-w-0 truncate" style={selectStyle}>
             <option value="">Age from</option>
             {AGE_OPTIONS.map((a) => <option key={a} value={a}>{a}</option>)}
           </select>
         </label>
-        <label className="block">
-          <span className="sr-only">Maximum age</span>
-          <select value={maxAge} onChange={(e) => setMaxAge(e.target.value)} className="input w-full" style={selectStyle}>
+        <label className="block min-w-0">
+          <span className="block text-xs font-semibold mb-1" style={{ color: 'var(--color-ink-secondary)' }}>Age to</span>
+          <select value={maxAge} onChange={(e) => setMaxAge(e.target.value)} className="input w-full min-w-0 truncate" style={selectStyle}>
             <option value="">Age to</option>
             {AGE_OPTIONS.map((a) => <option key={a} value={a}>{a}</option>)}
           </select>
         </label>
-        <button type="submit" className="btn btn-primary px-5 py-3 inline-flex items-center justify-center gap-2 col-span-2 lg:col-span-1">
+        <button type="submit" className="btn btn-primary px-5 py-3 inline-flex items-center justify-center gap-2 col-span-2 lg:col-span-1 lg:self-end">
           <Search className="w-4 h-4" aria-hidden="true" /> Search
         </button>
       </div>

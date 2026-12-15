@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useRemote } from '../lib/api/transport';
+import { useAuth } from '../lib/auth/AuthContext';
 import BrandLockup from './BrandLockup';
 import {
   ShieldCheck, Lock, Users, Send, BadgeCheck, Globe,
@@ -61,6 +62,7 @@ const RESOURCE_LINKS = [
 ];
 
 export default function SiteFooter({ compact = false }) {
+  const { isLoggedIn } = useAuth();
   const [email, setEmail] = useState('');
   const [saved, setSaved] = useState(false);
 
@@ -121,7 +123,7 @@ export default function SiteFooter({ compact = false }) {
           {/* Platform */}
           <nav className="site-footer-col" aria-label="Platform">
             <h2 className="site-footer-title">Platform</h2>
-            {PLATFORM_LINKS.map(l => (
+            {PLATFORM_LINKS.filter(l => !(isLoggedIn && l.to === '/auth/register')).map(l => (
               <Link key={l.to + l.label} to={l.to}>{l.label}</Link>
             ))}
           </nav>

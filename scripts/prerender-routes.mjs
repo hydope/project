@@ -102,8 +102,12 @@ const ALL_LOCATIONS = {
 // indexable at runtime) and the next deploy retries.
 const DYNAMIC_API = process.env.DYNAMIC_LOCATIONS_API || 'https://shiarishta.com/api/profiles';
 
+const SLUG_CHAR_MAP = { 'ß': 'ss', 'æ': 'ae', 'œ': 'oe', 'ø': 'o', 'đ': 'd', 'ł': 'l', 'þ': 'th', 'ð': 'd' };
 const slugifyLocation = (s) =>
-  String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  String(s).toLowerCase()
+    .replace(/[ßæœøđłþð]/g, (ch) => SLUG_CHAR_MAP[ch])
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 const displayNameFromSlug = (slug) =>
   slug.split('-').map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
 

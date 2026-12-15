@@ -170,7 +170,7 @@ export default function Community() {
           </div>
           <div className="flex gap-2">
             <button onClick={() => setShowCreateSub(true)} className="button secondary px-4 py-2.5 font-semibold text-sm flex items-center gap-2" title="Start a new community">
-              <Plus className="w-4 h-4" /> New community
+              <Plus className="w-4 h-4" /> New Community
             </button>
             <button onClick={handlePost} className="button primary px-5 py-2.5 font-semibold text-sm flex items-center gap-2">
               <Plus className="w-4 h-4" /> New Post
@@ -212,7 +212,7 @@ export default function Community() {
         <div className="flex gap-2 mb-6 overflow-x-auto pb-2">
           {filteredSubs.map(sub => (
             <button key={sub.id} onClick={() => goToSub(sub.id)} className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-sm font-medium whitespace-nowrap" style={activeSub === sub.id ? { background: 'var(--color-primary)', color: '#fff' } : { background: 'var(--color-elevated)', border: '1px solid var(--color-border)', color: 'var(--color-ink-secondary)' }}>
-              <span>{sub.icon}</span> /{sub.name.toLowerCase()}
+              <span>{sub.icon}</span> /{sub.name}
               <span className="text-[10px] opacity-70">{(sub.members || 0).toLocaleString()}</span>
             </button>
           ))}

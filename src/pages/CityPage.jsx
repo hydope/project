@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { useParams, Link, useLocation } from 'react-router-dom';
+import { useParams, Link, useLocation, Navigate } from 'react-router-dom';
 import Layout from '../layouts/LandingLayout';
 import { usePageTitle } from '../lib/usePageTitle';
 import Seo from '../components/Seo';
@@ -14,6 +14,7 @@ import { placeWithArticle } from '../data/placeGrammar';
 import { locationQueryParams } from '../lib/locationQuery';
 import { tagPagesForPlace } from '../data/tagLandingPages';
 import NotFound from './NotFound';
+import { LEGACY_LOCATION_SLUGS } from '../lib/format';
 
 // Inline links in the shared location copy: [label](/path) — mirrors
 // richText() in scripts/prerender-routes.mjs, so the live page and the
@@ -124,6 +125,10 @@ export default function CityPage() {
   // anti-spam guard stays, it just keys on real profiles now.
   // Must come after hooks (useEffect above) — hooks cannot be conditional,
   // so the guard lives here, before the render.
+  // Legacy slugs minted before diacritic transliteration (/city/malm)
+  // redirect to the canonical slug instead of 404ing. After all hooks.
+  const legacyTarget = LEGACY_LOCATION_SLUGS[slug];
+  if (legacyTarget) return <Navigate to={`/${kind}/${legacyTarget}`} replace />;
   if (!loading && !curated && profiles.length === 0) return <NotFound />;
 
   // Keyword variations — 11 base + country alternate names

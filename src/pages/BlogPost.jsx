@@ -57,6 +57,8 @@ export default function BlogPost() {
     }
   });
   const [dbLoading, setDbLoading] = useState(false);
+  const [coverFailed, setCoverFailed] = useState(false);
+  useEffect(() => { setCoverFailed(false); }, [slug]);
   useEffect(() => {
     let on = true;
     import('../data/articles.js').then((m) => { if (on) setArticles(m.articles); });
@@ -197,9 +199,14 @@ export default function BlogPost() {
           <span className="flex items-center gap-1"><Clock className="w-3 h-3" /> {post.readTime} read</span>
           <span>{post.date}</span>
         </div>
-        <div className="rounded-2xl overflow-hidden mb-8">
-          <img src={post.image} alt={post.title} className="w-full h-64 sm:h-80 object-cover" loading="eager" />
-        </div>
+        {/* Cover only when there is a real image that loads: the old
+            unconditional tall block read as a blank gap when the image
+            was missing or failed. */}
+        {post.image && !coverFailed && (
+          <div className="rounded-2xl overflow-hidden mb-8">
+            <img src={post.image} alt={post.title} className="w-full h-64 sm:h-80 object-cover" loading="eager" onError={() => setCoverFailed(true)} />
+          </div>
+        )}
         <div style={{ color: 'var(--color-ink-secondary)', lineHeight: 1.8, fontSize: '1rem' }}>
           {(() => {
             const blocks = post.body.map((b, i) => {

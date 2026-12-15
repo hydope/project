@@ -294,7 +294,7 @@ function LandingHeader() {
               <Link
                 key={l.href}
                 to={l.href}
-                className={location.pathname === l.href ? 'active' : ''}
+                className={location.pathname.replace(/\/+$/, '') === l.href.replace(/\/+$/, '') ? 'active' : ''}
               >
                 {l.label}
               </Link>
@@ -406,7 +406,7 @@ function LandingHeader() {
                   key={l.href}
                   to={l.href}
                   className="mobile-nav-link"
-                  aria-current={location.pathname === l.href ? 'page' : undefined}
+                  aria-current={location.pathname.replace(/\/+$/, '') === l.href.replace(/\/+$/, '') ? 'page' : undefined}
                   onClick={() => setMobileNavOpen(false)}
                 >
                   {l.label}
@@ -446,6 +446,11 @@ function LandingHeader() {
 // (The old landing-only LandingFooter was removed: it used class names with no
 // matching CSS, which is exactly why the bottom looked broken/trashy.)
 
+// Floating assistant/feedback buttons stay off auth and onboarding
+// gates, where they cover form actions and read as part of the gate.
+const FAB_HIDDEN_PATHS = [/^\/auth\//, /^\/onboard\/?$/, /^\/verify-pending\/?$/, /^\/verify-email\/?$/, /^\/verify\//];
+const hideFabs = (pathname) => FAB_HIDDEN_PATHS.some((re) => re.test(pathname));
+
 export default function LandingLayout({ children }) {
   // Warm editorial light is the product default — see lib/theme.js. The
   // versioned key means a stale `dark` from an older build cannot resurrect.
@@ -471,15 +476,19 @@ export default function LandingLayout({ children }) {
       </div>
       <SiteFooter />
 
-      {/* AI Assistant FAB */}
-      <Suspense fallback={null}>
-        <AIAssistant />
-      </Suspense>
+      {!hideFabs(location.pathname) && (
+        <>
+          {/* AI Assistant FAB */}
+          <Suspense fallback={null}>
+            <AIAssistant />
+          </Suspense>
 
-      {/* Feedback widget — bottom-left, clear of the AI assistant FAB */}
-      <Suspense fallback={null}>
-        <FeedbackWidget />
-      </Suspense>
+          {/* Feedback widget — bottom-left, clear of the AI assistant FAB */}
+          <Suspense fallback={null}>
+            <FeedbackWidget />
+          </Suspense>
+        </>
+      )}
 
       {/* Mobile nav styles */}
       <style>{`

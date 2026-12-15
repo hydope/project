@@ -1,6 +1,7 @@
 import { usePageTitle } from '../lib/usePageTitle';
 import { useSearchParams, useNavigate, Link } from 'react-router-dom';
 import Layout from '../layouts/LandingLayout';
+import MemberLayout from '../layouts/MainLayout';
 import ProfileCard from '../components/ProfileCard.jsx';
 import CuratedMatchFeed from '../components/CuratedMatchFeed.jsx';
 import LeadCapture from '../components/LeadCapture.jsx';
@@ -98,6 +99,14 @@ function filtersFromSearchParams(searchParams) {
 
 const FAVOURITES_KEY = 'sr.favourites.v1';
 
+// Filter options arrive most-common-first; "Other" (and its variants)
+// always pins last in the chip rows, however common it is.
+const pinOtherLast = (list) => {
+  const arr = Array.isArray(list) ? list : [];
+  const isOther = (v) => /^other\b/i.test(String(v).trim());
+  return [...arr.filter((v) => !isOther(v)), ...arr.filter(isOther)];
+};
+
 // ── Saved profiles ───────────────────────────────────────────────────────────
 // A private, per-member list. Backed by the API so it survives a reload and a
 // new device; localStorage is a read-through cache only, and is scoped to this
@@ -180,7 +189,7 @@ export function Favourites() {
   }
 
   return (
-    <Layout>
+    <MemberLayout>
       <div className="max-w-6xl mx-auto px-4 py-10">
         <div className="flex items-center justify-between mb-6 flex-wrap gap-3">
           <div>
@@ -189,7 +198,10 @@ export function Favourites() {
               Private to you. Only you can see this list.
             </p>
           </div>
-          <button className="btn btn-secondary" onClick={() => navigate('/profiles/')}>Browse more profiles</button>
+          {/* Empty state carries its own Browse CTA; showing both was a duplicate. */}
+          {rows.length > 0 && (
+            <button className="btn btn-secondary" onClick={() => navigate('/profiles/')}>Browse more profiles</button>
+          )}
         </div>
 
         {error && (
@@ -226,7 +238,7 @@ export function Favourites() {
           </div>
         )}
       </div>
-    </Layout>
+    </MemberLayout>
   );
 }
 
@@ -790,7 +802,7 @@ export function BrowseProfiles() {
                     <label className="block mb-1.5 text-xs font-medium" style={{ color: 'var(--color-ink-secondary)' }}>Citizenship</label>
                     {filterOptions?.citizenships?.length ? (
                       <div className="flex flex-wrap gap-1.5">
-                        {filterOptions.citizenships.map(c => {
+                        {pinOtherLast(filterOptions.citizenships).map(c => {
                           const on = filters.citizenship.includes(c);
                           return (
                             <button key={c} type="button" onClick={() => setFilter('citizenship', on ? filters.citizenship.filter(x => x !== c) : [...filters.citizenship, c])} className="filter-chip" aria-pressed={on}>
@@ -814,7 +826,7 @@ export function BrowseProfiles() {
                     <label className="block mb-1.5 text-xs font-medium" style={{ color: 'var(--color-ink-secondary)' }}>Hobbies</label>
                     {filterOptions?.hobbies?.length ? (
                       <div className="flex flex-wrap gap-1.5">
-                        {filterOptions.hobbies.map(h => {
+                        {pinOtherLast(filterOptions.hobbies).map(h => {
                           const on = filters.hobbies.includes(h);
                           return (
                             <button key={h} type="button" onClick={() => setFilter('hobbies', on ? filters.hobbies.filter(x => x !== h) : [...filters.hobbies, h])} className="filter-chip" aria-pressed={on}>
@@ -831,7 +843,7 @@ export function BrowseProfiles() {
                     <label className="block mb-1.5 text-xs font-medium" style={{ color: 'var(--color-ink-secondary)' }}>Language</label>
                     {filterOptions?.languages?.length ? (
                       <div className="flex flex-wrap gap-1.5">
-                        {filterOptions.languages.map(l => {
+                        {pinOtherLast(filterOptions.languages).map(l => {
                           const on = filters.language.includes(l);
                           return (
                             <button key={l} type="button" onClick={() => setFilter('language', on ? filters.language.filter(x => x !== l) : [...filters.language, l])} className="filter-chip" aria-pressed={on}>

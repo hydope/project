@@ -237,7 +237,7 @@ export default function AdminDashboard() {
       setActivity((Array.isArray(rows) ? rows : []).map((r) => ({
         id: r.id,
         type: activityType(r.action),
-        description: `${r.actor_email || 'system'} — ${activityLabel(r.action)}${r.target_type ? ` · ${r.target_type}` : ''}`,
+        description: `${r.actor_email || 'system'} — ${activityLabel(r.action)}${r.target_type ? ` · ${activityLabel(r.target_type)}` : ''}`,
         timestamp: r.created_at,
       })));
     } catch {
@@ -319,13 +319,25 @@ export default function AdminDashboard() {
             <div className="grid grid-cols-2 gap-4 mt-6 pt-5 border-t border-line/15">
               <div>
                 <p className="text-xs text-muted mb-0.5">Avg. Profile Completeness</p>
-                {/* /api/admin/overview does not compute this yet. Showing the old
-                    hardcoded 78% would be a fabricated metric; omit until real. */}
-                <p className="text-lg font-bold text-muted/50">Not tracked</p>
+                {stats?.avgCompleteness ? (
+                  <>
+                    <p className="text-lg font-bold text-ink">{stats.avgCompleteness.pct}%</p>
+                    <p className="text-[11px] text-muted">across {stats.avgCompleteness.n.toLocaleString()} real members, same weights as the member checklist</p>
+                  </>
+                ) : (
+                  <p className="text-lg font-bold text-muted/50">{pending ? '—' : 'No real members yet'}</p>
+                )}
               </div>
               <div>
                 <p className="text-xs text-muted mb-0.5">Response Rate</p>
-                <p className="text-lg font-bold text-muted/50">Not tracked</p>
+                {stats?.responseRate ? (
+                  <>
+                    <p className="text-lg font-bold text-ink">{stats.responseRate.pct}%</p>
+                    <p className="text-[11px] text-muted">{stats.responseRate.responded.toLocaleString()} of {stats.responseRate.n.toLocaleString()} interests between real members were returned (seeded recipients excluded; declined interests are deleted, so this reads high)</p>
+                  </>
+                ) : (
+                  <p className="text-lg font-bold text-muted/50">{pending ? '—' : 'No interests yet'}</p>
+                )}
               </div>
             </div>
           </div>
@@ -392,8 +404,11 @@ function activityType(action) {
 }
 
 function activityLabel(action) {
-  return String(action || '')
-    .split('.')
-    .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : w))
+  // "matchmaker.consent_confirmed" -> "Matchmaker consent confirmed";
+  // "wali_link" -> "Wali link". Raw snake_case tokens never reach the feed.
+  const words = String(action || '').split(/[._-]+/).filter(Boolean);
+  if (!words.length) return '';
+  return words
+    .map((w, i) => (i === 0 ? w[0].toUpperCase() + w.slice(1) : w.toLowerCase()))
     .join(' ');
 }

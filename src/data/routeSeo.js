@@ -278,7 +278,7 @@ export const ROUTE_SEO = {
     h1: 'Matchmaker',
     lede: 'Add a profile for someone you know — family, friends, clients. The person the profile is for must confirm by email first; our team then reviews every confirmed submission before it goes live.',
     sections: [
-      { h2: 'How it works', p: 'Submit the details, we email the person a confirm link, and once they confirm we review within 7 days. Approved profiles appear in browse. Unreviewed submissions are removed automatically.' },
+      { h2: 'How it works', p: 'Submit the details, we email the person a confirmation link, and once they confirm we review within 7 days. Approved profiles appear in browse. Unreviewed submissions are removed automatically.' },
     ],
   },
 

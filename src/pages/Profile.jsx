@@ -6,7 +6,8 @@ import { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../lib/auth/AuthContext';
 import { useDisplaySettings } from '../lib/displaySettings';
 import LoginGate from '../components/LoginGate';
-import { formatCity, formatCountry, formatDateShort, isStaleActivity, SHOW_LAST_SEEN, photoObjectPosition } from '../lib/format';
+import { formatCity, formatCountry, formatDateShort, isStaleActivity, SHOW_LAST_SEEN, photoObjectPosition, slugifyLocation } from '../lib/format';
+import { enumLabel } from '../lib/onboardingData';
 import ConfirmDialog from '../components/ConfirmDialog';
 import { ShieldCheck, MapPin, Heart, MessageCircle, Bookmark, Lock, Users, Award, Sparkles, ChevronRight, HeartHandshake, Camera } from 'lucide-react';
 import VerifiedBadge from '../components/VerifiedBadge';
@@ -512,7 +513,7 @@ export default function Profile() {
                       <span>
                         {profile.city ? (
                           <Link
-                            to={`/city/${profile.city.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')}`}
+                            to={`/city/${slugifyLocation(profile.city)}`}
                             className="underline decoration-dotted underline-offset-2 font-semibold px-1 py-1 -mx-1"
                             style={{ color: 'var(--color-primary)' }}
                           >
@@ -522,7 +523,7 @@ export default function Profile() {
                         {profile.city && profile.country ? <span style={{ color: 'var(--color-ink-tertiary)' }}>{' · '}</span> : null}
                         {profile.country ? (
                           <Link
-                            to={`/country/${profile.country.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')}`}
+                            to={`/country/${slugifyLocation(profile.country)}`}
                             className="underline decoration-dotted underline-offset-2 px-1 py-1 -mx-1"
                             style={{ color: 'var(--color-ink-secondary)' }}
                           >
@@ -568,7 +569,7 @@ export default function Profile() {
                         const ok = await copyProfileLink(profile);
                         if (ok) { setCopied(true); setTimeout(() => setCopied(false), 2500); }
                       }}
-                      className="button px-4 py-2 text-sm font-semibold flex items-center justify-center gap-1.5 w-full sm:w-auto"
+                      className="button px-4 py-2 text-sm font-semibold flex items-center justify-center gap-1.5 w-full sm:w-auto whitespace-nowrap"
                       style={{ background: 'var(--color-elevated)', color: 'var(--color-ink)', border: '1px solid var(--color-border)' }}
                     >
                       {copied ? 'Copied' : 'Copy link'}
@@ -626,30 +627,30 @@ export default function Profile() {
               </h2>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                 {[
-                  { label: 'Religiosity', value: profile.religiosity },
+                  { label: 'Religiosity', value: enumLabel(profile.religiosity) },
                   { label: 'Prayer', value: profile.prayer },
                   { label: 'Sect', value: profile.sect },
                   { label: "Marja'", value: profile.marja },
-                  { label: 'Lifestyle', value: profile.halalLifestyle },
+                  { label: 'Lifestyle', value: enumLabel(profile.halalLifestyle) },
                   { label: 'Education', value: profile.educationLevel },
                   { label: 'Ethnicity', value: profile.subEthnicity ? `${profile.ethnicity} / ${profile.subEthnicity}` : profile.ethnicity },
-                  { label: 'Marital status', value: profile.maritalStatus },
+                  { label: 'Marital status', value: enumLabel(profile.maritalStatus) },
                   { label: 'Children', value: profile.children },
-                  { label: 'Intentions', value: profile.intentions },
+                  { label: 'Intentions', value: enumLabel(profile.intentions) },
                   // Fields the profile already collects but the page never
                   // showed (2026-11-09). Only rows with a value render.
-                  { label: 'Gender', value: profile.gender ? profile.gender.charAt(0).toUpperCase() + profile.gender.slice(1) : null },
+                  { label: 'Gender', value: profile.gender ? enumLabel(profile.gender) : null },
                   { label: 'Height', value: cmToFeetInches(profile.heightCm) },
-                  { label: 'Seeking', value: profile.seekingGender ? profile.seekingGender.charAt(0).toUpperCase() + profile.seekingGender.slice(1) : null },
-                  { label: 'Diet', value: profile.diet },
-                  { label: 'Modesty', value: profile.modesty },
+                  { label: 'Seeking', value: profile.seekingGender ? enumLabel(profile.seekingGender) : null },
+                  { label: 'Diet', value: enumLabel(profile.diet) },
+                  { label: 'Modesty', value: enumLabel(profile.modesty) },
                   { label: 'Languages', value: profile.languages },
                   { label: 'Citizenship', value: profile.citizenships },
                   { label: 'Income range', value: profile.incomeRange },
-                  { label: 'Nikah timeline', value: profile.timeline },
-                  { label: 'Relocation', value: profile.relocation },
-                  { label: 'Family involvement', value: profile.familyInvolvement },
-                  { label: 'Children plans', value: profile.childrenPlans },
+                  { label: 'Nikah timeline', value: enumLabel(profile.timeline) },
+                  { label: 'Relocation', value: enumLabel(profile.relocation) },
+                  { label: 'Family involvement', value: enumLabel(profile.familyInvolvement) },
+                  { label: 'Children plans', value: enumLabel(profile.childrenPlans) },
                   // Profile depth (2026-11-10): education detail, employer,
                   // residency, build, hobbies, convert status — only rows
                   // with a value render. Last seen is a fact, not a detail:
@@ -658,10 +659,10 @@ export default function Profile() {
                   { label: 'Field of study', value: profile.educationField },
                   { label: 'Institution', value: profile.educationInstitution },
                   { label: 'Employer', value: profile.employer },
-                  { label: 'Residency status', value: profile.residencyStatus },
-                  { label: 'Build', value: profile.build },
+                  { label: 'Residency status', value: enumLabel(profile.residencyStatus) },
+                  { label: 'Build', value: enumLabel(profile.build) },
                   { label: 'Hobbies', value: profile.hobbies },
-                  { label: 'Muslim background', value: profile.convertStatus },
+                  { label: 'Muslim background', value: enumLabel(profile.convertStatus) },
                   { label: 'Last seen', value: SHOW_LAST_SEEN ? formatDateShort(profile.lastActiveAt) : null, muted: isStaleActivity(profile.lastActiveAt) },
                 ].filter(item => item.value).map(item => (
                   <div key={item.label} className="p-3 rounded-xl" style={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)' }}>

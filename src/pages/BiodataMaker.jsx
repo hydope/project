@@ -372,7 +372,7 @@ export default function BiodataMaker() {
       await http.put('/api/profiles/me', payload);
       logSubmit('biodata_import', true);
       setImportState('done');
-      setImportMsg('Your biodata is now your ShiaRishta profile. Add your city, country and a photo in onboarding to start appearing in browse.');
+      setImportMsg('Your biodata is now your Shia Rishta profile. Add your city, country and a photo in onboarding to start appearing in browse.');
     } catch (err) {
       logSubmit('biodata_import', false, err?.message);
       setImportState('error');
@@ -553,8 +553,10 @@ export default function BiodataMaker() {
             Marriage Biodata Maker
           </h1>
           <p className="text-sm max-w-xl mx-auto" style={{ color: 'var(--color-ink-secondary)' }}>
-            Create a beautiful Shia marriage biodata in minutes — no account needed.
-            Add a photo and details, pick a design, and download a polished biodata — free, with a discreet ShiaRishta credit.
+            {isLoggedIn
+              ? 'Create a beautiful Shia marriage biodata in minutes — your draft saves to your account.'
+              : 'Create a beautiful Shia marriage biodata in minutes — no account needed, your draft stays on this device.'}
+            {' '}Add a photo and details, pick a design, and download a polished biodata — free, with a discreet Shia Rishta credit.
           </p>
         </div>
 
@@ -591,7 +593,7 @@ export default function BiodataMaker() {
             value={lang}
             onChange={e => { setLang(e.target.value); setSaved(false); }}
             className="input px-4 py-2.5 rounded-xl text-sm w-full sm:w-auto"
-            style={{ background: 'var(--color-surface)', borderColor: 'var(--color-border)', minWidth: 180, fontFamily: SCRIPT_FONT_STACK }}
+            style={{ backgroundColor: 'var(--color-surface)', borderColor: 'var(--color-border)', minWidth: 180, fontFamily: SCRIPT_FONT_STACK }}
           >
             {LANGUAGES.map(l => (
               <option key={l.code} value={l.code}>{l.name}</option>
@@ -662,7 +664,7 @@ export default function BiodataMaker() {
               )}
               {isLoggedIn && (
                 <button onClick={importAsProfile} disabled={importState === 'working'} className="btn btn-primary flex items-center gap-2">
-                  <Sparkles className="w-4 h-4" /> {importState === 'working' ? 'Creating profile…' : importState === 'done' ? 'Profile created ✓' : 'Use as my ShiaRishta profile'}
+                  <Sparkles className="w-4 h-4" /> {importState === 'working' ? 'Creating profile…' : importState === 'done' ? 'Profile created ✓' : 'Use as my Shia Rishta profile'}
                 </button>
               )}
               <button onClick={downloadImage} disabled={imgState === 'working'} className="btn btn-secondary flex items-center gap-2">

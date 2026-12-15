@@ -17,7 +17,7 @@ const FAQ_CATEGORIES = [
 ];
 
 const FAQ_ITEMS = [
-  { q: 'How do I create a profile?', a: 'Click "Get Started" or "Sign Up" from the homepage. Our 7-step onboarding wizard guides you through every detail — from basic info to faith, lineage, career, marriage intentions, and privacy controls. Progress is autosaved, so you can finish anytime.', cat: 'getting-started' },
+  { q: 'How do I create a profile?', a: 'Tap "Create free account" on the homepage (or "Browse profiles" first to look around). Our 7-step onboarding wizard guides you through every detail — from basic info to faith, lineage, career, marriage intentions, and privacy controls. Progress is autosaved, so you can finish anytime.', cat: 'getting-started' },
   { q: 'Can I save my progress and come back?', a: 'Absolutely — every step of the onboarding wizard autosaves to your browser. If you leave and return, you\'ll resume exactly where you left off.', cat: 'getting-started' },
   { q: 'How does the matching system work?', a: 'Our compatibility score weighs shared values, religiosity, lifestyle alignment, and timeline compatibility. Results are ranked by a Compatibility Index (%). You can also use our Advanced Search with granular filters for sect, Marja\', education, and more.', cat: 'matchmaking' },
   { q: 'What is the Compatibility Index?', a: 'A percentage score (0–100%) that reflects how well two profiles align across faith, values, lifestyle, and intentions. It combines shared sect, religiosity level, prayer practice, timeline openness, and family involvement preferences.', cat: 'matchmaking' },

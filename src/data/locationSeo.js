@@ -153,6 +153,7 @@ export const CITIES = [
   { slug: 'lyon', name: 'Lyon', country: 'France', countrySlug: 'france', note: 'France\u2019s second city, with a growing Shia community.' },
   { slug: 'marseille', name: 'Marseille', country: 'France', countrySlug: 'france', note: 'A Mediterranean port city with a notable Shia community.' },
   { slug: 'stockholm', name: 'Stockholm', country: 'Sweden', countrySlug: 'sweden', note: 'Sweden\u2019s capital, home to a large Iranian and Iraqi Shia diaspora.' },
+  { slug: 'malmo', name: 'Malmo', country: 'Sweden', countrySlug: 'sweden', note: 'Sweden\u2019s third city, with a growing Shia community.' },
   { slug: 'gothenburg', name: 'Gothenburg', country: 'Sweden', countrySlug: 'sweden', note: 'Sweden\u2019s second city, with a significant Shia diaspora community.' },
   { slug: 'amsterdam', name: 'Amsterdam', country: 'Netherlands', countrySlug: 'netherlands', note: 'The Netherlands\u2019 capital, home to a diverse Shia diaspora community.' },
   { slug: 'the-hague', name: 'The Hague', country: 'Netherlands', countrySlug: 'netherlands', note: 'The seat of government, with a notable Shia community.' },

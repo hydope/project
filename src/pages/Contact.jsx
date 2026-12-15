@@ -73,16 +73,18 @@ export default function Contact() {
                 <div>
                   <h3 className="font-semibold text-ink text-sm">{m.title}</h3>
                   <p className="text-xs text-muted mt-0.5 mb-1.5">{m.desc}</p>
-                  {m.links.map(l => (
-                    <a key={l.label} href={l.href} className="block text-xs text-primary hover:underline font-medium">{l.label}</a>
-                  ))}
+                  <div className="space-y-1.5">
+                    {m.links.map(l => (
+                      <a key={l.label} href={l.href} className="block text-xs text-primary hover:underline font-medium py-0.5">{l.label}</a>
+                    ))}
+                  </div>
                 </div>
               </motion.div>
             ))}
           </div>
 
-          <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.15 }}
-            className="bg-elevated rounded-3xl border border-line/20 shadow-lg p-6 sm:p-10 relative overflow-hidden">
+          <motion.div id="contact-form" initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.15 }}
+            className="bg-elevated rounded-3xl border border-line/20 shadow-lg p-6 sm:p-10 relative overflow-hidden scroll-mt-24">
 
             <AnimatePresence mode="wait">
               {status === 'sent' ? (

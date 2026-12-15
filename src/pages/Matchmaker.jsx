@@ -189,8 +189,8 @@ export default function Matchmaker() {
           Know someone looking for a rishta? Add their profile here. Every submission is
           reviewed by our team — approved profiles go live on the site, and anything
           not reviewed within 7 days is removed automatically.
-          <span className="block mt-2">The person the profile is for must confirm by email before it can go live — we email them a confirm link when you submit.</span>
-          <span className="block mt-2 font-semibold">Matchmaker accounts may only list female profiles.</span>
+          <span className="block mt-2">The person the profile is for must confirm by email before it can go live — we email them a confirmation link when you submit.</span>
+          <span className="block mt-2 font-semibold">Accounts with the matchmaker role may only list female profiles; other members can submit a profile for anyone, with their consent.</span>
         </p>
 
         {!isLoggedIn ? (
@@ -229,11 +229,11 @@ export default function Matchmaker() {
                 {f.type === 'static' ? (
                   <p id={`mm-${f.key}`} className="text-sm font-medium py-2" style={{ color: 'var(--color-ink)' }}>{f.staticText}</p>
                 ) : f.type === 'textarea' ? (
-                  <textarea id={`mm-${f.key}`} value={form[f.key] || ''} onChange={e => set(e.target.value)}
+                  <textarea id={`mm-${f.key}`} value={form[f.key] || ''} onChange={e => set(f.key, e.target.value)}
                     rows={3} className="input w-full" />
                 ) : f.type === 'select' ? (
-                  <select id={`mm-${f.key}`} value={form[f.key] || ''} onChange={e => set(e.target.value)} className="input w-full">
-                    {f.options.map(o => <option key={o} value={o}>{o || 'Select…'}</option>)}
+                  <select id={`mm-${f.key}`} value={form[f.key] || ''} onChange={e => set(f.key, e.target.value)} className="input w-full">
+                    {f.options.map(o => <option key={o} value={o}>{o ? o.charAt(0).toUpperCase() + o.slice(1) : 'Select…'}</option>)}
                   </select>
                 ) : (
                   <input id={`mm-${f.key}`} type={f.type || 'text'} value={form[f.key] || ''} onChange={e => f.key === 'photo_url' ? onPhotoUrlChange(e.target.value) : set(f.key, e.target.value)}
@@ -241,7 +241,7 @@ export default function Matchmaker() {
                 )}
                 {f.key === 'subject_email' && (
                   <p className="text-[11px] mt-1" style={{ color: 'var(--color-ink-tertiary)' }}>
-                    We email them a confirm link — the profile stays pending until they confirm. Nothing goes live without their say-so.
+                    We email them a confirmation link — the profile stays pending until they confirm. Nothing goes live without their say-so.
                   </p>
                 )}
                 {f.key === 'photo_url' && (

@@ -77,7 +77,7 @@ export default function AdminDeletedProfiles() {
       <main className="max-w-5xl mx-auto px-4 sm:px-6 py-8">
         <header className="flex flex-wrap items-end justify-between gap-4 mb-6">
           <div>
-            <h1 className="text-2xl font-bold text-ink">Deleted profiles</h1>
+            <h1 className="text-2xl font-bold text-ink">Deleted Profiles</h1>
             <p className="text-sm text-muted mt-1 flex items-center gap-1.5">
               <UserX className="w-3.5 h-3.5" />
               {total === 0 ? 'Why members leave, when they tell us.' : `${total} member${total === 1 ? '' : 's'} left — newest first.`}

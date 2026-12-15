@@ -124,7 +124,19 @@
     <link rel="preload" as="image" href="/hero-nikah.webp" type="image/webp" fetchpriority="high" />
     <title>Shia Rishta — Free Online Shia Rishtay & Nikah Matchmaking</title>
     
+    <script>
+      // Admin console is dark by default: paint the boot loader dark on
+      // /admin hard loads instead of flashing the cream member loader.
+      try {
+        if (location.pathname.startsWith('/admin') && localStorage.getItem('shiarishta-admin-theme') !== 'light') {
+          document.documentElement.classList.add('admin-boot');
+        }
+      } catch (e) { /* storage unavailable: member loader stands */ }
+    </script>
     <style>
+      html.admin-boot body { background-color: #0d1117 !important; }
+      html.admin-boot #app-loader { background: #0d1117 !important; }
+      html.admin-boot #app-loader div { color: #e6edf3 !important; }
       /* Scoped to .seo-static so it cannot leak into the React app. */
       .seo-static {
         /* Hidden from real users — crawlers still read the HTML source for SEO.

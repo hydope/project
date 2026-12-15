@@ -73,7 +73,7 @@ export default function Locations() {
             </h1>
             <p className="text-sm leading-relaxed mb-6" style={{ color: 'var(--color-ink-secondary)' }}>
               Every city and country below is a real Shia community with its own page.
-              Search for your city or country — each page links straight to live,
+              Search for your city or country — each page links straight to live
               profiles there, or invites the first profile where none exist yet.
             </p>
 

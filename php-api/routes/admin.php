@@ -760,8 +760,46 @@ function adminOverview(): void
     $real = "u.is_admin = 0 AND u.is_test = 0 AND u.email NOT LIKE 'seeded-%@shiarishta.com' AND COALESCE(p.is_seeded, 0) = 0";
     $joinP = 'LEFT JOIN profiles p ON p.user_id = u.id';
     $finished = "TRIM(COALESCE(p.city, '')) <> '' AND TRIM(COALESCE(p.country, '')) <> '' AND TRIM(COALESCE(p.bio, '')) <> '' AND TRIM(COALESCE(p.expectations, '')) <> ''";
+    // Avg completeness + response rate (2026-12-14 P1): computed, with
+    // labelled denominators, replacing the hard-coded "Not tracked".
+    // Completeness uses the SAME weights as userCompleteness()
+    // (email 20, location 20, bio 20, photo 10, depth 15, prefs 15)
+    // averaged over real members only. Response rate is returned
+    // interests / all interests where BOTH sides are real members —
+    // seeded recipients are excluded, so interest sent to a seeded
+    // profile (which can never reciprocate) cannot drag it down.
+    // Declined/withdrawn interests are deleted rows, so the rate reads
+    // high; the dashboard label says so.
+    $depth = "(TRIM(COALESCE(p.education_field,''))<>'') + (TRIM(COALESCE(p.education_institution,''))<>'')"
+        . " + (TRIM(COALESCE(p.employer,''))<>'') + (TRIM(COALESCE(p.residency_status,''))<>'')"
+        . " + (TRIM(COALESCE(p.build,''))<>'') + (TRIM(COALESCE(p.hobbies,''))<>'')"
+        . " + (TRIM(COALESCE(p.convert_status,''))<>'')";
+    $prefs = "(p.pref_age_min IS NOT NULL OR p.pref_age_max IS NOT NULL"
+        . " OR p.pref_height_min_cm IS NOT NULL OR p.pref_height_max_cm IS NOT NULL"
+        . " OR TRIM(COALESCE(p.pref_education,''))<>'' OR TRIM(COALESCE(p.pref_location,''))<>''"
+        . " OR TRIM(COALESCE(p.pref_must_haves,''))<>'')";
+    $score = "(u.email_verified = 1) * 20"
+        . " + (TRIM(COALESCE(p.city,''))<>'' AND TRIM(COALESCE(p.country,''))<>'') * 20"
+        . " + (TRIM(COALESCE(p.bio,''))<>'' OR TRIM(COALESCE(p.about_family,''))<>'') * 20"
+        . " + (TRIM(COALESCE(p.photo_url,''))<>'') * 10"
+        . " + (({$depth}) >= 3) * 15"
+        . " + ({$prefs}) * 15";
+    $compRow = db()->query("SELECT COUNT(*) AS n, AVG({$score}) AS avg_score FROM users u {$joinP} WHERE {$real}")->fetch();
+    $compN = (int)($compRow['n'] ?? 0);
+    $realSide = static fn(string $col): string => sprintf(
+        "EXISTS (SELECT 1 FROM users ux LEFT JOIN profiles px ON px.user_id = ux.id WHERE ux.id = %s AND ux.is_admin = 0 AND ux.is_test = 0 AND ux.email NOT LIKE 'seeded-%%@shiarishta.com' AND COALESCE(px.is_seeded, 0) = 0)",
+        $col
+    );
+    $respRow = db()->query(
+        'SELECT COUNT(*) AS n, SUM(EXISTS (SELECT 1 FROM interests r WHERE r.from_user_id = i.to_user_id AND r.to_user_id = i.from_user_id)) AS responded'
+        . ' FROM interests i WHERE ' . $realSide('i.from_user_id') . ' AND ' . $realSide('i.to_user_id')
+    )->fetch();
+    $respN = (int)($respRow['n'] ?? 0);
+    $responded = (int)($respRow['responded'] ?? 0);
     // COUNT(*) comes back as a string from MySQL — cast for numeric parity.
     json([
+        'avgCompleteness' => $compN > 0 ? ['pct' => (int)round((float)$compRow['avg_score']), 'n' => $compN] : null,
+        'responseRate' => $respN > 0 ? ['pct' => (int)round($responded * 100 / $respN), 'responded' => $responded, 'n' => $respN] : null,
         'totalMembers' => (int)db()->query("SELECT COUNT(*) AS n FROM users u {$joinP} WHERE {$real}")->fetch()['n'],
         'activeProfiles' => (int)db()->query("SELECT COUNT(*) AS n FROM users u {$joinP} WHERE {$real} AND {$finished} AND p.visibility <> 'private'")->fetch()['n'],
         'messagesToday' => (int)db()->query('SELECT COUNT(*) AS n FROM messages WHERE created_at > DATE_SUB(UTC_TIMESTAMP(), INTERVAL 1 DAY)')->fetch()['n'],

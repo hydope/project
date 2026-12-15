@@ -8,7 +8,8 @@ import VerifiedBadge from './VerifiedBadge';
 import { useAuthedImage } from '../lib/api/useAuthedImage';
 import { apiUrl } from '../lib/api/transport';
 import { computeCompatibility, getMyProfile } from '../lib/compatibility';
-import { formatCity, formatCountry, formatDateShort, isStaleActivity, SHOW_LAST_SEEN, photoObjectPosition } from '../lib/format';
+import { formatCity, formatCountry, formatDateShort, isStaleActivity, SHOW_LAST_SEEN, photoObjectPosition, slugifyLocation } from '../lib/format';
+import { enumLabel } from '../lib/onboardingData';
 import { useAuth } from '../lib/auth/AuthContext';
 import LoginGate from './LoginGate';
 import SampleProfileBadge from './SampleProfileBadge';
@@ -360,7 +361,7 @@ export default function ProfileCard({ profile, className = '' }) {
               <span className="truncate">
                 {profile.city ? (
                   <Link
-                    to={`/city/${profile.city.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')}`}
+                    to={`/city/${slugifyLocation(profile.city)}`}
                     className="relative z-10 underline decoration-dotted underline-offset-2 font-semibold px-1 py-1 -mx-1"
                     style={{ color: 'var(--color-primary)' }}
                     onClick={(e) => e.stopPropagation()}
@@ -371,7 +372,7 @@ export default function ProfileCard({ profile, className = '' }) {
                 {profile.city && profile.country ? <span style={{ color: 'var(--color-ink-tertiary)' }}>{' · '}</span> : null}
                 {profile.country ? (
                   <Link
-                    to={`/country/${profile.country.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')}`}
+                    to={`/country/${slugifyLocation(profile.country)}`}
                     className="relative z-10 underline decoration-dotted underline-offset-2 px-1 py-1 -mx-1"
                     style={{ color: 'var(--color-ink-secondary)' }}
                     onClick={(e) => e.stopPropagation()}
@@ -402,8 +403,13 @@ export default function ProfileCard({ profile, className = '' }) {
               {about && (
                 <p className="text-xs leading-relaxed line-clamp-2" style={{ color: 'var(--color-ink-secondary)' }}>{about}</p>
               )}
+              {/* Badge row is a flex wrap with a real gap: bare inline
+                  spans merged into one word ("practicingWali") whenever
+                  two badges sat side by side. */}
+              {(profile.religiosity || profile.managementMode === 'guardian' || profile.isMatchmaker === true || profile.openToIntroductions === true) && (
+              <span className="flex flex-wrap gap-1.5">
               {profile.religiosity && (
-                <span className="badge-primary text-[10px] px-2 py-0.5 rounded-full font-semibold" style={{ background: 'var(--color-primary-subtle)', color: 'var(--color-primary)' }}>{profile.religiosity}</span>
+                <span className="badge-primary text-[10px] px-2 py-0.5 rounded-full font-semibold" style={{ background: 'var(--color-primary-subtle)', color: 'var(--color-primary)' }}>{enumLabel(profile.religiosity)}</span>
               )}
               {/* Guardian-managed (2026-11-09): the same wording as the
                   detail page, so a browser can tell at a glance who manages
@@ -424,6 +430,8 @@ export default function ProfileCard({ profile, className = '' }) {
                   A consent badge — shown only when the API flag is on. */}
               {profile.openToIntroductions === true && (
                 <span className="text-[10px] px-2 py-0.5 rounded-full font-semibold" style={{ background: 'var(--color-primary-subtle)', color: 'var(--color-primary)' }} title="This member welcomes a first interest from new members">Open to introductions</span>
+              )}
+              </span>
               )}
             </>
           )}

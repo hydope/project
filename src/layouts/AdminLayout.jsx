@@ -13,7 +13,7 @@ const ADMIN_LINKS = [
   { path: '/admin/queue', label: 'Moderation Queue', icon: ShieldAlert },
   { path: '/admin/verify-accounts', label: 'Verify Accounts', icon: UserCheck },
   { path: '/admin/members', label: 'Members', icon: Users },
-  { path: '/admin/deleted-profiles', label: 'Deleted profiles', icon: UserX },
+  { path: '/admin/deleted-profiles', label: 'Deleted Profiles', icon: UserX },
   { path: '/admin/leads', label: 'Guest Leads', icon: MailPlus },
   { path: '/admin/members', to: '/admin/members?seeded=1', label: 'Seed Members', icon: Sprout, seeded: true },
   { path: '/admin/matchmaker', label: 'Matchmaker Queue', icon: HeartHandshake },
@@ -101,7 +101,7 @@ export default function AdminLayout({ children }) {
     <>
       <Seo />
     <div className="min-h-screen flex" style={cssVars}>
-      <aside className="w-60 flex-shrink-0 hidden md:flex flex-col" style={{ background: t.sidebar, borderRight: `1px solid ${t.border}` }}>
+      <aside className="w-60 flex-shrink-0 hidden md:flex flex-col sticky top-0 h-screen self-start" style={{ background: t.sidebar, borderRight: `1px solid ${t.border}` }}>
         <div className="px-5 py-5" style={{ borderBottom: `1px solid ${t.border}` }}>
           <p className="text-[10px] font-bold tracking-[0.2em]" style={{ color: t.danger }}>ADMIN CONSOLE</p>
           <p className="text-lg font-bold mt-1" style={{ color: t.fg }}>Shia Rishta</p>

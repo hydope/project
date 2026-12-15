@@ -35,6 +35,33 @@ export function formatCountry(raw) {
     .join(' ');
 }
 
+// Location slug with diacritic transliteration (2026-12-14 P1): the old
+// inline slugify dropped every non-[a-z0-9] run, so "Malmö" became
+// "malm" and "Zürich" became "z-rich". NFD decomposition strips the
+// combining marks (ö -> o, ü -> u, ã -> a); the few letters NFD cannot
+// decompose (ß, æ, ø, đ, ł, þ) are mapped by hand. Must stay identical
+// to slugifyLocation() in php-api/lib/db.php and scripts/prerender-routes.mjs.
+const SLUG_CHAR_MAP = { 'ß': 'ss', 'æ': 'ae', 'œ': 'oe', 'ø': 'o', 'đ': 'd', 'ł': 'l', 'þ': 'th', 'ð': 'd' };
+export function slugifyLocation(raw) {
+  return String(raw || '')
+    .toLowerCase()
+    .replace(/[ßæœøđłþð]/g, (ch) => SLUG_CHAR_MAP[ch])
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+// Slugs minted by the old non-transliterating slugify, kept working:
+// CityPage redirects them to the canonical slug, and the API resolver
+// accepts them as lookup aliases. Only unambiguous, known places.
+export const LEGACY_LOCATION_SLUGS = {
+  malm: 'malmo',
+  'z-rich': 'zurich',
+  's-o-paulo': 'sao-paulo',
+  'i-zmir': 'izmir',
+};
+
 export function formatCity(raw) {
   return String(raw || '').trim();
 }
