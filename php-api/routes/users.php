@@ -191,7 +191,7 @@ function userCompleteness(): void
     $u = $uRow->fetch();
     if (!$u) { json(['error' => 'User not found'], 404); }
 
-    $pRow = db()->prepare('SELECT city, country, bio, about_family, photo_url, education_field, education_institution, employer, residency_status, build, hobbies, convert_status, pref_age_min, pref_age_max, pref_height_min_cm, pref_height_max_cm, pref_education, pref_location, pref_must_haves FROM profiles WHERE user_id = ? LIMIT 1');
+    $pRow = db()->prepare('SELECT visibility, is_verified, verified_kind, city, country, bio, about_family, photo_url, education_field, education_institution, employer, residency_status, build, hobbies, convert_status, pref_age_min, pref_age_max, pref_height_min_cm, pref_height_max_cm, pref_education, pref_location, pref_must_haves FROM profiles WHERE user_id = ? LIMIT 1');
     $pRow->execute([$uid]);
     $p = $pRow->fetch() ?: [];
 
@@ -236,6 +236,27 @@ function userCompleteness(): void
     elseif (in_array('depth', $missing, true)) $next = 'depth';
     elseif (in_array('preferences', $missing, true)) $next = 'preferences';
 
+    $labels = [
+        'email' => 'Verify your email',
+        'location' => 'Add city and country',
+        'bio' => 'Write a short bio',
+        'photo' => 'Add a photo (you control who sees it)',
+        'depth' => 'Add education, work and interests',
+        'preferences' => 'Say what you are looking for',
+    ];
+    $checklist = [];
+    foreach ($labels as $key => $label) {
+        $checklist[] = ['key' => $key, 'label' => $label, 'done' => !in_array($key, $missing, true)];
+    }
+    // Visible status (2026-12-14): one honest answer. Browse shows finished
+    // non-private profiles; email verification unlocks messaging/publishing.
+    $visibility = (string)($p['visibility'] ?? 'members');
+    $visible = $visibility !== 'private' && !in_array('location', $missing, true) && !in_array('bio', $missing, true);
+    $visibleReason = $visible
+        ? 'Your profile is visible in browse.'
+        : ($visibility === 'private'
+            ? 'Your profile is private — only you can see it. Change it in Settings → Privacy.'
+            : 'Your profile is not in browse yet — add your location and a short bio to be seen.');
     json([
         'ok' => true,
         'percent' => $pct,
@@ -243,6 +264,15 @@ function userCompleteness(): void
         'emailVerified' => (bool)(int)$u['email_verified'],
         'missing' => $missing,
         'nextStep' => $next,
+        'checklist' => $checklist,
+        'visible' => $visible,
+        'visibleReason' => $visibleReason,
+        'trust' => [
+            'email' => (bool)(int)$u['email_verified'],
+            'photo' => !empty($p['photo_url']),
+            'verifiedKind' => (string)($p['verified_kind'] ?? 'none'),
+            'isVerified' => !empty($p['is_verified']),
+        ],
     ]);
 }
 

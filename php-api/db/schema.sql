@@ -157,6 +157,8 @@ CREATE TABLE IF NOT EXISTS profiles (
   -- put forward until they choose it. Also added by
   -- migrateAddOpenToIntrosColumn() (marker digest).
   open_to_intros     TINYINT(1)   NOT NULL DEFAULT 0,
+  -- Marja opt-in display/filter (2026-12-14): default hidden, as promised.
+  marja_visible      TINYINT(1)   NOT NULL DEFAULT 0,
   income_range       VARCHAR(80)  DEFAULT NULL,
   income_currency    VARCHAR(10)  DEFAULT NULL,
   marital_status     VARCHAR(60)  DEFAULT NULL,

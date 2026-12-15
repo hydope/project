@@ -14,7 +14,7 @@ import { motion, AnimatePresence } from '../lib/motion';
 import { cmToFeetInches, heightPartsToCm } from '../lib/height';
 import { photoObjectPosition } from '../lib/format';
 import HeightChooser from '../components/HeightChooser';
-import { COUNTRIES } from '../lib/onboardingData';
+import { COUNTRIES, MARJA_OPTIONS } from '../lib/onboardingData';
 import {
   Search, SlidersHorizontal, LayoutGrid, Heart, AlertCircle, Shield, Bookmark, Users, X, User
 } from 'lucide-react';
@@ -36,7 +36,7 @@ const SORTS = [
 
 const DEFAULT_FILTERS = {
   search: '', gender: '', minAge: '', maxAge: '', country: '',
-  sect: 'Any sect', religiosity: 'Any level', education: 'Any education',
+  sect: 'Any sect', marja: 'Any marja', religiosity: 'Any level', education: 'Any education',
   syedStatus: 'Any', modesty: 'Any', photo: 'any', verifiedOnly: false, sort: 'match',
   // Height is picked with the chooser (2026-11-14) and derived to cm for
   // the server; citizenship is a multi-select of values actually present.
@@ -49,7 +49,7 @@ const DEFAULT_FILTERS = {
 
 // Placeholder sentinels must be stripped before hitting the API, otherwise the
 // server would filter for the literal string "Any sect" and return nothing.
-const sentinels = new Set(['Any sect', 'Any level', 'Any education', 'Any', 'any', '']);
+const sentinels = new Set(['Any sect', 'Any marja', 'Any level', 'Any education', 'Any', 'any', '']);
 const clean = (v) => (v === undefined || sentinels.has(String(v)) ? undefined : String(v));
 
 // Filter params that can arrive in the URL (hero search / shared links).
@@ -450,6 +450,7 @@ export function BrowseProfiles() {
     maxAge: clean(filters.maxAge),
     country: clean(filters.country),
     sect: clean(filters.sect),
+    marja: clean(filters.marja),
     religiosity: clean(filters.religiosity),
     education: clean(filters.education),
     syedStatus: clean(filters.syedStatus),
@@ -591,7 +592,7 @@ export function BrowseProfiles() {
   // The badge count alone never said WHICH filters were on — name them for
   // the tooltip and screen readers.
   const activeFilterNames = activeFilterEntries.map(([k, v]) => {
-    const labels = { gender: 'Looking for', minAge: 'Min age', maxAge: 'Max age', country: 'Country', sect: 'Sect', religiosity: 'Religiosity', education: 'Education', syedStatus: 'Syed status', modesty: 'Modesty', photo: 'Photo', verifiedOnly: 'Verified only', sort: 'Sort', search: 'Search', minHeightParts: 'Min height', maxHeightParts: 'Max height', citizenship: 'Citizenship', incomeRange: 'Income', hobbies: 'Hobbies', language: 'Language', residencyStatus: 'Residency', maritalStatus: 'Marital status', convertStatus: 'Muslim background' };
+    const labels = { gender: 'Looking for', minAge: 'Min age', maxAge: 'Max age', country: 'Country', sect: 'Sect', marja: "Marja'", religiosity: 'Religiosity', education: 'Education', syedStatus: 'Syed status', modesty: 'Modesty', photo: 'Photo', verifiedOnly: 'Verified only', sort: 'Sort', search: 'Search', minHeightParts: 'Min height', maxHeightParts: 'Max height', citizenship: 'Citizenship', incomeRange: 'Income', hobbies: 'Hobbies', language: 'Language', residencyStatus: 'Residency', maritalStatus: 'Marital status', convertStatus: 'Muslim background' };
     return `${labels[k] || k}: ${v === true ? 'on' : Array.isArray(v) ? v.join(', ') : (k === 'minHeightParts' || k === 'maxHeightParts') ? (cmToFeetInches(heightPartsToCm(v)) || '') : v}`;
   }).join(', ');
   // The Recently Active rail belongs to the untouched default view. The one
@@ -736,6 +737,13 @@ export function BrowseProfiles() {
                     <label className="block mb-1.5 text-xs font-medium" style={{ color: 'var(--color-ink-secondary)' }}>Sect</label>
                     <select value={filters.sect} onChange={e => setFilter('sect', e.target.value)} className="input" style={{ background: 'var(--color-surface)' }}>
                       {SECT_FILTERS.map(s => <option key={s} value={s}>{s}</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block mb-1.5 text-xs font-medium" style={{ color: 'var(--color-ink-secondary)' }}>Marja' (members who chose to show it)</label>
+                    <select value={filters.marja} onChange={e => setFilter('marja', e.target.value)} className="input" style={{ background: 'var(--color-surface)' }}>
+                      <option value="Any marja">Any marja</option>
+                      {MARJA_OPTIONS.filter(m => m !== 'Prefer not to say').map(m => <option key={m} value={m}>{m}</option>)}
                     </select>
                   </div>
                   <div>

@@ -1087,7 +1087,7 @@ function profilesList(): void
     if ($searchable($sect, 'sect')) { $where[] = 'p.sect = ?'; $params[] = $sect; }
     if ($searchable($religiosity, 'level')) { $where[] = 'p.religiosity = ?'; $params[] = $religiosity; }
     if ($searchable($education, 'education')) { $where[] = 'p.education_level = ?'; $params[] = $education; }
-    if ($searchable($marja, 'marja')) { $where[] = 'p.marja = ?'; $params[] = $marja; }
+    if ($searchable($marja, 'marja')) { $where[] = 'p.marja = ? AND p.marja_visible = 1'; $params[] = $marja; }
     if ($searchable($syedStatus, 'syed')) { $where[] = 'p.syed_status = ?'; $params[] = $syedStatus; }
     if ($modesty !== null && $modesty !== '' && $modesty !== 'Any') { $where[] = 'p.modesty = ?'; $params[] = $modesty; }
     // Slug-matched country filter — same rule as the city filter below
@@ -2181,7 +2181,7 @@ function profileUpdate(): void
         // localStorage and only the bio reached the API.
         'contactPhone', 'blockUnverified', 'allowFamilyView',
         // First Connections opt-in (2026-11-11): the Settings toggle.
-        'openToIntroductions',
+        'openToIntroductions', 'marjaVisible',
         // Photo focal point (2026-11-29): validated + normalized above.
         'photoFocusX', 'photoFocusY'];
 
@@ -2215,10 +2215,11 @@ function profileUpdate(): void
         'pref_must_haves'       => 'prefMustHaves',
         // First Connections (2026-11-11): snake_case spelling of the toggle.
         'open_to_intros'        => 'openToIntroductions',
+        'marja_visible'         => 'marjaVisible',
     ];
     // Privacy toggles arrive as JSON booleans; the columns are TINYINT.
     // Normalize here so a string "false" can never store as truthy.
-    foreach (['blockUnverified', 'allowFamilyView', 'openToIntroductions'] as $toggle) {
+    foreach (['blockUnverified', 'allowFamilyView', 'openToIntroductions', 'marjaVisible'] as $toggle) {
         if (array_key_exists($toggle, $b)) {
             $b[$toggle] = !empty($b[$toggle]) && $b[$toggle] !== 'false' && $b[$toggle] !== '0' ? 1 : 0;
         }
@@ -2258,6 +2259,7 @@ function profileUpdate(): void
             'blockUnverified' => 'block_unverified',
             'allowFamilyView' => 'allow_family_view',
             'openToIntroductions' => 'open_to_intros',
+            'marjaVisible' => 'marja_visible',
             // Profile depth (2026-11-10).
             'educationField' => 'education_field',
             'educationInstitution' => 'education_institution',

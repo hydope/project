@@ -629,6 +629,7 @@ export default function Profile() {
                   { label: 'Religiosity', value: profile.religiosity },
                   { label: 'Prayer', value: profile.prayer },
                   { label: 'Sect', value: profile.sect },
+                  { label: "Marja'", value: profile.marja },
                   { label: 'Lifestyle', value: profile.halalLifestyle },
                   { label: 'Education', value: profile.educationLevel },
                   { label: 'Ethnicity', value: profile.subEthnicity ? `${profile.ethnicity} / ${profile.subEthnicity}` : profile.ethnicity },

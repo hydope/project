@@ -422,6 +422,34 @@ export default function Dashboard() {
             </div>
           </div>
         )}
+        {recoveryStatus && Array.isArray(recoveryStatus.checklist) && (
+          <div className="card p-4 sm:p-5 mb-6">
+            <p className="text-sm font-semibold" style={{ color: 'var(--color-ink)' }}>
+              {recoveryStatus.visible ? '✓ Visible in browse' : 'Not visible in browse yet'}
+            </p>
+            <p className="text-sm mt-1" style={{ color: 'var(--color-ink-secondary)' }}>{recoveryStatus.visibleReason}</p>
+            <ul className="mt-3 grid sm:grid-cols-2 gap-x-6 gap-y-1.5">
+              {recoveryStatus.checklist.map(item => (
+                <li key={item.key} className="text-sm flex items-center gap-2" style={{ color: item.done ? 'var(--color-ink-secondary)' : 'var(--color-ink)' }}>
+                  <span aria-hidden="true">{item.done ? '✓' : '○'}</span>{item.label}
+                </li>
+              ))}
+            </ul>
+            {recoveryStatus.trust && (
+              <div className="mt-4 pt-3 border-t border-line/10">
+                <p className="text-sm font-semibold" style={{ color: 'var(--color-ink)' }}>Trust ladder</p>
+                <p className="text-sm mt-1" style={{ color: 'var(--color-ink-secondary)' }}>
+                  {recoveryStatus.trust.email ? '✓' : '○'} Email verified · {recoveryStatus.trust.photo ? '✓' : '○'} Photo added · {recoveryStatus.trust.isVerified ? '✓' : '○'} ID / selfie verified
+                </p>
+                {!recoveryStatus.trust.isVerified && (
+                  <p className="text-sm mt-2" style={{ color: 'var(--color-ink-secondary)' }}>
+                    Families trust verified profiles first. <Link to="/settings?tab=privacy" className="font-semibold underline">Get verified in Settings → Privacy &amp; Safety</Link> — your documents are never shown to members.
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+        )}
         <div className="mb-8">
           <h1 className="text-2xl sm:text-3xl font-bold" style={{ color: 'var(--color-ink)' }}>
             Welcome back, {user?.displayName || 'there'}

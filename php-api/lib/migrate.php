@@ -89,6 +89,7 @@ function migrateSchema(): void
     migrateAddSocialReliability();
     migrateAddPhotoFocusColumns();
     migrateAddSignupAttributionColumns();
+    migrateAddMarjaVisibleColumn();
 
     // Cheap "already migrated" probe. Must check a LATE table too: probing only
     // users.* would skip migration forever after a partial run (a lesson learned
@@ -1906,6 +1907,19 @@ function migrateAddPageviewAttributionColumns(): void
         }
     } catch (Throwable $e) {
         error_log('[api] migration (pageview attribution) issue: ' . substr($e->getMessage(), 0, 120));
+    }
+}
+
+/** Marja opt-in column (2026-12-14). Declared in schema.sql. */
+function migrateAddMarjaVisibleColumn(): void
+{
+    try {
+        $cols = db()->query("SHOW COLUMNS FROM profiles LIKE 'marja_visible'")->fetchAll();
+        if (!$cols) {
+            db()->exec("ALTER TABLE profiles ADD COLUMN marja_visible TINYINT(1) NOT NULL DEFAULT 0 AFTER open_to_intros");
+        }
+    } catch (Throwable $e) {
+        error_log('[api] migration (marja_visible) issue: ' . substr($e->getMessage(), 0, 120));
     }
 }
 

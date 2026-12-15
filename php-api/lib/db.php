@@ -637,7 +637,8 @@ function visibleProfile(array $row, ?array $viewer): ?array
             // another viewer — not even as null — so it cannot be read from
             // the payload. The owner still receives their own (their biodata
             // document and edit form need it); admin reads it directly.
-            ...($isOwner ? ['marja' => $row['marja'] ?? null] : []),
+            ...(($isOwner || !empty($row['marja_visible'])) ? ['marja' => $row['marja'] ?? null] : []),
+            'marjaVisible' => !empty($row['marja_visible']),
             'syedStatus' => $row['syed_status'] ?? null,
             'prayer' => $row['prayer'] ?? null,
             'modesty' => $row['modesty'] ?? null,
@@ -772,7 +773,8 @@ function visibleProfile(array $row, ?array $viewer): ?array
             // receives it — not even as null.
             'religiosity' => $row['religiosity'] ?? null,
             'educationLevel' => $row['education_level'] ?? null,
-            ...($isOwner ? ['marja' => $row['marja'] ?? null] : []),
+            ...(($isOwner || !empty($row['marja_visible'])) ? ['marja' => $row['marja'] ?? null] : []),
+            'marjaVisible' => !empty($row['marja_visible']),
             'syedStatus' => $row['syed_status'] ?? null,
             'prayer' => $row['prayer'] ?? null,
             'modesty' => $row['modesty'] ?? null,
