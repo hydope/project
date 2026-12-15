@@ -225,18 +225,42 @@ function recordDeletionFeedback(PDO $pdo, string $uid, array $body): void
 // Issues a hashed email-verification token (72h expiry). Used by the auth
 // routes and the recovery-email cron. Tokens are stored hashed — a DB leak
 // must not yield usable verify links.
-function issueVerificationToken(string $userId): string
+//
+// Prior tokens stay valid until their own expiry (2026-12-14): this used
+// to upsert one row per user, so every recovery-reminder stage silently
+// killed the verify link in the previous email — a member tapping the
+// older message got "expired or already used". The raw token cannot be
+// re-sent (only its hash is stored), so keeping prior rows is the only
+// way earlier links keep working. Pass $invalidatePrior only when the
+// address itself changed: links mailed to the old address must die.
+function issueVerificationToken(string $userId, bool $invalidatePrior = false): string
 {
     $token = bin2hex(random_bytes(32));
     // Prune long-expired rows so kept (idempotent re-tap) tokens don't linger.
     db()->prepare('DELETE FROM email_verifications WHERE expires_at < UTC_TIMESTAMP()')->execute();
-    db()->prepare(
-        'INSERT INTO email_verifications (user_id, token_hash, expires_at)
-         VALUES (?, ?, DATE_ADD(UTC_TIMESTAMP(), INTERVAL 72 HOUR))
-         ON DUPLICATE KEY UPDATE token_hash = VALUES(token_hash),
-                                 expires_at = VALUES(expires_at),
-                                 created_at = UTC_TIMESTAMP()'
-    )->execute([$userId, sha256Hex($token)]);
+    if ($invalidatePrior) {
+        db()->prepare('DELETE FROM email_verifications WHERE user_id = ?')->execute([$userId]);
+    }
+    try {
+        db()->prepare(
+            'INSERT INTO email_verifications (user_id, token_hash, expires_at)
+             VALUES (?, ?, DATE_ADD(UTC_TIMESTAMP(), INTERVAL 72 HOUR))'
+        )->execute([$userId, sha256Hex($token)]);
+    } catch (PDOException $e) {
+        // Pre-migration schema (user_id still the PRIMARY KEY, e.g. the
+        // recovery cron running before any API request applied the
+        // multi-token migration): fall back to the old replace-in-place
+        // upsert so issuing never hard-fails. Once migrated, the plain
+        // INSERT above always succeeds and this branch is dead.
+        if ((int)($e->errorInfo[1] ?? 0) !== 1062) throw $e;
+        db()->prepare(
+            'INSERT INTO email_verifications (user_id, token_hash, expires_at)
+             VALUES (?, ?, DATE_ADD(UTC_TIMESTAMP(), INTERVAL 72 HOUR))
+             ON DUPLICATE KEY UPDATE token_hash = VALUES(token_hash),
+                                     expires_at = VALUES(expires_at),
+                                     created_at = UTC_TIMESTAMP()'
+        )->execute([$userId, sha256Hex($token)]);
+    }
     return $token;
 }
 

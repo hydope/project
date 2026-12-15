@@ -153,7 +153,8 @@ function userUpdateMe(): void
 
     $verifyUrl = null;
     if ($emailChanged) {
-        $verifyToken = issueVerificationToken($uid);
+        // Address changed: links mailed to the old address must die.
+        $verifyToken = issueVerificationToken($uid, true);
         $verifyUrl = 'https://shiarishta.com/verify/' . $verifyToken;
         if (mailEnabled()) {
             mailSend([

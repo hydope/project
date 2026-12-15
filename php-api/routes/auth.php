@@ -264,8 +264,9 @@ function authVerifyRequest(): void
 // could never be fixed, so the account was permanently unverifiable —
 // resending to a wrong address forever). Narrow scope on purpose: only
 // unverified accounts. A verified member changing email is a different flow
-// (re-verification of an established identity). The old verification link
-// dies automatically — issueVerificationToken upserts one live token per user.
+// (re-verification of an established identity). Links mailed to the old
+// address must die, so this issue passes $invalidatePrior (prior tokens
+// otherwise stay valid until expiry — see issueVerificationToken).
 function authChangeEmail(): void
 {
     $user = requireAuthUser();
@@ -292,7 +293,7 @@ function authChangeEmail(): void
         je('An account with this email already exists.', 409);
     }
     db()->prepare('UPDATE users SET email = ?, email_verified = 0 WHERE id = ?')->execute([$email, $user['uid']]);
-    $token = issueVerificationToken((string)$user['uid']);
+    $token = issueVerificationToken((string)$user['uid'], true);
     $verifyUrl = 'https://shiarishta.com/verify/' . $token;
     if (mailEnabled()) {
         mailSend([

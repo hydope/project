@@ -904,7 +904,7 @@ function profilesFilterOptions(): void
     // belong in the options.
     try {
         $rows = db()->query(
-            "SELECT p.citizenships, p.income_range, p.height_cm, p.residency_status, p.marital_status, p.convert_status, p.hobbies, p.languages FROM profiles p
+            "SELECT p.country, p.citizenships, p.income_range, p.height_cm, p.residency_status, p.marital_status, p.convert_status, p.hobbies, p.languages FROM profiles p
                LEFT JOIN users u ON u.id = p.user_id
               WHERE (p.is_blocked = 0 OR (p.blocked_until IS NOT NULL AND p.blocked_until <= NOW()))
                 AND (p.is_matchmaker = 1 OR (u.id IS NOT NULL AND u.is_admin = 0 AND u.is_test = 0 AND u.email NOT LIKE 'seeded-%@shiarishta.com'))
@@ -912,7 +912,7 @@ function profilesFilterOptions(): void
                 AND NOT (TRIM(COALESCE(p.city, '')) = '' AND TRIM(COALESCE(p.country, '')) = '' AND TRIM(COALESCE(p.bio, '')) = '' AND TRIM(COALESCE(p.about_family, '')) = '')"
         )->fetchAll();
     } catch (Throwable $e) {
-        json(['citizenships' => [], 'incomeRanges' => [], 'heightRange' => ['min' => null, 'max' => null], 'residencyStatuses' => [], 'maritalStatuses' => [], 'convertStatuses' => [], 'hobbies' => [], 'languages' => []]);
+        json(['citizenships' => [], 'incomeRanges' => [], 'heightRange' => ['min' => null, 'max' => null], 'residencyStatuses' => [], 'maritalStatuses' => [], 'convertStatuses' => [], 'hobbies' => [], 'languages' => [], 'countries' => []]);
     }
     $cit = [];
     $inc = [];
@@ -921,6 +921,7 @@ function profilesFilterOptions(): void
     $con = [];
     $hob = [];
     $lang = [];
+    $cty = [];
     $minH = null;
     $maxH = null;
     foreach ($rows as $r) {
@@ -928,6 +929,8 @@ function profilesFilterOptions(): void
             $tok = trim($tok);
             if ($tok !== '') $cit[$tok] = ($cit[$tok] ?? 0) + 1;
         }
+        $co = trim((string)($r['country'] ?? ''));
+        if ($co !== '') $cty[$co] = ($cty[$co] ?? 0) + 1;
         $ir = trim((string)($r['income_range'] ?? ''));
         if ($ir !== '' && $ir !== 'Prefer not to say') $inc[$ir] = ($inc[$ir] ?? 0) + 1;
         $rs = trim((string)($r['residency_status'] ?? ''));
@@ -957,6 +960,7 @@ function profilesFilterOptions(): void
     arsort($con);
     arsort($hob);
     arsort($lang);
+    ksort($cty);
     $payload = [
         'citizenships' => array_keys($cit),
         'incomeRanges' => array_keys($inc),
@@ -966,13 +970,16 @@ function profilesFilterOptions(): void
         'convertStatuses' => array_keys($con),
         'hobbies' => array_keys($hob),
         'languages' => array_keys($lang),
+        'countries' => array_keys($cty),
     ];
     if ($guestCache !== null) guestBrowseCacheStore($guestCache, $payload);
     json($payload);
 }
 
 // Recently Active rail (2026-11-23, Syed's order): real members only —
-// never seeded, never test — ordered by last activity. The listing-order
+// never seeded, never test, never admin (2026-12-14: the admin profile
+// is not a member to discover here; browse/search/direct are unchanged)
+// — ordered by last activity. The listing-order
 // setting deliberately does NOT apply here, and private profiles are
 // excluded in SQL: the rail is a discovery surface, not a matches view.
 // Payloads still pass through visibleProfile(), so blocks, the
@@ -985,6 +992,7 @@ function recentlyActive(): void
     $where = [
         '(p.is_blocked = 0 OR (p.blocked_until IS NOT NULL AND p.blocked_until <= NOW()))',
         'p.user_id NOT IN (SELECT id FROM users WHERE is_test = 1)',
+        'p.user_id NOT IN (SELECT id FROM users WHERE is_admin = 1)',
         'COALESCE(p.is_seeded, 0) = 0',
         "COALESCE(p.visibility, 'members') <> 'private'",
     ];

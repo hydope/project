@@ -14,6 +14,7 @@ import { motion, AnimatePresence } from '../lib/motion';
 import { cmToFeetInches, heightPartsToCm } from '../lib/height';
 import { photoObjectPosition } from '../lib/format';
 import HeightChooser from '../components/HeightChooser';
+import { COUNTRIES } from '../lib/onboardingData';
 import {
   Search, SlidersHorizontal, LayoutGrid, Heart, AlertCircle, Shield, Bookmark, Users, X, User
 } from 'lucide-react';
@@ -50,6 +51,50 @@ const DEFAULT_FILTERS = {
 // server would filter for the literal string "Any sect" and return nothing.
 const sentinels = new Set(['Any sect', 'Any level', 'Any education', 'Any', 'any', '']);
 const clean = (v) => (v === undefined || sentinels.has(String(v)) ? undefined : String(v));
+
+// Filter params that can arrive in the URL (hero search / shared links).
+// `view` is deliberately not one of them: it is display state, so clearing
+// filters or switching view must never silently drop the other.
+const URL_FILTER_KEYS = ['gender', 'country', 'sect', 'search', 'minAge', 'maxAge'];
+
+// Initial filters from the URL (conversion batch, 2026-11-29): the hero
+// search on the homepage and landing pages links here as
+// /profiles/?gender=…&country=…&minAge=…&maxAge=…&sect=…&search=… so a
+// guest lands on their search already run. Values are validated against
+// the same lists the filter UI offers; anything unrecognised is dropped
+// rather than sent to the API as a filter that matches nothing. Gender
+// is normalised to the drawer's lowercase values — the hero sends
+// Male/Female, and storing that verbatim left the "Looking for" select
+// showing "Any" while the API filtered by gender.
+function filtersFromSearchParams(searchParams) {
+  // Fresh nested defaults every call: DEFAULT_FILTERS' arrays/objects must
+  // never be shared into state, or a chip toggle could mutate the default.
+  const init = {
+    ...DEFAULT_FILTERS,
+    minHeightParts: { feet: '', inches: '' }, maxHeightParts: { feet: '', inches: '' },
+    citizenship: [], hobbies: [], language: [],
+  };
+  const g = (searchParams.get('gender') || '').toLowerCase();
+  if (g === 'male' || g === 'female') init.gender = g;
+  const c = searchParams.get('country');
+  if (c && c.length <= 60) init.country = c;
+  const s = searchParams.get('sect');
+  if (s && SECT_FILTERS.includes(s)) init.sect = s;
+  const q = searchParams.get('search');
+  if (q && q.length <= 80) init.search = q;
+  const ageParam = (v) => {
+    const n = parseInt(v, 10);
+    return Number.isFinite(n) && n >= 18 && n <= 99 ? String(n) : '';
+  };
+  const mn = ageParam(searchParams.get('minAge'));
+  if (mn) init.minAge = mn;
+  const mx = ageParam(searchParams.get('maxAge'));
+  if (mx) init.maxAge = mx;
+  if (init.minAge && init.maxAge && Number(init.minAge) > Number(init.maxAge)) {
+    const t = init.minAge; init.minAge = init.maxAge; init.maxAge = t;
+  }
+  return init;
+}
 
 const FAVOURITES_KEY = 'sr.favourites.v1';
 
@@ -172,7 +217,7 @@ export function Favourites() {
                   onClick={() => remove(p.id)}
                   className="btn btn-secondary"
                   aria-label={`Remove ${p.displayName} from saved profiles`}
-                  style={{ position: 'absolute', top: 8, right: 8, minWidth: 32, minHeight: 32, padding: '0 10px', fontSize: 11 }}
+                  style={{ position: 'absolute', top: 8, right: 8, zIndex: 2, minWidth: 32, minHeight: 32, padding: '0 10px', fontSize: 11 }}
                 >
                   Remove
                 </button>
@@ -291,36 +336,7 @@ export function BrowseProfiles() {
   // found" was the page size, not the roster.
   const [serverTotal, setServerTotal] = useState(null);
   const [loadingMore, setLoadingMore] = useState(false);
-  // Initial filters can arrive in the URL (conversion batch, 2026-11-29):
-  // the hero search on the homepage and landing pages links here as
-  // /profiles/?gender=…&country=…&minAge=…&maxAge=…&sect=…&search=… so a
-  // guest lands on their search already run. Values are validated
-  // against the same lists the filter UI offers; anything unrecognised
-  // is dropped rather than sent to the API as a filter that matches
-  // nothing.
-  const [filters, setFilters] = useState(() => {
-    const init = { ...DEFAULT_FILTERS };
-    const g = searchParams.get('gender');
-    if (g === 'Male' || g === 'Female') init.gender = g;
-    const c = searchParams.get('country');
-    if (c && c.length <= 60) init.country = c;
-    const s = searchParams.get('sect');
-    if (s && SECT_FILTERS.includes(s)) init.sect = s;
-    const q = searchParams.get('search');
-    if (q && q.length <= 80) init.search = q;
-    const ageParam = (v) => {
-      const n = parseInt(v, 10);
-      return Number.isFinite(n) && n >= 18 && n <= 99 ? String(n) : '';
-    };
-    const mn = ageParam(searchParams.get('minAge'));
-    if (mn) init.minAge = mn;
-    const mx = ageParam(searchParams.get('maxAge'));
-    if (mx) init.maxAge = mx;
-    if (init.minAge && init.maxAge && Number(init.minAge) > Number(init.maxAge)) {
-      const t = init.minAge; init.minAge = init.maxAge; init.maxAge = t;
-    }
-    return init;
-  });
+  const [filters, setFilters] = useState(() => filtersFromSearchParams(searchParams));
   // The gender the page was opened with (URL or nothing). The
   // auto-gender effect below must never override a search the visitor
   // explicitly arrived with.
@@ -354,10 +370,12 @@ export function BrowseProfiles() {
     let cancelled = false;
     api.getProfile('me')
       .then(me => {
-        if (cancelled || !me?.seekingGender) return;
-        // Runs once on mount while the gender slot is still free (no URL
-        // search, no manual choice yet) — no need to read previous state.
-        setFilters(prev => (prev.gender ? prev : { ...prev, gender: me.seekingGender }));
+        // Normalise like the URL path: the drawer/API speak male/female,
+        // whatever case the profile payload carries.
+        const seeking = String(me?.seekingGender || '').toLowerCase();
+        if (cancelled || initialGenderRef.current) return;
+        if (seeking !== 'male' && seeking !== 'female') return;
+        setFilters(prev => (prev.gender ? prev : { ...prev, gender: seeking }));
         setAutoGender(true);
       })
       .catch(() => { /* browse works without it */ });
@@ -366,12 +384,53 @@ export function BrowseProfiles() {
 
   const view = searchParams.get('view') === 'curated' ? 'curated' : 'grid';
 
-  const setView = (v) => setSearchParams(v === 'curated' ? { view: 'curated' } : {}, { replace: true });
+  // Keep state and URL in agreement when the URL filter params change
+  // underneath us (back/forward, a fresh hero-search link to this same
+  // route). Drawer edits never write the URL, so they cannot trip this;
+  // view switches preserve the params, so they cannot either. The
+  // signature guard makes the mount run and param-preserving updates
+  // no-ops instead of resetting filters the member just chose.
+  const urlFilterSignature = URL_FILTER_KEYS.map(k => `${k}=${searchParams.get(k) ?? ''}`).join('&');
+  const lastUrlFilterSignatureRef = useRef(urlFilterSignature);
+  useEffect(() => {
+    if (lastUrlFilterSignatureRef.current === urlFilterSignature) return;
+    lastUrlFilterSignatureRef.current = urlFilterSignature;
+    initialGenderRef.current = filtersFromSearchParams(searchParams).gender;
+    setAutoGender(false);
+    setFilters(filtersFromSearchParams(searchParams));
+  }, [urlFilterSignature, searchParams]);
+
+  // Switching view touches only the view param — the old version replaced
+  // the whole query string, so the URL stopped describing the filters
+  // still applied in state (and a reload silently lost the search).
+  const setView = (v) => {
+    const next = new URLSearchParams(searchParams);
+    if (v === 'curated') next.set('view', 'curated');
+    else next.delete('view');
+    setSearchParams(next, { replace: true });
+  };
   const setFilter = (key, value) => {
     // A manual gender choice replaces the auto-applied default — the
-    // transparency notice must not linger after the member takes control.
-    if (key === 'gender') setAutoGender(false);
+    // transparency notice must not linger after the member takes control,
+    // and a late auto-gender fetch must not re-apply over the choice.
+    if (key === 'gender') { setAutoGender(false); initialGenderRef.current = value || 'chosen'; }
     setFilters(prev => ({ ...prev, [key]: value }));
+  };
+  // Clear state AND the URL filter params together: clearing state alone
+  // left ?gender=…&country=… in the address bar, so a reload or a shared
+  // link resurrected filters the member had just removed. The view param
+  // stays — clearing filters is not a request to leave the curated feed.
+  const clearAllFilters = () => {
+    setAutoGender(false);
+    initialGenderRef.current = 'chosen';
+    setFilters(filtersFromSearchParams(new URLSearchParams()));
+    const next = new URLSearchParams(searchParams);
+    URL_FILTER_KEYS.forEach(k => next.delete(k));
+    // This URL change is ours, not an external navigation — mark it seen
+    // so the sync effect above does not treat it as a fresh arrival
+    // (which would re-arm the auto-gender default just cleared).
+    lastUrlFilterSignatureRef.current = URL_FILTER_KEYS.map(k => `${k}=${next.get(k) ?? ''}`).join('&');
+    setSearchParams(next, { replace: true });
   };
 
   const load = useCallback(() => {
@@ -518,6 +577,17 @@ export function BrowseProfiles() {
     return false;
   });
   const activeFilterCount = activeFilterEntries.length;
+  // Country options for the drawer: the live-roster list from
+  // /api/profiles/filter-options when the API provides one, otherwise the
+  // same canonical list the hero search sends in the URL. The active
+  // value is always present as an option — a country that arrived via
+  // URL (e.g. "United States" vs the list's "USA") must show selected,
+  // not fall back to "Anywhere" while still filtering the results.
+  const countryOptions = useMemo(() => {
+    const fromApi = Array.isArray(filterOptions?.countries) ? filterOptions.countries.filter(Boolean) : [];
+    const base = fromApi.length ? fromApi : COUNTRIES;
+    return filters.country && !base.includes(filters.country) ? [filters.country, ...base] : base;
+  }, [filterOptions, filters.country]);
   // The badge count alone never said WHICH filters were on — name them for
   // the tooltip and screen readers.
   const activeFilterNames = activeFilterEntries.map(([k, v]) => {
@@ -654,6 +724,13 @@ export function BrowseProfiles() {
                       <input type="number" min="18" max="100" placeholder="Min" value={filters.minAge} onChange={e => setFilter('minAge', e.target.value)} className="input" style={{ background: 'var(--color-surface)' }} aria-label="Minimum age" />
                       <input type="number" min="18" max="100" placeholder="Max" value={filters.maxAge} onChange={e => setFilter('maxAge', e.target.value)} className="input" style={{ background: 'var(--color-surface)' }} aria-label="Maximum age" />
                     </div>
+                  </div>
+                  <div>
+                    <label className="block mb-1.5 text-xs font-medium" style={{ color: 'var(--color-ink-secondary)' }}>Country</label>
+                    <select value={filters.country} onChange={e => setFilter('country', e.target.value)} className="input" style={{ background: 'var(--color-surface)' }}>
+                      <option value="">Anywhere</option>
+                      {countryOptions.map(c => <option key={c} value={c}>{c}</option>)}
+                    </select>
                   </div>
                   <div>
                     <label className="block mb-1.5 text-xs font-medium" style={{ color: 'var(--color-ink-secondary)' }}>Sect</label>
@@ -808,7 +885,7 @@ export function BrowseProfiles() {
                     <Shield className="w-4 h-4" /> Verified only
                   </label>
                   {activeFilterCount > 0 && (
-                    <button onClick={() => setFilters(DEFAULT_FILTERS)} className="btn btn-ghost btn-sm">
+                    <button onClick={clearAllFilters} className="btn btn-ghost btn-sm">
                       Clear all filters
                     </button>
                   )}
@@ -877,7 +954,7 @@ export function BrowseProfiles() {
             </p>
             <div className="flex flex-wrap items-center justify-center gap-3">
               {activeFilterCount > 0 ? (
-                <button onClick={() => setFilters(DEFAULT_FILTERS)} className="btn btn-secondary">Clear filters</button>
+                <button onClick={clearAllFilters} className="btn btn-secondary">Clear filters</button>
               ) : (
                 <>
                   <Link to="/auth/register" className="btn btn-primary">Create your free profile</Link>

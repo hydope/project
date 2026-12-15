@@ -908,15 +908,36 @@ function migrateAddSessionsTable(): void
 
 // Email verification tokens table. Same unconditional-idempotent treatment as
 // sessions: existing databases must pick it up on the next boot.
+//
+// 2026-12-14: one row per TOKEN, not per user. The old user_id PRIMARY KEY
+// forced issueVerificationToken() to replace the stored hash on every
+// issue, so each recovery-reminder stage invalidated the verify link in
+// the previous email. Existing tables get the PK swapped for a unique
+// token_hash (the verify lookup key) plus a user_id index (the
+// invalidate-on-email-change delete). The schema.sql change re-runs this
+// via the marker digest; the SHOW INDEX probe keeps it a no-op after.
 function migrateAddEmailVerificationsTable(): void
 {
     try {
         db()->exec("CREATE TABLE IF NOT EXISTS email_verifications (
-          user_id    CHAR(36)     NOT NULL PRIMARY KEY,
+          user_id    CHAR(36)     NOT NULL,
           token_hash VARCHAR(64)  NOT NULL,
           expires_at DATETIME     NOT NULL,
-          created_at DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP
+          created_at DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          UNIQUE KEY idx_ev_token_hash (token_hash),
+          KEY idx_ev_user (user_id)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+        $pkCols = [];
+        foreach (db()->query("SHOW INDEX FROM email_verifications WHERE Key_name = 'PRIMARY'")->fetchAll() as $idx) {
+            $pkCols[] = (string)($idx['Column_name'] ?? '');
+        }
+        if ($pkCols === ['user_id']) {
+            db()->exec('ALTER TABLE email_verifications
+              DROP PRIMARY KEY,
+              ADD UNIQUE KEY idx_ev_token_hash (token_hash),
+              ADD KEY idx_ev_user (user_id)');
+            error_log('[api] migration: email_verifications now keeps one row per token');
+        }
     } catch (Throwable $e) {
         error_log('[api] migration (email_verifications table) issue: ' . $e->getMessage());
     }
