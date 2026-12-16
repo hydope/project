@@ -17,7 +17,7 @@ function check(string $label, bool $cond): void
 }
 
 $root = __DIR__ . '/..';
-putenv('JWT_SECRET=probe-secret-probe-secret-probe-secret-0123456789');
+putenv('JWT_SECRET=' . str_repeat('probe-secret-', 4) . '0123456789');
 require $root . '/lib/ProfileService.php';
 require $root . '/lib/util.php';
 
