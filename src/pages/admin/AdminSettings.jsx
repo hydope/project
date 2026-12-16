@@ -143,6 +143,9 @@ export default function AdminSettings() {
         waitingInterestsBannerEnabled: res?.waitingInterestsBannerEnabled !== false,
         activeSuggestionsEnabled: res?.activeSuggestionsEnabled !== false,
         photoNudgeEnabled: res?.photoNudgeEnabled !== false,
+        // Facts-first defaults ON (the shipped default), so it loads
+        // with !== false like the other on-by-default surfaces.
+        aiFactsFirstEnabled: res?.aiFactsFirstEnabled !== false,
       });
       setUpdatedAt(res?.updatedAt || null);
     } catch (e) {
@@ -431,6 +434,24 @@ export default function AdminSettings() {
                   body="Adds sample community posts daily so the rooms don't look empty."
                   checked={s.communitySeederEnabled}
                   onChange={(v) => set('communitySeederEnabled', v)}
+                />
+              </div>
+            </Card>
+
+            <Card
+              icon={Zap}
+              title="AI assistant"
+              blurb="How the site assistant answers member questions. The NVIDIA key and model live in the connection panel below; this switch controls the answering strategy."
+              onSave={() => saveCard('assistant', ['aiFactsFirstEnabled'])}
+              saving={cs('assistant').saving}
+              msg={cs('assistant').msg}
+            >
+              <div className="space-y-4">
+                <ToggleField
+                  label="Instant answers from verified facts"
+                  body="ON (the current rule): when a question strongly matches a platform fact, the assistant replies with that fact instantly instead of waiting on the model — no 20–30 second typing indicator, and no generic fallback menu on a timeout. OFF restores model-first answering for every question; the facts still ground the model and are still the fallback when it fails."
+                  checked={s.aiFactsFirstEnabled}
+                  onChange={(v) => set('aiFactsFirstEnabled', v)}
                 />
               </div>
             </Card>

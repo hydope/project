@@ -96,11 +96,11 @@ const I18N = {
     sections: { personal: 'Informations personnelles', family: 'Informations familiales', contact: 'Coordonnées', partner: 'Préférences du partenaire' },
     fields: {
       name: 'Nom', dob: 'Date de naissance', age: 'Âge', height: 'Taille', complexion: 'Teint',
-      education: 'Éducation', profession: 'Profession', religion: 'Religion / Secte', marital: 'État civil',
-      marja: 'Marja suivi', syed: 'Syed / Sadat', practice: 'Pratique religieuse', hijab: 'Hijab',
+      education: 'Éducation', profession: 'Profession', religion: 'Religion / Confession', marital: 'État civil',
+      marja: 'Marja suivi', syed: 'Syed / Sadat', practice: 'Pratique religieuse', hijab: 'Port du hijab',
       father: 'Nom du père', fatherOcc: 'Profession du père', mother: 'Nom de la mère',
       motherOcc: 'Profession de la mère', siblings: 'Frères et sœurs',
-      contactPerson: 'Personne à contacter', phone: 'Téléphone', email: 'E-mail', address: 'Adresse',
+      contactPerson: 'Personne à contacter', phone: 'Téléphone', email: 'Adresse e-mail', address: 'Adresse',
       preference: 'Recherche',
     },
   },
@@ -227,6 +227,10 @@ export default function BiodataMaker() {
   const [wrapWidth, setWrapWidth] = useState(0);
   const [previewH, setPreviewH] = useState(1123);
   const wrapRef = useRef(null);
+  // Set once the initial draft load has finished; the autosave effect
+  // below must not write before then, or the mount-time empty state
+  // would overwrite a stored draft before load() reads it.
+  const draftLoadedRef = useRef(false);
 
   useEffect(() => {
     const el = wrapRef.current;
@@ -286,6 +290,7 @@ export default function BiodataMaker() {
             setTemplate(r.draft.template || 'essential');
             setPhoto(r.draft.photo || null);
             setLang(r.draft.lang || 'en');
+            draftLoadedRef.current = true;
             return;
           }
         } catch { /* fall through to local */ }
@@ -294,9 +299,29 @@ export default function BiodataMaker() {
         const d = JSON.parse(localStorage.getItem(DRAFT_KEY) || 'null');
         if (d) { setData(d.data || {}); setTemplate(d.template || 'essential'); setPhoto(d.photo || null); setLang(d.lang || 'en'); }
       } catch { /* ignore */ }
+      draftLoadedRef.current = true;
     };
     load();
   }, [isLoggedIn]);
+
+  // Autosave the local copy on every change (debounced). Until
+  // 2026-12-15 the ONLY write to localStorage was the manual "Save
+  // draft" button, so a guest who filled the form and reloaded lost
+  // everything even though the page promises the draft stays on this
+  // device (Phase 0 retest, reproduced clean). The server copy for
+  // logged-in members still syncs on the Save button, exactly as
+  // saveDraft() documents; this effect keeps the on-device copy —
+  // the copy the guest flow depends on — continuously current.
+  useEffect(() => {
+    if (!draftLoadedRef.current) return;
+    const t = setTimeout(() => {
+      try {
+        localStorage.setItem(DRAFT_KEY, JSON.stringify({ data, template, photo, lang }));
+        if (!isLoggedIn) setSaved(true);
+      } catch { /* storage full */ }
+    }, 600);
+    return () => clearTimeout(t);
+  }, [data, template, photo, lang, isLoggedIn]);
 
   const set = (k, v) => { setData(d => ({ ...d, [k]: v })); setSaved(false); };
 
@@ -896,7 +921,12 @@ function DetailRow({ label, value, ink, muted }) {
   return (
     <div style={{ display: 'flex', gap: 12, marginBottom: 7, fontSize: 13.5, lineHeight: 1.55 }}>
       <span style={{ width: 148, flexShrink: 0, color: muted, fontWeight: 500 }}>{label}</span>
-      <span style={{ color: ink, fontWeight: 500 }}>{value}</span>
+      {/* Bidi fix: in RTL (Urdu/Arabic) previews, Latin/number values such
+          as "12 Mar 1999" or "5 ft 4 in" were reordered by the bidi
+          algorithm ("Mar 1999 12"). <bdi dir="ltr"> isolates the value and
+          pins its direction, so it always reads left-to-right. Harmless in
+          LTR previews. */}
+      <span style={{ color: ink, fontWeight: 500 }}><bdi dir="ltr">{value}</bdi></span>
     </div>
   );
 }
@@ -970,7 +1000,7 @@ const BiodataPreview = forwardRef(function BiodataPreview({ template: t, data, p
           <div style={{ width: 40, height: 1, background: t.accent, margin: '4px auto 0', opacity: 0.45 }} />
         </div>
         {hasName && (
-          <p style={{ textAlign: 'center', fontSize: 24, fontWeight: 600, letterSpacing: 0.5, margin: '0 0 32px' }}>{data.name}</p>
+          <p style={{ textAlign: 'center', fontSize: 24, fontWeight: 600, letterSpacing: 0.5, margin: '0 0 32px' }}><bdi dir="ltr">{data.name}</bdi></p>
         )}
         {photo && (
           <div style={{ textAlign: 'center', marginBottom: 32 }}>
@@ -1011,8 +1041,8 @@ const BiodataPreview = forwardRef(function BiodataPreview({ template: t, data, p
           </div>
           <div style={{ display: 'flex', gap: 32, alignItems: 'flex-start' }}>
             <div style={{ flex: 1 }}>
-              {hasName && <p style={{ fontSize: 24, fontWeight: 600, margin: '0 0 4px', color: t.ink }}>{data.name}</p>}
-              {data.religion && <p style={{ fontSize: 13, color: t.muted, margin: '0 0 20px', letterSpacing: 1 }}>{data.religion}</p>}
+              {hasName && <p style={{ fontSize: 24, fontWeight: 600, margin: '0 0 4px', color: t.ink }}><bdi dir="ltr">{data.name}</bdi></p>}
+              {data.religion && <p style={{ fontSize: 13, color: t.muted, margin: '0 0 20px', letterSpacing: 1 }}><bdi dir="ltr">{data.religion}</bdi></p>}
               {sections.map(s => (
                 <div key={s.title} style={{ marginBottom: 24 }}>
                   <SectionTitle accent={t.accent} muted={t.muted}>{s.title}</SectionTitle>
@@ -1043,7 +1073,7 @@ const BiodataPreview = forwardRef(function BiodataPreview({ template: t, data, p
           <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', marginBottom: 8 }}>
             <div>
               {bismillah}
-              {hasName && <p style={{ fontSize: 44, fontWeight: 400, margin: '6px 0 0', lineHeight: 1.1, letterSpacing: 0.5 }}>{data.name}</p>}
+              {hasName && <p style={{ fontSize: 44, fontWeight: 400, margin: '6px 0 0', lineHeight: 1.1, letterSpacing: 0.5 }}><bdi dir="ltr">{data.name}</bdi></p>}
             </div>
             {photo && <img src={photo} alt="" style={{ width: 130, height: 156, objectFit: 'cover', borderRadius: '65px 65px 10px 10px', border: `2px solid ${t.accent}` }} />}
           </div>
@@ -1056,7 +1086,7 @@ const BiodataPreview = forwardRef(function BiodataPreview({ template: t, data, p
                 {s.rows.filter(f => f.key !== 'name').map(f => (
                   <div key={f.key} style={{ marginBottom: 6 }}>
                     <p style={{ fontSize: 10.5, textTransform: 'uppercase', letterSpacing: 1.5, color: t.muted, margin: '0 0 2px' }}>{f.label}</p>
-                    <p style={{ fontSize: 14, margin: 0, fontWeight: 500 }}>{data[f.key]}</p>
+                    <p style={{ fontSize: 14, margin: 0, fontWeight: 500 }}><bdi dir="ltr">{data[f.key]}</bdi></p>
                   </div>
                 ))}
               </div>
@@ -1106,10 +1136,10 @@ const BiodataPreview = forwardRef(function BiodataPreview({ template: t, data, p
           </div>
         )}
         {hasName && (
-          <p style={{ textAlign: 'center', fontSize: 25, fontWeight: 600, margin: '0 0 6px', color: t.ink }}>{data.name}</p>
+          <p style={{ textAlign: 'center', fontSize: 25, fontWeight: 600, margin: '0 0 6px', color: t.ink }}><bdi dir="ltr">{data.name}</bdi></p>
         )}
         {data.religion && (
-          <p style={{ textAlign: 'center', fontSize: 12.5, letterSpacing: 2, color: t.muted, margin: '0 0 26px', textTransform: 'uppercase' }}>{data.religion}</p>
+          <p style={{ textAlign: 'center', fontSize: 12.5, letterSpacing: 2, color: t.muted, margin: '0 0 26px', textTransform: 'uppercase' }}><bdi dir="ltr">{data.religion}</bdi></p>
         )}
 
         {sections.map((s, si) => (
@@ -1118,7 +1148,7 @@ const BiodataPreview = forwardRef(function BiodataPreview({ template: t, data, p
             {s.rows.filter(f => f.key !== 'name' && f.key !== 'religion').map(f => (
               <div key={f.key} style={{ display: 'flex', gap: 14, padding: '5px 0', fontSize: 13.5 }}>
                 <span style={{ width: 150, flexShrink: 0, color: t.muted }}>{f.label}</span>
-                <span style={{ fontWeight: 500 }}>{data[f.key]}</span>
+                <span style={{ fontWeight: 500 }}><bdi dir="ltr">{data[f.key]}</bdi></span>
               </div>
             ))}
           </div>

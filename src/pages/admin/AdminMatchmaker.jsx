@@ -26,6 +26,23 @@ export default function AdminMatchmaker() {
   // "No pending submissions" on a failed fetch — an outage read as an
   // empty queue, and submissions sat unreviewed with no signal.
   const [error, setError] = useState('');
+  // Live retention from Admin → Settings (matchmakerRetentionDays,
+  // default 60) — never hard-code the number here, it is an admin
+  // setting (app_settings via GET /api/admin/site-settings, the same
+  // payload AdminSettings.jsx loads). Falls back to the server default
+  // of 60 if the settings read fails.
+  const [retentionDays, setRetentionDays] = useState(60);
+
+  useEffect(() => {
+    let cancelled = false;
+    http.get('/api/admin/site-settings')
+      .then((res) => {
+        const n = Number(res?.matchmakerRetentionDays);
+        if (!cancelled && Number.isFinite(n) && n > 0) setRetentionDays(n);
+      })
+      .catch(() => { /* keep the 60-day default label */ });
+    return () => { cancelled = true; };
+  }, []);
 
   const load = async () => {
     setLoading(true);
@@ -60,7 +77,7 @@ export default function AdminMatchmaker() {
         <h1 className="text-xl font-bold" style={{ color: '#f0f6fc' }}>Matchmaker Queue</h1>
       </div>
       <p className="text-sm mb-6" style={{ color: '#8b949e' }}>
-        Submissions not reviewed within 7 days are deleted automatically.
+        Submissions not reviewed within {retentionDays} days are deleted automatically.
       </p>
 
       {loading ? (

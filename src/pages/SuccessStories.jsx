@@ -26,7 +26,7 @@ const STEPS = [
   {
     icon: Users,
     title: 'A profile, on your terms',
-    body: 'You choose how discoverable you are: public to everyone, members only, or private until you say otherwise. Photo visibility is a separate control, so a visible profile is never a visible photo by default.',
+    body: 'You choose how discoverable you are: public to everyone, members only, or private until you say otherwise. Photo visibility is a separate control: your photo is visible to signed-in members by default, and you can widen that to everyone or narrow it to only you.',
     points: ['Profile and photo privacy are two independent controls', 'Change either at any time', 'Private profiles are absent from search and from other members'],
   },
   {

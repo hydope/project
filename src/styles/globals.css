@@ -2572,6 +2572,11 @@ button, a, input, select, textarea {
 ::-webkit-scrollbar-thumb { background: var(--color-border-strong); border-radius: 4px; }
 ::-webkit-scrollbar-thumb:hover { background: var(--color-ink-faint); }
 
+/* Horizontally scrolling rails (chip rows, card rails) scroll without a
+   visible scrollbar bar. */
+.no-scrollbar { scrollbar-width: none; -ms-overflow-style: none; }
+.no-scrollbar::-webkit-scrollbar { display: none; }
+
 /* ============================================================
    SELECTION
    ============================================================ */

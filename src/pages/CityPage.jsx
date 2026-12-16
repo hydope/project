@@ -56,8 +56,13 @@ export default function CityPage() {
   const curated = (isCountry ? COUNTRIES : CITIES).find((x) => x.slug === slug);
   const { isLoggedIn } = useAuth();
   const [profiles, setProfiles] = useState([]);
+  // Full filtered total from the paged envelope {rows, total, hasMore} —
+  // the fetched rows alone are capped (24 for guests), so profiles.length
+  // is NOT the place's total and must never be shown as one.
+  const [total, setTotal] = useState(null);
   const [loading, setLoading] = useState(true);
   const [locationName, setLocationName] = useState('');
+  const [locationCountry, setLocationCountry] = useState('');
 
   const displayName = slug
     .split('-')
@@ -76,15 +81,20 @@ export default function CityPage() {
     // the display-name query matched nobody. See lib/locationQuery.js.
     const q = new URLSearchParams({
       ...locationQueryParams({ isCountry, curatedEntry: curated, displayName }),
+      // paged=1 makes the API return the envelope {rows, total, hasMore};
+      // without it the response is a plain capped array with no total.
+      paged: '1',
       limit: '24',
     });
     http.get(`/api/profiles?${q.toString()}`)
       .then(r => {
-        const list = Array.isArray(r) ? r : (r.profiles || r.data || []);
+        const list = Array.isArray(r) ? r : (r.rows || r.profiles || r.data || []);
         setProfiles(list);
+        setTotal(!Array.isArray(r) && typeof r.total === 'number' ? r.total : list.length);
         if (list.length > 0 && list[0][kind]) setLocationName(list[0][kind]);
+        if (list.length > 0 && list[0].country) setLocationCountry(list[0].country);
       })
-      .catch(() => setProfiles([]))
+      .catch(() => { setProfiles([]); setTotal(null); })
       .finally(() => setLoading(false));
   }, [slug, displayName, kind, isCountry, curated]);
 
@@ -110,11 +120,47 @@ export default function CityPage() {
     }
   }, [loading, profiles.length]);
 
-  const name = locationName || displayName;
+  const name = curated?.name || locationName || displayName;
+  // Pretty display name for heading/intro/breadcrumb: a city page that
+  // knows its country renders "Hyderabad, India", not the slug-derived
+  // "Hyderabad India". Curated entries carry name+country; dynamic pages
+  // take them from the first fetched row.
+  const prettyName = !isCountry && (curated?.country || locationCountry)
+    ? `${name}, ${curated?.country || locationCountry}`
+    : name;
   // Preposition form: "in the United States" / "in the USA" where the
   // name takes the article (placeGrammar.js, 2026-11-24 audit E-03).
   const inName = placeWithArticle(name);
-  const count = profiles.length;
+  const inPretty = placeWithArticle(prettyName);
+  // The badge count is the envelope total when the API gave one — never
+  // the capped row count (24 shown ≠ 24 members).
+  const count = total ?? profiles.length;
+
+  // Gender wording follows the fetched rows, not a fixed "Brides &
+  // Grooms": all-female places are Brides only, all-male Grooms only,
+  // and a place with no rows (or no recorded genders) stays neutral.
+  const rowGenders = new Set(
+    profiles.map((p) => String(p.gender || '').toLowerCase()).filter(Boolean),
+  );
+  const genderLabel = profiles.length === 0
+    ? 'Members'
+    : rowGenders.has('female') && rowGenders.has('male')
+      ? 'Brides & Grooms'
+      : rowGenders.has('female')
+        ? 'Brides'
+        : rowGenders.has('male')
+          ? 'Grooms'
+          : 'Members';
+  const genderLabelLower = genderLabel === 'Brides & Grooms'
+    ? 'brides and grooms'
+    : genderLabel.toLowerCase();
+
+  // Pre-filtered browse view for the "See all" link: the same city/country
+  // params this page fetched with (lib/locationQuery.js), which are the
+  // param names /profiles/ accepts.
+  const browseHref = `/profiles/?${new URLSearchParams(
+    locationQueryParams({ isCountry, curatedEntry: curated, displayName }),
+  ).toString()}`;
 
   // Dynamic location pages (2026-11-09, Syed's call): a city/country with
   // real profiles gets a page even when it is not in the curated list — the
@@ -160,7 +206,7 @@ export default function CityPage() {
           {' / '}
           <Link to="/locations" className="hover:underline">Locations</Link>
           {' / '}
-          <span style={{ color: 'var(--color-ink)' }}>{name}</span>
+          <span style={{ color: 'var(--color-ink)' }}>{prettyName}</span>
         </nav>
 
         {/* Hero — mirrors Profiles page header */}
@@ -172,10 +218,10 @@ export default function CityPage() {
               <MapPin className="w-4 h-4" /> {kw.matrimony}
             </p>
             <h1 className="text-3xl md:text-4xl font-bold mb-3" style={{ color: 'var(--color-ink)' }}>
-              {kw.rishta}
+              Shia Rishta in {inPretty}
             </h1>
             <p className="text-sm max-w-2xl leading-relaxed mb-4" style={{ color: 'var(--color-ink-secondary)' }}>
-              {kw.find}. Browse {name} Shia brides and grooms seeking a serious nikah match.
+              {kw.find}. Browse {prettyName} Shia {genderLabelLower} seeking a serious nikah match.
               Every profile is created with marriage intent. Your {name} Shia shaadi starts here — explore {kw.rishtay.toLowerCase()} today.
             </p>
             <div className="flex flex-wrap gap-3">
@@ -237,6 +283,13 @@ export default function CityPage() {
             <div className="grid gap-5" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))' }}>
               {profiles.map(p => <ProfileCard key={p.id} profile={p} />)}
             </div>
+            {total !== null && total > profiles.length && (
+              <div className="mt-6 text-center">
+                <Link to={browseHref} className="btn btn-primary">
+                  See all {total} members in {prettyName}
+                </Link>
+              </div>
+            )}
           </>
         )}
 
@@ -268,10 +321,10 @@ export default function CityPage() {
           </div>
           <div className="p-6 rounded-2xl" style={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)' }}>
             <h2 className="text-lg font-bold mb-3" style={{ color: 'var(--color-ink)' }}>
-              {kw.brides} & {kw.grooms}
+              {name} Shia {genderLabel}
             </h2>
             <p className="text-sm leading-relaxed" style={{ color: 'var(--color-ink-secondary)' }}>
-              Browse {name} Shia brides and {name} Shia grooms in one place. Filter by age,
+              Browse {name} Shia {genderLabelLower} in one place. Filter by age,
               education, profession, and religiosity to find a {name} Shia shaadi match who
               shares your values. Creating your own profile is free and takes minutes.
             </p>

@@ -181,6 +181,12 @@ export const matchesRepo = {
     if (useRemote) return http.get('/api/profiles/interests/received');
     return [];
   },
+  // Interests I sent (Messages → Sent). Server is source of truth; callers
+  // degrade to an empty list when the endpoint is unavailable (older deploy).
+  async sentInterests() {
+    if (useRemote) return http.get('/api/profiles/interests/sent');
+    return [];
+  },
   // Withdraw your own sent interest.
   async withdrawInterest(profileId) {
     if (useRemote) return http.del(`/api/profiles/${encodeURIComponent(profileId)}/interest`);

@@ -38,11 +38,11 @@ function aiPlatformFacts(): array
         [
             'w' => ['verification', 'verified', 'badge', 'gold badge', 'id check', 'identity', 'verify'],
             'x' => "Identity verification is free for every member — it is never sold as an upgrade. Submit a selfie or ID "
-                . "document from Settings → Verification. A moderator reviews each submission by hand, usually within 24 hours.\n\n"
+                . "document from Settings → Verification. A moderator reviews each submission by hand.\n\n"
                 . "Verification is separate from account review. An admin reviews your account for genuine profile details "
                 . "(clear photos, real bio, stated intentions) — that is a different badge from the document check. You can be "
                 . "account-reviewed without submitting documents, and vice versa.\n\n"
-                . "A verified member gets a badge and appears first in mutual-interest matches.",
+                . "A verified member gets a badge on their profile.",
         ],
         [
             'w' => ['wali', 'guardian', 'family access', 'supervision', 'chaperone', 'male family member'],
@@ -563,6 +563,24 @@ function aiComplete(array $messages, array $opts = []): ?string
 }
 
 /**
+ * Facts-first confidence threshold, in aiRetrieveFacts() score units.
+ *
+ * Scoring (see aiRetrieveFacts): a curated term appearing verbatim in the
+ * question is worth 10; otherwise each shared non-stopword term-word longer
+ * than 3 characters is worth 3. So a score of 10+ can only be reached by
+ * (a) at least one whole curated term hit, or (b) at least four independent
+ * keyword-token hits (4 × 3 = 12 — token-only scores are multiples of 3 and
+ * cannot land on 10). Both are genuinely strong matches: the knowledge-base
+ * terms are the deliberate triggers for each fact, and the stopword/length
+ * filters keep filler words from scoring. Every canned suggestion in the
+ * client ("How do I get verified?", "Is Shia Rishta free?", "How is my
+ * privacy protected?") scores exactly 10–20, so a higher bar (e.g. 20,
+ * two whole-term hits) would leave the most common questions waiting on
+ * the model — the exact latency this path exists to remove.
+ */
+const AI_FACTS_FIRST_MIN_SCORE = 10;
+
+/**
  * Answer a member question.
  *
  * Grounding is not optional. The model is told to answer ONLY from the supplied
@@ -574,6 +592,22 @@ function aiComplete(array $messages, array $opts = []): ?string
 function aiAnswerQuestion(string $question, array $history = [], array $context = []): array
 {
     $facts = aiRetrieveFacts($question, 3);
+
+    // Facts-first (2026-12-15, Syed's live audit: every question waited
+    // 21–31s on the model, and one timeout surfaced only a generic topic
+    // menu). When retrieval is confident, the retrieved fact IS the answer
+    // — it is the same text the model would be grounded on — so return it
+    // immediately and skip the model call entirely. Panel-controlled via
+    // ai_facts_first_enabled (Admin → Settings → AI assistant); when OFF,
+    // behaviour is exactly the model-first flow below. The function_exists
+    // guard mirrors the matchmaker-retention interpolation in
+    // aiPlatformFacts(): ai.php can be loaded in contexts where
+    // siteSettings.php is not, and there the shipped default (ON) applies.
+    $factsFirst = !function_exists('siteSettingBool') || siteSettingBool('ai_facts_first_enabled', true);
+    if ($factsFirst && $facts && (int)$facts[0]['score'] >= AI_FACTS_FIRST_MIN_SCORE) {
+        return ['answer' => $facts[0]['text'], 'grounded' => true, 'source' => 'facts-first'];
+    }
+
     $topics = aiPublishedTopics();
 
     $grounding = '';
@@ -647,7 +681,11 @@ function aiAnswerQuestion(string $question, array $history = [], array $context 
         return ['answer' => $answer, 'grounded' => true, 'source' => 'model'];
     }
 
-    // Degraded but still specific.
+    // Degraded but still specific: whenever any fact scored > 0 the best
+    // ones are returned (best first), never a bare topic menu — the generic
+    // "I can help with: …" menu lives only in the client-side brain
+    // (src/lib/aiAssistantBrain.js), which the client shows when the HTTP
+    // request itself fails, so this response must carry the facts.
     $fallback = $facts
         ? implode("\n\n", array_column($facts, 'text'))
         : "I don't have guidance covering that yet. Email support@shiarishta.com and a human will answer.";

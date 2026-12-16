@@ -33,10 +33,16 @@ function prettyName(name) {
 // Null means the card draws a neutral silhouette instead.
 function monogramFor(name) {
   const n = String(name || '?').trim();
-  const parts = n.split(/\s+/);
+  // Strip non-letter characters from each token and skip tokens with no
+  // letters at all, so a name like "Syed Ali Rizvi (Prince)" yields "SP"
+  // instead of taking "(" as the last initial ("S(").
+  const parts = n.split(/\s+/)
+    .map((token) => token.replace(/[^\p{L}]/gu, ''))
+    .filter(Boolean);
+  if (!parts.length) return null;
   const initials = parts.length > 1
     ? (parts[0][0] + parts[parts.length - 1][0]).toUpperCase()
-    : n.slice(0, 2).toUpperCase();
+    : parts[0].slice(0, 2).toUpperCase();
   return /[A-Za-z]/.test(initials) ? initials : null;
 }
 

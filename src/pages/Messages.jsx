@@ -80,13 +80,16 @@ export default function Messages() {
   const [requests, setRequests] = useState([]);
   const [requestsLoading, setRequestsLoading] = useState(true);
   const [requestError, setRequestError] = useState('');
+  const [sentInterests, setSentInterests] = useState([]);
+  const [sentLoading, setSentLoading] = useState(true);
+  const [sentError, setSentError] = useState('');
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState('');
   // Deep-link support: ?c=<conversationId> (e.g. from notifications) opens
   // that conversation directly. Previously the param was ignored, so
   // notification taps landed on an empty inbox.
   const [activeId, setActiveId] = useState(() => searchParams.get('c'));
-  const [tab, setTab] = useState('chats'); // 'chats' | 'requests'
+  const [tab, setTab] = useState('chats'); // 'chats' | 'requests' | 'sent'
   // Keep the ?c= param in sync when the user opens/closes conversations,
   // so the URL is shareable and refresh-safe.
   const selectConvo = (id) => {
@@ -119,6 +122,12 @@ export default function Messages() {
       .then((list) => { if (alive) setRequests(Array.isArray(list) ? list : []); })
       .catch(() => { if (alive) setRequests([]); })
       .finally(() => { if (alive) setRequestsLoading(false); });
+    // Sent interests: if the endpoint 404s (older deploy), degrade to the
+    // empty state rather than erroring the page.
+    api.getSentInterests()
+      .then((list) => { if (alive) setSentInterests(Array.isArray(list) ? list : []); })
+      .catch(() => { if (alive) setSentInterests([]); })
+      .finally(() => { if (alive) setSentLoading(false); });
     return () => { alive = false; };
   }, []);
 
@@ -272,6 +281,18 @@ export default function Messages() {
     }
   };
 
+  // Withdraw a sent interest (DELETE /api/profiles/:id/interest). The row is
+  // removed only on success; on failure it stays so the member can retry.
+  const withdrawSentInterest = async (userId) => {
+    setSentError('');
+    try {
+      await api.withdrawInterest(userId);
+      setSentInterests((prev) => prev.filter((r) => r.userId !== userId));
+    } catch (e) {
+      setSentError((e && e.message) || 'Could not withdraw this interest. Please try again.');
+    }
+  };
+
   // Block the other participant from inside a conversation. The conversation is
   // removed from the inbox immediately and the server cuts messaging both ways.
   const handleBlock = (convo) => setConfirmBlock(convo);
@@ -330,7 +351,7 @@ export default function Messages() {
             <h1 className="text-xl font-bold text-ink mb-3">Messages</h1>
             {/* Tabs */}
             <div className="flex gap-2 mb-4">
-              {[{ id: 'chats', label: 'Chats', badge: totalUnread }, { id: 'requests', label: 'Requests', badge: requests.length }].map(t => (
+              {[{ id: 'chats', label: 'Chats', badge: totalUnread }, { id: 'requests', label: 'Requests', badge: requests.length }, { id: 'sent', label: 'Sent', badge: sentInterests.length }].map(t => (
                 <button key={t.id} onClick={() => setTab(t.id)} aria-pressed={tab === t.id}
                   className={'btn btn-' + (tab === t.id ? 'primary' : 'ghost') + ' mb-2'}>
                   {t.label}
@@ -353,7 +374,7 @@ export default function Messages() {
           {tab === 'chats' ? (
             <ConversationList convos={filteredConvos} activeId={activeId} onSelect={selectConvo}
               loading={convosLoading} error={convosError} />
-          ) : (
+          ) : tab === 'requests' ? (
             <>
               {requestError && (
                 <div className="mx-4 mt-3 p-3 rounded-lg text-sm" role="alert" style={{ background: 'var(--color-danger-subtle)', color: 'var(--color-danger)' }}>
@@ -361,6 +382,15 @@ export default function Messages() {
                 </div>
               )}
               <RequestList requests={requests} onRespond={respondToRequest} loading={requestsLoading} />
+            </>
+          ) : (
+            <>
+              {sentError && (
+                <div className="mx-4 mt-3 p-3 rounded-lg text-sm" role="alert" style={{ background: 'var(--color-danger-subtle)', color: 'var(--color-danger)' }}>
+                  {sentError}
+                </div>
+              )}
+              <SentList sent={sentInterests} onWithdraw={withdrawSentInterest} loading={sentLoading} />
             </>
           )}
         </div>
@@ -531,6 +561,70 @@ function RequestList({ requests, onRespond, loading }) {
               <button onClick={() => onRespond(r.userId, false)}
                 className="btn btn-ghost w-full">
                 <X className="w-3 h-3" /> Decline
+              </button>
+            </div>
+          </motion.article>
+        );
+      })}
+    </div>
+  );
+}
+
+// ── Sidebar: interests I sent, with withdraw ────────────────────────────────
+function SentList({ sent, onWithdraw, loading }) {
+  if (loading) {
+    return (
+      <div className="flex-1 flex flex-col items-center justify-center p-8 text-center" role="status">
+        <p className="text-sm text-muted">Loading sent interests…</p>
+      </div>
+    );
+  }
+  if (sent.length === 0) {
+    return (
+      <div className="empty-state">
+        <div className="empty-state-icon">
+          <Heart className="w-12 h-12" style={{ color: 'var(--color-primary)' }} />
+        </div>
+        <h1 className="empty-state-title">No sent interests</h1>
+        <p className="empty-state-text">
+          You haven&rsquo;t sent any interests yet. When you send interest to a member, it appears here.
+        </p>
+      </div>
+    );
+  }
+  return (
+    <div className="flex-1 overflow-y-auto p-4 space-y-4" role="list" aria-label="Sent interests">
+      {sent.map((r, i) => {
+        const location = [r.city, r.country].filter(Boolean).join(', ');
+        return (
+          <motion.article key={r.userId} role="listitem" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: i * 0.05, duration: 0.3 }}
+            className="rounded-2xl p-4 border hover:shadow-md transition-all duration-200"
+            style={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)' }}>
+            <header className="flex items-start gap-3">
+              <Avatar name={r.name} />
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <h3 className="text-sm font-semibold text-ink">{r.name}</h3>
+                  {r.mutual && (
+                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full"
+                      style={{ background: 'var(--color-primary-subtle)', color: 'var(--color-primary)' }}>
+                      Mutual interest
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-muted mt-0.5">
+                  {[location, timeAgo(r.sentAt || r.receivedAt)].filter(Boolean).join(' · ') || 'Recently'}
+                </p>
+              </div>
+            </header>
+            <p className="text-xs text-muted leading-relaxed mt-2.5">
+              You expressed interest in this profile. Withdraw to take it back.
+            </p>
+            <div className="flex gap-3 mt-4">
+              <button onClick={() => onWithdraw(r.userId)}
+                className="btn btn-ghost w-full">
+                <X className="w-3 h-3" /> Withdraw
               </button>
             </div>
           </motion.article>

@@ -127,6 +127,9 @@ export default function Profile() {
   // the post-send suggestions (both default on, panel-switchable).
   const display = useDisplaySettings();
   const [showPhotoNudge, setShowPhotoNudge] = useState(false);
+  // Interest confirmation (2026-12-15): every send ends with an explicit
+  // confirmation step before the API call — see handleInterest below.
+  const [showInterestConfirm, setShowInterestConfirm] = useState(false);
   const [suggestions, setSuggestions] = useState([]);
   const ownProfileRef = useRef(null);
 
@@ -206,9 +209,10 @@ export default function Profile() {
     // photo_nudge_enabled, default on): a member with no photo of
     // their own is told ONCE per session, before their first send,
     // that profiles with a photo get far more responses — then they
-    // choose: add one, or send anyway. It never blocks: "Send anyway"
-    // sends immediately, and any failure in the check falls through
-    // to a normal send.
+    // choose: add one, or send anyway. "Add a photo" cancels the flow
+    // as before; "Send anyway" now leads to the confirmation step
+    // below rather than sending immediately. Any failure in the check
+    // falls through to the confirmation step.
     if (display.photoNudge && !isOwner && !photoNudgeShown()) {
       const me = await getOwnProfile();
       if (me && !me.photo) {
@@ -217,7 +221,11 @@ export default function Profile() {
         return;
       }
     }
-    await doSendInterest();
+    // Confirmation step (2026-12-15): EVERY send — nudge or not — ends
+    // here. Only the confirmation panel's Confirm button calls
+    // doSendInterest(), which is the only path to the interest API
+    // from this button.
+    setShowInterestConfirm(true);
   };
 
   const handleMessage = async () => {
@@ -301,6 +309,7 @@ export default function Profile() {
     // Matching batch: per-profile surfaces reset on navigation.
     setSuggestions([]);
     setShowPhotoNudge(false);
+    setShowInterestConfirm(false);
     api.getProfile(id)
       .then(p => {
         // Only real photos. If the server sent none (locked or not yet set),
@@ -545,7 +554,7 @@ export default function Profile() {
                       Example profile — not contactable
                     </span>
                   ) : (
-                    <button onClick={handleInterest} disabled={interestBusy} className="button primary px-4 py-2 text-sm font-semibold flex items-center justify-center gap-1.5 w-full sm:w-auto">
+                    <button onClick={handleInterest} disabled={interestBusy} aria-label="Send interest" className="button primary px-4 py-2 text-sm font-semibold flex items-center justify-center gap-1.5 w-full sm:w-auto">
                       <Heart className="w-4 h-4" style={{ fill: interestSent ? '#fff' : 'none' }} /> {interestSent ? 'Interest sent' : 'Send interest'}
                     </button>
                   )}
@@ -589,11 +598,38 @@ export default function Profile() {
                   <div className="flex flex-wrap gap-2 mt-3">
                     <Link to="/settings?tab=privacy" className="button primary px-4 py-2 text-sm font-semibold">Add a photo</Link>
                     <button
-                      onClick={() => { setShowPhotoNudge(false); doSendInterest(); }}
+                      onClick={() => { setShowPhotoNudge(false); setShowInterestConfirm(true); }}
                       className="button px-4 py-2 text-sm font-semibold"
                       style={{ background: 'var(--color-elevated)', color: 'var(--color-ink)', border: '1px solid var(--color-border)' }}
                     >
                       Send anyway
+                    </button>
+                  </div>
+                </div>
+              )}
+              {showInterestConfirm && !interestSent && (
+                <div className="mt-4 p-4 rounded-xl" style={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)' }} role="dialog" aria-label="Confirm sending interest">
+                  <p className="text-sm font-semibold flex items-center gap-2" style={{ color: 'var(--color-ink)' }}>
+                    <Heart className="w-4 h-4" style={{ color: 'var(--color-primary)' }} /> Send interest to {profile.displayName}?
+                  </p>
+                  <p className="text-sm mt-1" style={{ color: 'var(--color-ink-secondary)' }}>
+                    They&rsquo;ll be notified by email.
+                  </p>
+                  <div className="flex flex-wrap gap-2 mt-3">
+                    <button
+                      onClick={() => { setShowInterestConfirm(false); doSendInterest(); }}
+                      disabled={interestBusy}
+                      className="button primary px-4 py-2 text-sm font-semibold"
+                    >
+                      {interestBusy ? 'Sending…' : 'Confirm'}
+                    </button>
+                    <button
+                      onClick={() => setShowInterestConfirm(false)}
+                      disabled={interestBusy}
+                      className="button px-4 py-2 text-sm font-semibold"
+                      style={{ background: 'var(--color-elevated)', color: 'var(--color-ink)', border: '1px solid var(--color-border)' }}
+                    >
+                      Cancel
                     </button>
                   </div>
                 </div>

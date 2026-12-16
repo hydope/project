@@ -20,7 +20,7 @@ import { useProfiles, useStats } from '../lib/api/client';
 // the FAQPage JSON-LD in FaqSection is eligible for rich results.
 const HOME_FAQS = [
   { q: 'What is Shia Rishta?', a: 'Shia Rishta is a nikah-first matchmaking platform built specifically for Shia Muslims and their families. Unlike generic dating apps, every profile is created with marriage intent, identity verification is available as an optional badge, and wali/family workflows are part of the journey from the start.' },
-  { q: 'Is Shia Rishta legit and safe?', a: 'Shia Rishta is a real, operating platform for Shia families seeking nikah. Members can express interest right away; email verification is required before messaging, and identity verification is available as an optional badge. Photos stay private by default, contact details are never published, conversations open only after mutual interest, and blocking and reporting are instant.' },
+  { q: 'Is Shia Rishta legit and safe?', a: 'Shia Rishta is a real, operating platform for Shia families seeking nikah. Members can express interest right away; email verification is required before messaging, and identity verification is available as an optional badge. Photos are visible to signed-in members by default, and each member controls who sees theirs (everyone, members only, or only themselves); contact details are never published, conversations open only after mutual interest, and blocking and reporting are instant.' },
   { q: 'Can a woman join without a wali?', a: 'Yes. Anyone can create a profile and search on their own. Wali and guardian involvement is available where a member wants it, but it is not required to join or browse.' },
   { q: 'Is Shia Rishta free?', a: 'Yes. Creating a profile, browsing, expressing interest, and using guardian tools are all free during early access. There is no payment system today, and core access is intended to stay free — paid tiers, if they ever arrive, would only add convenience features.' },
   { q: 'How does Shia Rishta protect my privacy?', a: 'You control exactly who sees your photos: everyone, signed-in members only, or only you. Your contact details are never shown publicly, conversations require mutual interest, and you can block anyone instantly.' },
@@ -31,7 +31,7 @@ const HOME_FAQS = [
   { q: 'Does Shia Rishta allow mut\u2019ah (temporary marriage)?', a: 'No. Shia Rishta is for permanent marriage (nikah) only. Every profile is created with permanent-marriage intent.' },
   { q: 'Can parents or a matchmaker search on behalf of their son or daughter?', a: 'Yes. Parents, guardians and trusted matchmakers can search and manage introductions on a member\u2019s behalf through the built-in guardian and matchmaker workflows — and the person the profile concerns stays in control throughout.' },
   { q: 'Is there a Shia Rishta app?', a: 'Yes. Shia Rishta has apps for Android and iOS, and the full platform also works in any web browser — same profiles, same privacy controls.' },
-  { q: 'What is the best Shia matrimony site?', a: 'That depends on what a family needs. Shia Rishta is built specifically for Shia marriage: sect, marja, religiosity and prayer practice are searchable fields rather than biography text, photos are private by default, conversations require mutual interest, and it is free. Families comparing sites should check whether a platform is Shia-specific, or a general site with a sect dropdown.' },
+  { q: 'What is the best Shia matrimony site?', a: 'That depends on what a family needs. Shia Rishta is built specifically for Shia marriage: sect, marja, religiosity and prayer practice are searchable fields rather than biography text, photos are visible to signed-in members by default, with each member controlling who sees theirs (everyone, members only, or only themselves), conversations require mutual interest, and it is free. Families comparing sites should check whether a platform is Shia-specific, or a general site with a sect dropdown.' },
 ];
 
 // ── Reference-parity copy (shiarishta12.netlify.app) ────────────────────────
@@ -113,9 +113,10 @@ export default function Home() {
               <p className="hp-eyebrow"><span aria-hidden="true" /> Private Shia matchmaking</p>
               <h1>{isLoggedIn ? `Welcome back, ${user?.displayName || "friend"}` : "Nikah, with your photo private and your family welcome"}</h1>
               <p className="hp-lede">
-                Nikah-first matchmaking built on trust: your photo stays hidden
-                until you allow it, your wali can be part of the conversation,
-                and messaging opens only after mutual interest and a verified email.
+                Nikah-first matchmaking built on trust: your photo is visible
+                to signed-in members by default, and you choose who sees it —
+                everyone, members only, or only you. Your wali can be part of
+                the conversation, and messaging opens only after mutual interest and a verified email.
               </p>
               <div className="hp-cta-row">
                 {isLoggedIn ? (<Link to="/dashboard" className="hp-btn-primary">Go to your dashboard <ArrowRight className="w-4 h-4" aria-hidden="true" /></Link>) : (<Link to="/auth/register" className="hp-btn-primary">Create free account <ArrowRight className="w-4 h-4" aria-hidden="true" /></Link>)}
@@ -164,7 +165,7 @@ export default function Home() {
           </div>
           <p className="hp-visual-caption">
             <Lock className="w-3.5 h-3.5" aria-hidden="true" />
-            Photo access, guardian contact, and contact details can unlock only when both sides agree.
+            You control who sees your photo — everyone, signed-in members only, or only you. Guardian contact and contact details are shared only when both sides agree.
           </p>
         </section>
 

@@ -579,7 +579,14 @@ function salvageTruncatedPost(string $raw): ?array
 function aiSlugify(string $title): string
 {
     $slug = strtolower(trim((string)preg_replace('/[^A-Za-z0-9]+/', '-', $title), '-'));
-    $slug = trim(substr($slug, 0, 80), '-');
+    if (strlen($slug) > 80) {
+        // Cut on a word boundary: end at the last '-' within the first 80
+        // chars so a long title never leaves a slug ending mid-word
+        // (the old substr cut produced e.g. "...searching-wel").
+        $cut = strrpos(substr($slug, 0, 80), '-');
+        $slug = ($cut !== false && $cut > 0) ? substr($slug, 0, $cut) : substr($slug, 0, 80);
+    }
+    $slug = trim($slug, '-');
     if ($slug === '') $slug = 'post-' . substr(bin2hex(random_bytes(4)), 0, 8);
 
     $base = $slug;
@@ -644,7 +651,7 @@ function aiListPosts(): void
     if (!$includeAll) {
         $rows = array_map(static fn($r) => array_intersect_key(
             $r,
-            array_flip(['id', 'slug', 'title', 'excerpt', 'category', 'read_time', 'published_at'])
+            array_flip(['id', 'slug', 'title', 'excerpt', 'image_url', 'category', 'read_time', 'published_at'])
         ), $rows);
     }
 

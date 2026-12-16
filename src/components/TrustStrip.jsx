@@ -3,8 +3,8 @@ import { EyeOff, Users, BadgeCheck } from 'lucide-react';
 // The trust strip (conversion batch, 2026-11-29): the three facts that
 // decide a signup for this audience, stated where a visitor lands —
 // photo privacy, family involvement, verified messaging. Every line
-// is a shipped behaviour, not a promise: photos are hidden from guests
-// and member-controlled, wali workflows are built in, and messaging
+// is a shipped behaviour, not a promise: photos are visible to signed-in
+// members by default and member-controlled, wali workflows are built in, and messaging
 // requires a verified email (interests opened to unverified members
 // in the 2026-11-30 fix; the member-side block-unverified setting is
 // the control, and the third item says exactly that). Shown on the
@@ -13,8 +13,8 @@ import { EyeOff, Users, BadgeCheck } from 'lucide-react';
 const ITEMS = [
   {
     icon: EyeOff,
-    title: 'Your photo stays private',
-    body: 'Hidden from guests — you choose exactly who can see it.',
+    title: 'Your photo, your choice',
+    body: 'Visible to signed-in members by default — you choose who sees it: everyone, members only, or only you.',
   },
   {
     icon: Users,

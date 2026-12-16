@@ -95,6 +95,16 @@ const HIDEABLE_FIELDS = [
 // never read each other's privacy choices. Same-device preferences only —
 // nothing here claims server enforcement.
 const SETTINGS_BASE = 'shiarishta_settings';
+// Profile visibility has only two tiers: Public and Private. A legacy
+// stored value of 'members' behaved exactly like Public server-side
+// (profiles are browsable by guests), so it is normalized to 'public'
+// wherever it is loaded — the control then displays Public, and saving
+// writes 'public' or 'private', never 'members'. Photo visibility keeps
+// all three tiers and is NOT normalized by this helper.
+function normalizeProfileVisibility(v) {
+  return v === 'private' ? 'private' : 'public';
+}
+
 function settingsKey() {
   try {
     const raw = localStorage.getItem('sh_session');
@@ -149,7 +159,7 @@ export default function Settings() {
   const [profileLoaded, setProfileLoaded] = useState(false);
 
   const [privacy, setPrivacy] = useState({
-    profileVisibility: 'members', photoVisibility: 'members',
+    profileVisibility: 'public', photoVisibility: 'members',
     contactVisibility: 'members',
     // "Show online status" was removed (2026-11-09, P0 batch): no online
     // status is displayed anywhere in the product, so the toggle promised
@@ -216,7 +226,7 @@ export default function Settings() {
         }));
         setPrivacy((p) => ({
           ...p,
-          profileVisibility: me.visibility || p.profileVisibility,
+          profileVisibility: normalizeProfileVisibility(me.visibility || p.profileVisibility),
           photoVisibility: me.photosVisibility || p.photoVisibility,
           contactVisibility: me.contactVisibility || p.contactVisibility,
           blockUnverified: typeof me.blockUnverified === 'boolean' ? me.blockUnverified : p.blockUnverified,
@@ -462,7 +472,7 @@ export default function Settings() {
     if (savedSettings) {
       try {
         const parsed = JSON.parse(savedSettings);
-        if (parsed.privacy) setPrivacy(prev => ({ ...prev, ...parsed.privacy }));
+        if (parsed.privacy) setPrivacy(prev => ({ ...prev, ...parsed.privacy, profileVisibility: normalizeProfileVisibility(parsed.privacy.profileVisibility || prev.profileVisibility) }));
         if (parsed.notifications) setNotifications(prev => ({ ...prev, ...parsed.notifications }));
         if (parsed.profile) setProfile(prev => ({ ...prev, ...parsed.profile, email: user?.email || '', displayName: prev.displayName || user?.displayName || '' }));
       } catch { /* corrupted — ignore */ }
@@ -682,7 +692,7 @@ export default function Settings() {
                 <h2 className="text-xl font-semibold text-ink">Privacy & Safety</h2>
                 <p className="text-sm text-muted">Enforced by the server on Save — not just hidden in your browser. Photos set to Private are never sent to other members.</p>
                 {[
-                  { key: 'profileVisibility', label: 'Who can see my profile', hint: 'Profiles are browsable by visitors — Public and Members show your profile the same way. Only Private hides it. Your photos are controlled separately below.', type: 'select', options: [{ v: 'public', l: 'Public — anyone' }, { v: 'members', l: 'Members — same profile visibility as Public' }, { v: 'private', l: 'Private — only me' }] },
+                  { key: 'profileVisibility', label: 'Who can see my profile', hint: 'Your profile is visible to everyone — guests and signed-in members alike. Only Private hides it. Your photos are controlled separately below.', type: 'select', options: [{ v: 'public', l: 'Public — anyone' }, { v: 'private', l: 'Private — only me' }] },
                   { key: 'photoVisibility', label: 'Who can see my photos', type: 'select', options: [{ v: 'public', l: 'Public — anyone' }, { v: 'members', l: 'Members only' }, { v: 'private', l: 'Private — only me' }] },
                   { key: 'contactVisibility', label: 'Who can see my contact details', hint: 'Your phone number and email shown on your profile', type: 'select', options: [{ v: 'public', l: 'Public — anyone' }, { v: 'members', l: 'Members only' }, { v: 'private', l: 'Private — only me' }] },
                   { key: 'allowFamilyView', label: 'Allow family members to view profile', hint: 'Wali view links stop working while this is off', type: 'toggle' },
@@ -746,7 +756,7 @@ export default function Settings() {
                     try {
                       const { api } = await import('../lib/api/client');
                       await api.updateProfile(user?.uid || 'me', {
-                        visibility: privacy.profileVisibility,
+                        visibility: normalizeProfileVisibility(privacy.profileVisibility),
                         photos_visibility: privacy.photoVisibility,
                         // Server normalizes these through the same visibility
                         // vocabulary as profile/photos (public/members/private).

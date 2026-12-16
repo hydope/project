@@ -168,6 +168,7 @@ RewriteRule ^seed\.html$ - [G,L]
 #    NOTE: ^profile/ requires the trailing slash, so the SPA's /profile page
 #    is untouched; same for ^members/ vs /profiles.
 RewriteRule ^blog-post/ /blog/ [R=301,L]
+RewriteRule ^biodata/?$ /biodata-maker/ [R=301,L]
 RewriteRule ^user-story/ /how-it-works/ [R=301,L]
 RewriteRule ^testimonials/ /how-it-works/ [R=301,L]
 # /success-stories was renamed /how-it-works (2026-11-10): the page IS

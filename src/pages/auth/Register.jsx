@@ -61,6 +61,22 @@ const THIS_YEAR = new Date().getFullYear();
 const YEAR_OPTIONS = [];
 for (let y = THIS_YEAR - 18; y >= THIS_YEAR - 100; y--) YEAR_OPTIONS.push(String(y));
 
+// Failed-submit scroll target (2026-12-15): the form marks invalid fields
+// through `fieldErrors` (rendered as role="alert" text under each field);
+// the inputs themselves carry stable ids. This maps each validation key to
+// its field's element id, in on-screen order, so a failed submit can
+// scroll the FIRST invalid field into view. dateOfBirth maps to the first
+// DOB select (dobDay); tos maps to the terms checkbox.
+const FIELD_ELEMENT_IDS = {
+  displayName: 'displayName',
+  email: 'email',
+  password: 'password',
+  dateOfBirth: 'dobDay',
+  sect: 'sect',
+  tos: 'tosAccepted',
+};
+const FIELD_SCROLL_ORDER = ['displayName', 'email', 'password', 'dateOfBirth', 'sect', 'tos'];
+
 // The day/month/year state logic (days-in-month, clamping, assembly, draft
 // restore) lives in src/lib/dobParts.js — pure functions, unit-tested in CI.
 
@@ -183,13 +199,27 @@ export default function Register() {
     // Event log (2026-11-15): which fields block signups, in aggregate —
     // field names + messages only, never the typed values.
     if (Object.keys(errs).length) logValidation('register', errs);
-    return Object.keys(errs).length === 0;
+    return errs;
+  };
+
+  // On a failed submit, bring the first invalid field (in on-screen
+  // order) into view and focus it when it is focusable, so the member
+  // lands on the field that needs fixing instead of hunting for it.
+  const scrollToFirstInvalidField = (errs) => {
+    const firstKey = FIELD_SCROLL_ORDER.find(key => errs[key]);
+    if (!firstKey) return;
+    const el = document.getElementById(FIELD_ELEMENT_IDS[firstKey]);
+    if (!el) return;
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if (typeof el.focus === 'function') el.focus({ preventScroll: true });
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!validate()) {
+    const errs = validate();
+    if (Object.keys(errs).length) {
       setError('Please fix the highlighted fields below.');
+      scrollToFirstInvalidField(errs);
       return;
     }
     setLoading(true);
@@ -277,7 +307,12 @@ export default function Register() {
               the repeat field pure friction. */}
           <SocialLogin mode="signup" placement="top" onRegisterStart={markStart} />
 
-          <form onSubmit={handleSubmit} className="space-y-5">
+          {/* noValidate: native HTML5 bubbles pre-empt the custom
+              validate() whenever a required field is empty or the
+              email type mismatches, so the summary/highlight feedback
+              never ran in the common failure paths (Phase 0 retest,
+              2026-12-15). validate() owns all feedback now. */}
+          <form onSubmit={handleSubmit} noValidate className="space-y-5">
             <div>
               <label htmlFor="displayName" className="block mb-1.5 text-sm font-medium" style={{ color: 'var(--color-ink-secondary)' }}>Full Name</label>
               <div className="relative">
@@ -384,11 +419,21 @@ export default function Register() {
             </div>
 
             <label className="flex items-start gap-3 text-sm cursor-pointer" style={{ color: 'var(--color-ink-secondary)' }}>
-              <input type="checkbox" checked={tosAccepted} onChange={e => { markStart(); setTosAccepted(e.target.checked); setFieldErrors(prev => ({ ...prev, tos: '' })); }}
+              <input type="checkbox" id="tosAccepted" checked={tosAccepted} onChange={e => { markStart(); setTosAccepted(e.target.checked); setFieldErrors(prev => ({ ...prev, tos: '' })); }}
                 className="mt-1 w-4 h-4 flex-shrink-0" style={{ accentColor: 'var(--color-primary)' }} aria-describedby="tos-error" />
               <span>I agree to the <Link to="/terms" className="link-primary font-medium">Terms of Service</Link> and <Link to="/privacy" className="link-primary font-medium">Privacy Policy</Link>.</span>
             </label>
             {fieldErrors.tos && <p id="tos-error" role="alert" className="-mt-3 text-xs" style={{ color: 'var(--color-danger)' }}>{fieldErrors.tos}</p>}
+
+            {/* The error summary also renders directly above the submit
+                button (in addition to the one at the top of the card), so
+                it is in view at the moment of a failed submit even after
+                scrolling through the form. */}
+            {error && (
+              <div role="alert" className="p-4 rounded-xl text-sm" style={{ background: 'var(--color-danger-subtle)', border: '1px solid color-mix(in srgb, var(--color-danger) 25%, transparent)', color: 'var(--color-danger)' }}>
+                {error}
+              </div>
+            )}
 
             <button type="submit" disabled={loading} className="btn btn-primary w-full py-3.5 text-base">
               {loading ? 'Creating account…' : 'Create Account'}

@@ -36,7 +36,7 @@ const SORTS = [
 ];
 
 const DEFAULT_FILTERS = {
-  search: '', gender: '', minAge: '', maxAge: '', country: '',
+  search: '', gender: '', minAge: '', maxAge: '', country: '', city: '',
   sect: 'Any sect', marja: 'Any marja', religiosity: 'Any level', education: 'Any education',
   syedStatus: 'Any', modesty: 'Any', photo: 'any', verifiedOnly: false, sort: 'match',
   // Height is picked with the chooser (2026-11-14) and derived to cm for
@@ -56,7 +56,7 @@ const clean = (v) => (v === undefined || sentinels.has(String(v)) ? undefined : 
 // Filter params that can arrive in the URL (hero search / shared links).
 // `view` is deliberately not one of them: it is display state, so clearing
 // filters or switching view must never silently drop the other.
-const URL_FILTER_KEYS = ['gender', 'country', 'sect', 'search', 'minAge', 'maxAge'];
+const URL_FILTER_KEYS = ['gender', 'country', 'city', 'sect', 'search', 'minAge', 'maxAge'];
 
 // Initial filters from the URL (conversion batch, 2026-11-29): the hero
 // search on the homepage and landing pages links here as
@@ -79,6 +79,8 @@ function filtersFromSearchParams(searchParams) {
   if (g === 'male' || g === 'female') init.gender = g;
   const c = searchParams.get('country');
   if (c && c.length <= 60) init.country = c;
+  const ct = searchParams.get('city');
+  if (ct && ct.length <= 60) init.city = ct;
   const s = searchParams.get('sect');
   if (s && SECT_FILTERS.includes(s)) init.sect = s;
   const q = searchParams.get('search');
@@ -461,6 +463,7 @@ export function BrowseProfiles() {
     minAge: clean(filters.minAge),
     maxAge: clean(filters.maxAge),
     country: clean(filters.country),
+    city: clean(filters.city),
     sect: clean(filters.sect),
     marja: clean(filters.marja),
     religiosity: clean(filters.religiosity),
@@ -584,9 +587,13 @@ export function BrowseProfiles() {
     if (Array.isArray(v)) return v.length > 0;
     // Height chooser parts count when they form a complete height.
     if (k === 'minHeightParts' || k === 'maxHeightParts') return heightPartsToCm(v) !== null;
-    // 'Any' is a default, not a selection — the bare value is what the
-    // syedStatus/modesty selects send (the others send 'Any sect' etc).
-    if (typeof v === 'string') return v && !['Any', 'Any sect', 'Any level', 'Any education', 'any'].includes(v);
+    // An "Any …" value is a default, not a selection — the bare value is
+    // what the syedStatus/modesty selects send (the others send 'Any sect',
+    // 'Any marja', etc). Never count a default-valued filter as active:
+    // a fresh load must show 0 active, not "1 active: Marja': Any marja".
+    // The generic /^any\b/ test covers every current and future
+    // Any-prefixed default, not just the ones listed in `sentinels`.
+    if (typeof v === 'string') return !!v && !sentinels.has(String(v)) && !/^any\b/i.test(String(v));
     return false;
   });
   const activeFilterCount = activeFilterEntries.length;
@@ -604,7 +611,7 @@ export function BrowseProfiles() {
   // The badge count alone never said WHICH filters were on — name them for
   // the tooltip and screen readers.
   const activeFilterNames = activeFilterEntries.map(([k, v]) => {
-    const labels = { gender: 'Looking for', minAge: 'Min age', maxAge: 'Max age', country: 'Country', sect: 'Sect', marja: "Marja'", religiosity: 'Religiosity', education: 'Education', syedStatus: 'Syed status', modesty: 'Modesty', photo: 'Photo', verifiedOnly: 'Verified only', sort: 'Sort', search: 'Search', minHeightParts: 'Min height', maxHeightParts: 'Max height', citizenship: 'Citizenship', incomeRange: 'Income', hobbies: 'Hobbies', language: 'Language', residencyStatus: 'Residency', maritalStatus: 'Marital status', convertStatus: 'Muslim background' };
+    const labels = { gender: 'Looking for', minAge: 'Min age', maxAge: 'Max age', country: 'Country', city: 'City', sect: 'Sect', marja: "Marja'", religiosity: 'Religiosity', education: 'Education', syedStatus: 'Syed status', modesty: 'Modesty', photo: 'Photo', verifiedOnly: 'Verified only', sort: 'Sort', search: 'Search', minHeightParts: 'Min height', maxHeightParts: 'Max height', citizenship: 'Citizenship', incomeRange: 'Income', hobbies: 'Hobbies', language: 'Language', residencyStatus: 'Residency', maritalStatus: 'Marital status', convertStatus: 'Muslim background' };
     return `${labels[k] || k}: ${v === true ? 'on' : Array.isArray(v) ? v.join(', ') : (k === 'minHeightParts' || k === 'maxHeightParts') ? (cmToFeetInches(heightPartsToCm(v)) || '') : v}`;
   }).join(', ');
   // The Recently Active rail belongs to the untouched default view. The one

@@ -52,7 +52,7 @@ export default function Blog() {
 
   // DB posts first (newest), then static. De-dupe by slug.
   const seen = new Set();
-  const all = [...dbPosts, ...staticArticles].filter(a => {
+  const all = [...dbPosts, ...staticArticles.map(a => ({ ...a, readTime: normalizeReadTime(a.readTime) }))].filter(a => {
     if (seen.has(a.slug)) return false;
     seen.add(a.slug);
     return true;
@@ -68,8 +68,8 @@ export default function Blog() {
           <p style={{ color: 'var(--color-ink-secondary)', fontSize: '1.0625rem' }}>Thoughtful articles on intentional matchmaking.</p>
         </section>
         <section style={{ maxWidth: '1200px', margin: '0 auto', padding: '0 1.5rem 4rem' }}>
-          <div className="flex gap-2 mb-6 overflow-x-auto pb-2">
-            {categories.map(cat => (<button key={cat} onClick={() => setActiveCategory(cat)} className={'px-4 py-2 rounded-xl text-sm font-medium whitespace-nowrap transition-all ' + (activeCategory === cat ? 'button primary' : 'button ghost')} style={activeCategory === cat ? {} : { border: '1px solid var(--color-border)', color: 'var(--color-ink-secondary)' }}>{cat}</button>))}
+          <div className="flex gap-2 mb-6 overflow-x-auto pb-2 no-scrollbar">
+            {categories.map(cat => (<button key={cat} onClick={() => setActiveCategory(cat)} className={'flex-none px-4 py-2 rounded-xl text-sm font-medium whitespace-nowrap transition-all ' + (activeCategory === cat ? 'button primary' : 'button ghost')} style={activeCategory === cat ? {} : { border: '1px solid var(--color-border)', color: 'var(--color-ink-secondary)' }}>{cat}</button>))}
           </div>
           {filtered.length === 0 ? (
             <div className="empty-state text-center py-12">

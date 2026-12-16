@@ -193,6 +193,11 @@ function siteSettingsPayload(): array
         'waitingInterestsBannerEnabled' => siteSettingBool('waiting_interests_banner_enabled', true),
         'activeSuggestionsEnabled' => siteSettingBool('active_suggestions_enabled', true),
         'photoNudgeEnabled' => siteSettingBool('photo_nudge_enabled', true),
+        // Assistant facts-first (2026-12-15): when ON, a question that
+        // strongly matches a platform fact is answered with that fact
+        // instantly instead of waiting on the model. Panel-controlled
+        // like every other behaviour surface.
+        'aiFactsFirstEnabled' => siteSettingBool('ai_facts_first_enabled', true),
     ];
 }
 
@@ -275,6 +280,7 @@ function adminSiteSettingsUpdate(): void
     $boolField('waitingInterestsBannerEnabled', 'waiting_interests_banner_enabled');
     $boolField('activeSuggestionsEnabled', 'active_suggestions_enabled');
     $boolField('photoNudgeEnabled', 'photo_nudge_enabled');
+    $boolField('aiFactsFirstEnabled', 'ai_facts_first_enabled');
 
     if (!$wrote) {
         je('Nothing to save.', 400);

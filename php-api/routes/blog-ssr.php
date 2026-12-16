@@ -416,7 +416,14 @@ function blogSsr(string $slug): void
     $title = (string)($post['title'] ?? '');
     $excerpt = (string)($post['excerpt'] ?? '');
     $category = (string)($post['category'] ?? 'Guidance');
+    // Stored read_time is "N min" (aiComputeReadTime), but AI-written rows
+    // can carry "N min read" or "N minread" — normalize to "N min" before
+    // the byline below appends " read", so it never renders "4 minread
+    // read" or "4 min read read". The SPA normalizes the same way.
     $readTime = (string)($post['read_time'] ?? '5 min');
+    if (preg_match('/(\d+)\s*min/i', $readTime, $rtm)) {
+        $readTime = $rtm[1] . ' min';
+    }
     $date = substr((string)($post['published_at'] ?? ''), 0, 10);
     $image = (string)($post['image_url'] ?? '');
     if ($image === '') {

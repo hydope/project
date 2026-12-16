@@ -54,6 +54,7 @@ export const api = {
   withdrawInterest: (pid) => unwrap(matchesRepo.withdrawInterest(pid), 'Could not withdraw interest.'),
   declineInterest: (pid) => unwrap(matchesRepo.declineInterest(pid), 'Could not decline this request.'),
   getReceivedInterests: () => unwrap(matchesRepo.receivedInterests(), 'Could not load requests.'),
+  getSentInterests: () => unwrap(matchesRepo.sentInterests(), 'Could not load sent interests.'),
   startConversation: (pid) => unwrap(matchesRepo.startConversation(pid), 'Could not start the conversation.'),
 
   // ── Favourites (saved profiles) ──
