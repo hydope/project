@@ -301,6 +301,30 @@ route('GET /analytics reads the time series', 'GET', ['analytics'], 'FROM users'
 // matched to that visitor's earliest pageview — so the handler must
 // actually run those two lookups, and the payload must carry a
 // resolvedSources block whose method counts sum to its total.
+//
+// Fixture: the stub serves ONE row for every query, so the row below
+// plays all three parts in turn — a signup with NO stored attribution
+// (empty utm + referrer, so it lands in the resolver's pending set;
+// with the default empty stub the branch never fires and the two
+// lookups below never execute), that same visitor's registration
+// event (same created_at, so it matches inside the resolver's
+// [-30min, +60s] window), and the visitor's earliest pageview
+// (channel blank, so the classifier fallback runs). Restored to the
+// empty stub right after the payload check.
+fakeResponses([[
+    'n' => 0, 'id' => 'user-proof-1', 'email' => 'member@test.local',
+    'user_id' => 'user-proof-1', 'role' => 'member', 'display_name' => 'Member',
+    'account_name' => 'Member', 'profile_name' => 'Member',
+    'target_type' => 'profile', 'target_id' => 'user-proof-1', 'storage_path' => null,
+    'verification_status' => 'unverified', 'verification_note' => null,
+    'is_admin' => 0, 'email_verified' => 0,
+    'created_at' => '2026-12-15 12:00:00', 'joined_at' => '2026-12-15 12:00:00',
+    'signup_utm_source' => '', 'signup_referrer_host' => '', 'signup_landing_path' => '',
+    'visitor_hash' => 'hash-proof-1',
+    'channel' => '', 'referrer_host' => '', 'utm_source' => '', 'path' => '/city/dallas',
+    'source' => '', 'campaign' => '',
+    'city' => '', 'country' => '', 'bio' => '', 'expectations' => '',
+]]);
 route(
     'GET /analytics matches registration events for source resolution',
     'GET', ['analytics'],
@@ -332,6 +356,9 @@ check(
     $analyticsThrew !== '' ? 'threw: ' . $analyticsThrew
         : 'resolvedSources missing or inconsistent: ' . substr((string)json_encode($resolvedBlock), 0, 120)
 );
+// Restore the empty stub: the attribution fixture above must not leak
+// into the suites below.
+fakeResponses([]);
 
 // Manual account verification: the queue a moderator works through.
 // 2026-11-09 unification: the queue lists FROM the verifications table
