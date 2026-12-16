@@ -693,7 +693,7 @@ export default function Settings() {
                 <p className="text-sm text-muted">Enforced by the server on Save — not just hidden in your browser. A photo set to Private is only ever sent as a heavy blur; the clear photo opens solely for people you approve or match with.</p>
                 {[
                   { key: 'profileVisibility', label: 'Who can see my profile', hint: 'Your profile is visible to everyone — guests and signed-in members alike. Only Private hides it. Your photos are controlled separately below.', type: 'select', options: [{ v: 'public', l: 'Public — anyone' }, { v: 'private', l: 'Private — only me' }] },
-                  { key: 'photoVisibility', label: 'Who can see my photos', type: 'select', options: [{ v: 'public', l: 'Public — anyone' }, { v: 'members', l: 'Members only' }, { v: 'private', l: 'Private — blurred until you approve or match' }] },
+                  { key: 'photoVisibility', label: 'Who can see my photos', hint: 'Profiles with photos get more matches.', type: 'select', options: [{ v: 'public', l: 'Public — anyone' }, { v: 'members', l: 'Members only' }, { v: 'private', l: 'Private — blurred until you approve or match' }] },
                   { key: 'contactVisibility', label: 'Who can see my contact details', hint: 'Your phone number and email shown on your profile', type: 'select', options: [{ v: 'public', l: 'Public — anyone' }, { v: 'members', l: 'Members only' }, { v: 'private', l: 'Private — only me' }] },
                   { key: 'allowFamilyView', label: 'Allow family members to view profile', hint: 'Wali view links stop working while this is off', type: 'toggle' },
                   { key: 'blockUnverified', label: 'Block unverified members', hint: 'Members whose email is not verified cannot see your profile or send interest', type: 'toggle' },
@@ -806,6 +806,7 @@ export default function Settings() {
                       <option value="private">Private — blurred until you approve or match</option>
                     </select>
                   </label>
+                  <p className="text-xs text-muted mt-1.5">Profiles with photos get more matches.</p>
                   <p className="text-xs text-muted mt-1.5">Applies when you press “Save privacy settings” above.</p>
                 </div>
 

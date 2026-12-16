@@ -1246,6 +1246,7 @@ function StepPrivacy({ data, update, errors }) {
             );
           })}
         </div>
+        <p className="text-xs text-muted mt-2">Profiles with photos get more matches.</p>
       </Field>
 
       <Field label="Profile visibility">

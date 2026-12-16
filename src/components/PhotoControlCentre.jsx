@@ -123,6 +123,7 @@ export default function PhotoControlCentre({ onChange }) {
           {state.paused ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
           {state.paused ? 'Unhide my profile' : 'Hide my profile now'}
         </button>
+        <p className="text-xs text-muted basis-full">Profiles with photos get more matches.</p>
       </div>
 
       {/* Per-person reveal */}
