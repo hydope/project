@@ -489,6 +489,7 @@ function routeAdmin(string $method, array $segments): void
     if ($method === 'GET' && $action === 'overview') { adminOverview(); return; }
     if ($method === 'GET' && $action === 'health') { adminHealth(); return; }
     if ($method === 'GET' && $action === 'analytics') { adminAnalytics(); return; }
+    if ($method === 'GET' && $action === 'engagement') { adminEngagement(); return; }
     if ($method === 'GET' && $action === 'photo-lift') { adminPhotoLift(); return; }
     if ($method === 'GET' && $action === 'seo') { adminSeoAnalytics(); return; }
     if ($method === 'GET' && $action === 'events') { adminClientEvents(); return; }
@@ -1432,6 +1433,148 @@ function adminAnalytics(): void
                 'color' => 'var(--color-primary)',
             ],
         ],
+    ]);
+}
+
+// GET /api/admin/engagement?range=7d|30d|all — the detail behind the
+// analytics headline numbers (2026-12-15, Syed's order): WHO matches
+// whom, who sends how many requests, and conversation-level detail.
+//
+// REAL members only — the adminAnalytics() definition — on BOTH sides
+// of every relationship, so test/seeded/admin threads never appear.
+// Request counts are windowed by the range; the match list is
+// current-state. Message METADATA only: counts and timestamps — this
+// endpoint never selects a message body.
+function adminEngagement(): void
+{
+    requireAdminUser();
+
+    $rangeParam = (string)($_GET['range'] ?? '7d');
+    $range = in_array($rangeParam, ['7d', '30d', 'all'], true) ? $rangeParam : '7d';
+    $days = ['7d' => 7, '30d' => 30, 'all' => null][$range];
+
+    $queryRows = function (string $sql, array $params = []): array {
+        try {
+            $stmt = db()->prepare($sql);
+            $stmt->execute($params);
+            return $stmt->fetchAll();
+        } catch (Throwable) {
+            return [];
+        }
+    };
+
+    // REAL member predicate (users alias u, profiles alias p) — the same
+    // definition adminAnalytics() uses, repeated per-function as elsewhere
+    // in this file.
+    $real = "u.is_admin = 0 AND u.is_test = 0 AND u.email NOT LIKE 'seeded-%@shiarishta.com' AND COALESCE(p.is_seeded, 0) = 0";
+    $joinP = 'LEFT JOIN profiles p ON p.user_id = u.id';
+    $partnerReal = fn(string $col): string => sprintf(
+        "EXISTS (SELECT 1 FROM users ux LEFT JOIN profiles px ON px.user_id = ux.id WHERE ux.id = %s AND ux.is_admin = 0 AND ux.is_test = 0 AND ux.email NOT LIKE 'seeded-%%@shiarishta.com' AND COALESCE(px.is_seeded, 0) = 0)",
+        $col
+    );
+
+    // ── Matches: every current mutual pair, real ↔ real ─────────────────
+    $matchRows = $queryRows(
+        "SELECT i1.from_user_id AS a_id, i1.to_user_id AS b_id,
+                COALESCE(pa.display_name, ua.display_name) AS a_name,
+                COALESCE(pb.display_name, ub.display_name) AS b_name,
+                GREATEST(i1.created_at, i2.created_at) AS matched_at,
+                c.id AS conversation_id,
+                (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = c.id) AS message_count,
+                (SELECT MAX(m2.created_at) FROM messages m2 WHERE m2.conversation_id = c.id) AS last_message_at
+           FROM interests i1
+           JOIN interests i2 ON i2.from_user_id = i1.to_user_id AND i2.to_user_id = i1.from_user_id
+           JOIN users ua ON ua.id = i1.from_user_id
+           JOIN users ub ON ub.id = i1.to_user_id
+           LEFT JOIN profiles pa ON pa.user_id = i1.from_user_id
+           LEFT JOIN profiles pb ON pb.user_id = i1.to_user_id
+           LEFT JOIN conversations c ON (c.user_a = i1.from_user_id AND c.user_b = i1.to_user_id)
+                                     OR (c.user_a = i1.to_user_id AND c.user_b = i1.from_user_id)
+          WHERE i1.from_user_id < i1.to_user_id
+            AND " . $partnerReal('i1.from_user_id') . "
+            AND " . $partnerReal('i1.to_user_id') . "
+          ORDER BY matched_at DESC
+          LIMIT 200"
+    );
+    $matches = array_map(fn(array $r): array => [
+        'aId' => (string)$r['a_id'],
+        'aName' => (string)($r['a_name'] ?? ''),
+        'bId' => (string)$r['b_id'],
+        'bName' => (string)($r['b_name'] ?? ''),
+        'matchedAt' => $r['matched_at'] ?? null,
+        'hasConversation' => ($r['conversation_id'] ?? null) !== null,
+        'messageCount' => (int)($r['message_count'] ?? 0),
+        'lastMessageAt' => $r['last_message_at'] ?? null,
+    ], $matchRows);
+
+    // ── Requests by member: sent / received / received-but-unanswered ──
+    // Counts are windowed by the range; "unanswered" means the member
+    // never sent an interest back (the reply check itself is not
+    // windowed — a reply is a reply whenever it happened).
+    $since = $days !== null ? "AND i.created_at >= DATE_SUB(UTC_TIMESTAMP(), INTERVAL {$days} DAY)" : '';
+    $requestRows = $queryRows(
+        "SELECT * FROM (
+             SELECT u.id AS user_id, COALESCE(p.display_name, u.display_name) AS display_name,
+                    (SELECT COUNT(*) FROM interests i WHERE i.from_user_id = u.id {$since}
+                       AND " . $partnerReal('i.to_user_id') . ") AS sent,
+                    (SELECT COUNT(*) FROM interests i WHERE i.to_user_id = u.id {$since}
+                       AND " . $partnerReal('i.from_user_id') . ") AS received,
+                    (SELECT COUNT(*) FROM interests i WHERE i.to_user_id = u.id {$since}
+                       AND " . $partnerReal('i.from_user_id') . "
+                       AND NOT EXISTS (SELECT 1 FROM interests r
+                                        WHERE r.from_user_id = u.id AND r.to_user_id = i.from_user_id)) AS unanswered
+               FROM users u {$joinP}
+              WHERE {$real}
+         ) t
+          WHERE t.sent > 0 OR t.received > 0
+          ORDER BY (t.sent + t.received) DESC, t.display_name ASC
+          LIMIT 200"
+    );
+    $requests = array_map(fn(array $r): array => [
+        'userId' => (string)$r['user_id'],
+        'displayName' => (string)($r['display_name'] ?? ''),
+        'sent' => (int)($r['sent'] ?? 0),
+        'received' => (int)($r['received'] ?? 0),
+        'unanswered' => (int)($r['unanswered'] ?? 0),
+    ], $requestRows);
+
+    // ── Conversations: every real ↔ real thread, metadata only ─────────
+    $convRows = $queryRows(
+        "SELECT c.id AS conversation_id, c.user_a AS a_id, c.user_b AS b_id,
+                COALESCE(pa.display_name, ua.display_name) AS a_name,
+                COALESCE(pb.display_name, ub.display_name) AS b_name,
+                c.created_at AS started_at,
+                (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = c.id) AS message_count,
+                (SELECT MAX(m.created_at) FROM messages m WHERE m.conversation_id = c.id) AS last_message_at,
+                COALESCE((SELECT MAX(m.created_at) FROM messages m WHERE m.conversation_id = c.id), c.created_at) AS last_activity
+           FROM conversations c
+           JOIN users ua ON ua.id = c.user_a
+           JOIN users ub ON ub.id = c.user_b
+           LEFT JOIN profiles pa ON pa.user_id = c.user_a
+           LEFT JOIN profiles pb ON pb.user_id = c.user_b
+          WHERE " . $partnerReal('c.user_a') . "
+            AND " . $partnerReal('c.user_b') . "
+          " . ($days !== null ? "AND COALESCE((SELECT MAX(m.created_at) FROM messages m WHERE m.conversation_id = c.id), c.created_at) >= DATE_SUB(UTC_TIMESTAMP(), INTERVAL {$days} DAY)" : '') . "
+          ORDER BY last_activity DESC
+          LIMIT 200"
+    );
+    $conversations = array_map(fn(array $r): array => [
+        'id' => (string)$r['conversation_id'],
+        'aId' => (string)$r['a_id'],
+        'aName' => (string)($r['a_name'] ?? ''),
+        'bId' => (string)$r['b_id'],
+        'bName' => (string)($r['b_name'] ?? ''),
+        'startedAt' => $r['started_at'] ?? null,
+        'messageCount' => (int)($r['message_count'] ?? 0),
+        'lastMessageAt' => $r['last_message_at'] ?? null,
+    ], $convRows);
+
+    json([
+        'ok' => true,
+        'range' => $range,
+        'matches' => $matches,
+        'requests' => $requests,
+        'conversations' => $conversations,
     ]);
 }
 

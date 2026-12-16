@@ -4,7 +4,7 @@ import Layout from '@/layouts/AdminLayout';
 import { http } from '@/lib/api/transport';
 import {
   BarChart3, RefreshCw, TrendingDown, TrendingUp,
-  Users, Eye, UserPlus, FileImage, MessageCircle,
+  Users, Eye, UserPlus, FileImage, MessageCircle, Heart, Send,
   Monitor, Smartphone, Tablet, ExternalLink, Globe, MousePointerClick,
 } from 'lucide-react';
 
@@ -129,11 +129,18 @@ function fmtJoined(iso) {
   return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
 }
 
+function fmtDateTime(iso) {
+  if (!iso) return '—';
+  const d = new Date(String(iso).replace(' ', 'T') + (String(iso).endsWith('Z') ? '' : 'Z'));
+  return Number.isNaN(d.getTime()) ? '—' : d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+}
+
 export default function AdminAnalytics() {
   const [range, setRange] = useState('7d');
   const [customFrom, setCustomFrom] = useState('');
   const [customTo, setCustomTo] = useState('');
   const [data, setData] = useState(null);
+  const [engagementDetail, setEngagementDetail] = useState(null);
   const [seo, setSeo] = useState(null);
   const [leads, setLeads] = useState(null);
   const [nudges, setNudges] = useState(null);
@@ -150,14 +157,17 @@ export default function AdminAnalytics() {
     try {
       const customQs = range === 'custom' && customFrom && customTo ? `&from=${customFrom}&to=${customTo}` : '';
       const seoRange = ['7d', '30d', '90d', 'all'].includes(range) ? range : '7d';
-      const [a, s, l, n, c] = await Promise.all([
+      const engRange = ['7d', '30d', 'all'].includes(range) ? range : '7d';
+      const [a, s, l, n, c, eng] = await Promise.all([
         http.get(`/api/admin/analytics?range=${range}${customQs}`),
         http.get(`/api/admin/seo?range=${seoRange}`).catch(() => null),
         http.get('/api/admin/leads?limit=8').catch(() => null),
         http.get('/api/admin/nudges').catch(() => null),
         http.get('/api/admin/costs').catch(() => null),
+        http.get(`/api/admin/engagement?range=${engRange}`).catch(() => null),
       ]);
       setData(a);
+      setEngagementDetail(eng);
       setSeo(s);
       setLeads(l);
       setNudges(n);
@@ -224,6 +234,9 @@ export default function AdminAnalytics() {
   const rt = data?.rangeTotals || {};
   const ranged = range !== '24h';
   const rangeLabel = { '7d': '7 days', '30d': '30 days', '90d': '90 days', all: 'all time', custom: 'custom range' }[range] || '';
+  // The engagement endpoint serves 7d/30d/all only; other page ranges
+  // fall back to 7d there (same pattern as seoRange in load()).
+  const engRangeLabel = { '7d': '7 days', '30d': '30 days', all: 'all time' }[['7d', '30d', 'all'].includes(range) ? range : '7d'];
   const signupsPerDay = rt.days > 0 && rt.signups != null ? (rt.signups / rt.days) : 0;
   const insight = data?.insight || '';
   const steps = data?.funnel?.steps || [];
@@ -821,6 +834,114 @@ Joined, but invisible in browse — email not confirmed, or profile unfinished. 
             )}
           </section>
         </div>
+
+        {/* Engagement detail (2026-12-15): the people behind the headline
+            numbers — who matched whom, who sends how many requests, and
+            every conversation's metadata. Real members only; message
+            bodies are never fetched, counts and timestamps only. */}
+        <section className="rounded-xl border border-line/20 bg-elevated p-5 mb-6">
+          <h3 className="text-sm font-bold text-ink mb-1">Engagement detail</h3>
+          <p className="text-xs text-muted mb-4">
+            Real members only. Request counts cover the last {engRangeLabel}; matches are current.
+            Message counts and times only — never message content.
+          </p>
+
+          <h4 className="text-xs font-bold text-ink mb-2 inline-flex items-center gap-2">
+            <Heart className="w-4 h-4 text-muted" /> Matches ({(engagementDetail?.matches || []).length})
+          </h4>
+          {loading ? <div className="skeleton h-24 rounded mb-5" /> : (engagementDetail?.matches || []).length ? (
+            <div className="overflow-x-auto mb-5">
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="text-left text-muted">
+                    <th className="font-semibold py-1.5 pr-3">Member</th>
+                    <th className="font-semibold py-1.5 pr-3">Matched with</th>
+                    <th className="font-semibold py-1.5 pr-3">Matched</th>
+                    <th className="font-semibold py-1.5 pr-3">Conversation</th>
+                    <th className="font-semibold py-1.5 pr-3">Messages</th>
+                    <th className="font-semibold py-1.5">Last message</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(engagementDetail?.matches || []).map((m) => (
+                    <tr key={`${m.aId}-${m.bId}`} className="border-t border-line/10">
+                      <td className="py-1.5 pr-3 font-semibold text-ink">{m.aName || '—'}</td>
+                      <td className="py-1.5 pr-3 font-semibold text-ink">{m.bName || '—'}</td>
+                      <td className="py-1.5 pr-3 text-muted whitespace-nowrap">{fmtJoined(m.matchedAt)}</td>
+                      <td className="py-1.5 pr-3">{m.hasConversation ? 'Yes' : 'Not yet'}</td>
+                      <td className="py-1.5 pr-3">{m.messageCount}</td>
+                      <td className="py-1.5 text-muted whitespace-nowrap">{fmtDateTime(m.lastMessageAt)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p className="text-xs text-muted mb-5">No mutual matches yet.</p>
+          )}
+
+          <h4 className="text-xs font-bold text-ink mb-2 inline-flex items-center gap-2">
+            <Send className="w-4 h-4 text-muted" /> Requests by member ({(engagementDetail?.requests || []).length})
+          </h4>
+          {loading ? <div className="skeleton h-24 rounded mb-5" /> : (engagementDetail?.requests || []).length ? (
+            <div className="overflow-x-auto mb-5">
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="text-left text-muted">
+                    <th className="font-semibold py-1.5 pr-3">Member</th>
+                    <th className="font-semibold py-1.5 pr-3">Sent</th>
+                    <th className="font-semibold py-1.5 pr-3">Received</th>
+                    <th className="font-semibold py-1.5">Received, unanswered</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(engagementDetail?.requests || []).map((r) => (
+                    <tr key={r.userId} className="border-t border-line/10">
+                      <td className="py-1.5 pr-3 font-semibold text-ink">{r.displayName || '—'}</td>
+                      <td className="py-1.5 pr-3">{r.sent}</td>
+                      <td className="py-1.5 pr-3">{r.received}</td>
+                      <td className="py-1.5">{r.unanswered}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p className="text-xs text-muted mb-5">No requests in this range yet.</p>
+          )}
+
+          <h4 className="text-xs font-bold text-ink mb-2 inline-flex items-center gap-2">
+            <MessageCircle className="w-4 h-4 text-muted" /> Conversations ({(engagementDetail?.conversations || []).length})
+          </h4>
+          {loading ? <div className="skeleton h-24 rounded" /> : (engagementDetail?.conversations || []).length ? (
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="text-left text-muted">
+                    <th className="font-semibold py-1.5 pr-3">Member</th>
+                    <th className="font-semibold py-1.5 pr-3">Talking with</th>
+                    <th className="font-semibold py-1.5 pr-3">Started</th>
+                    <th className="font-semibold py-1.5 pr-3">Messages</th>
+                    <th className="font-semibold py-1.5">Last message</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(engagementDetail?.conversations || []).map((c) => (
+                    <tr key={c.id} className="border-t border-line/10">
+                      <td className="py-1.5 pr-3 font-semibold text-ink">{c.aName || '—'}</td>
+                      <td className="py-1.5 pr-3 font-semibold text-ink">{c.bName || '—'}</td>
+                      <td className="py-1.5 pr-3 text-muted whitespace-nowrap">{fmtDateTime(c.startedAt)}</td>
+                      <td className="py-1.5 pr-3">{c.messageCount}</td>
+                      <td className="py-1.5 text-muted whitespace-nowrap">{fmtDateTime(c.lastMessageAt)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p className="text-xs text-muted">No conversations in this range yet.</p>
+          )}
+        </section>
 
         {/* Thin-SEO location report (report only — displayed location
             counts are not refreshed or changed here) */}
