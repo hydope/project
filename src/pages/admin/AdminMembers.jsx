@@ -1,7 +1,8 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import Layout from '@/layouts/AdminLayout';
-import { http, apiUrl } from '@/lib/api/transport';
+import { http } from '@/lib/api/transport';
+import { useAuthedImage } from '@/lib/api/useAuthedImage';
 import { Search, Users, RefreshCw, X, ShieldCheck, Ban, History, Mail, Check, Pencil, Upload, Sprout, FlaskConical, Trash2, Loader2, Send } from 'lucide-react';
 
 // Prefilled admin-to-member message templates (2026-12-16). The template is
@@ -25,6 +26,29 @@ const MESSAGE_TEMPLATES = [
  * Selecting a member loads /api/admin/user/:id, which returns their reports,
  * verifications, interests, prior admin actions and message count in one call.
  */
+// Member photo through the admin-only endpoint GET /api/admin/users/:id/photo
+// (2026-12-16). An <img> cannot send the Bearer header, so — the same
+// mechanism the member-facing cards use — the bytes are fetched with the
+// admin token via useAuthedImage and rendered from a blob URL; no credential
+// ever appears in an image URL. The endpoint ignores the member's photo tier
+// and profile visibility, which is the point: moderation can inspect locked
+// photos, and only inside this panel. Locked-photo views are audit-logged
+// server-side.
+function MemberPhoto({ userId, hasPhoto, className = '', style, reloadKey = 0 }) {
+  const { url } = useAuthedImage(hasPhoto && userId ? `/api/admin/users/${userId}/photo` : null, reloadKey);
+  if (!hasPhoto) {
+    return (
+      <div className={`flex items-center justify-center bg-hover text-muted text-[10px] ${className}`} style={style} aria-label="No photo">
+        No photo
+      </div>
+    );
+  }
+  if (!url) {
+    return <div className={`bg-hover ${className}`} style={style} aria-label="Member photo loading" />;
+  }
+  return <img src={url} alt="Member" className={`object-cover ${className}`} style={style} />;
+}
+
 export default function AdminMembers() {
   const [q, setQ] = useState('');
   const [data, setData] = useState({ rows: [], hasMore: false, count: 0 });
@@ -43,6 +67,10 @@ export default function AdminMembers() {
   const [msgArmed, setMsgArmed] = useState(false);
   const [msgBusy, setMsgBusy] = useState(false);
   const [msgFeedback, setMsgFeedback] = useState(null);
+  // Bumped after an admin photo upload so every MemberPhoto on screen
+  // refetches through the admin endpoint instead of showing the old bytes
+  // (useAuthedImage caches per reload key).
+  const [photoVersion, setPhotoVersion] = useState(0);
 
   // ?seeded=1 (from the "Seed Members" nav item) filters the directory to
   // synthetic seeder profiles only. Declared BEFORE load(): load() reads
@@ -254,6 +282,7 @@ export default function AdminMembers() {
       fd.append('photo', file);
       const res = await http.upload(`/api/admin/users/${selected.id}/photo`, fd);
       setEditForm((f) => ({ ...f, photo_url: res.photo }));
+      setPhotoVersion((v) => v + 1);
     } catch (e) {
       setUploadError(e?.message || 'Photo upload failed.');
     } finally {
@@ -350,6 +379,10 @@ export default function AdminMembers() {
                 {data.rows.map((r) => (
                   <tr key={r.id} className="border-t border-line/15 hover:bg-hover/30 transition-colors">
                     <td className="px-4 py-3">
+                      <div className="flex items-center gap-3">
+                        <MemberPhoto userId={r.id} hasPhoto={!!r.has_photo} reloadKey={photoVersion}
+                          className="w-10 h-10 rounded-lg flex-shrink-0" />
+                        <div className="min-w-0">
                       <p className="font-semibold text-ink">
                         {r.display_name}
                         {r.is_seeded && (
@@ -360,6 +393,8 @@ export default function AdminMembers() {
                         )}
                       </p>
                       <p className="text-xs text-muted flex items-center gap-1"><Mail className="w-3 h-3" />{r.email}</p>
+                        </div>
+                      </div>
                     </td>
                     <td className="px-4 py-3 text-xs text-muted">{[r.city, r.country].filter(Boolean).join(', ') || '-'}</td>
                     <td className="px-4 py-3"><span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-hover">{r.role}</span></td>
@@ -405,6 +440,16 @@ export default function AdminMembers() {
                 className="absolute right-4 top-4 text-muted hover:text-ink"><X className="w-5 h-5" /></button>
               <h2 className="text-lg font-bold text-ink pr-8">{detail?.user?.display_name || selected.display_name}</h2>
               <p className="text-xs text-muted mt-0.5 break-all">{detail?.user?.email || selected.email}</p>
+              {(detail?.user?.has_photo ?? selected.has_photo) && (
+                <div className="mt-4">
+                  <MemberPhoto userId={selected.id} hasPhoto reloadKey={photoVersion}
+                    className="w-full max-w-[240px] aspect-[4/4.6] rounded-2xl" />
+                  <p className="text-[11px] text-muted mt-1.5">
+                    The member&rsquo;s photo as stored — shown here to admins only, whatever their photo
+                    privacy setting{detail?.user?.photos_visibility ? ` (theirs: ${detail.user.photos_visibility})` : ''}.
+                  </p>
+                </div>
+              )}
               {selected.is_blocked ? (
                 <button onClick={() => unblock(selected.id)}
                   className="mt-3 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-line/30 text-muted">
@@ -574,8 +619,8 @@ export default function AdminMembers() {
                   <label className="text-[11px] font-semibold block mb-1" style={{ color: '#8b949e' }}>Photo</label>
                   <div className="flex items-start gap-3">
                     {editForm.photo_url ? (
-                      <img src={apiUrl(editForm.photo_url)} alt="Member photo"
-                        className="w-20 h-20 rounded-xl object-cover flex-shrink-0"
+                      <MemberPhoto userId={selected.id} hasPhoto reloadKey={photoVersion}
+                        className="w-20 h-20 rounded-xl flex-shrink-0"
                         style={{ border: '1px solid #21262d' }} />
                     ) : (
                       <div className="w-20 h-20 rounded-xl flex-shrink-0 flex items-center justify-center text-[10px]"

@@ -567,6 +567,15 @@ function routeAdmin(string $method, array $segments): void
         adminUserPhoto((string)$segments[1]);
         return;
     }
+    // GET /api/admin/users/:id/photo — admin views a member's profile photo
+    // (2026-12-16, Syed's order: admin can see every member's photo, admin
+    // only and only in the admin panel). Bypasses the member-facing tier
+    // gate on purpose; requireAdminUser() at the top of routeAdmin is the
+    // protection, and locked-photo views are audit-logged in the handler.
+    if ($method === 'GET' && $action === 'users' && ($segments[1] ?? null) !== null && ($segments[2] ?? null) === 'photo') {
+        adminUserPhotoServe((string)$segments[1]);
+        return;
+    }
     // PATCH /api/admin/users/:id — edit a member's name, photo and details.
     if ($method === 'PATCH' && $action === 'users' && ($segments[1] ?? null) !== null && ($segments[2] ?? null) === null) {
         adminUpdateUser((string)$segments[1]);
@@ -2215,6 +2224,7 @@ function adminUsers(): void
     $sql = 'SELECT u.id, u.email, u.display_name, u.role, u.email_verified, u.created_at,
                    u.verification_status, u.is_test,
                    (u.email LIKE \'seeded-%@shiarishta.com\') AS is_seeded,
+                   (p.photo_url IS NOT NULL AND p.photo_url <> \'\') AS has_photo,
                    p.is_blocked, p.is_verified AS id_verified, p.city, p.country, p.age
               FROM users u
               LEFT JOIN profiles p ON p.user_id = u.id';
@@ -2249,6 +2259,7 @@ function adminUsers(): void
 
     foreach ($rows as &$r) {
         $r['is_blocked'] = (bool)($r['is_blocked'] ?? false);
+        $r['has_photo'] = (bool)($r['has_photo'] ?? false);
         $r['id_verified'] = (bool)($r['id_verified'] ?? false);
         $r['email_verified'] = (bool)($r['email_verified'] ?? false);
         $r['is_seeded'] = (bool)($r['is_seeded'] ?? false);
@@ -2500,6 +2511,7 @@ function adminUserDetail(string $userId): void
         'SELECT u.id, u.email, u.display_name, u.role, u.email_verified, u.is_admin, u.created_at,
                 p.display_name AS profile_name, p.age, p.city, p.country, p.sect, p.profession,
                 p.bio, p.username, p.is_blocked, p.is_verified AS id_verified,
+                (p.photo_url IS NOT NULL AND p.photo_url <> '') AS has_photo,
                 p.visibility, p.photos_visibility
            FROM users u
            LEFT JOIN profiles p ON p.user_id = u.id
@@ -2510,6 +2522,7 @@ function adminUserDetail(string $userId): void
     if (!$user) {
         je('Member not found.', 404);
     }
+    $user['has_photo'] = (bool)($user['has_photo'] ?? false);
     // Read-view audit (2026-12-14): opening a member's detail drawer
     // exposes email/bio/reports — log the read before returning it.
     auditLog('user.detail_viewed', 'user', $userId, []);
@@ -3425,6 +3438,85 @@ function adminUpdateUser(string $userId): void
 // never used), profiles.photo_url is updated, and the member's previous
 // uploaded photo file is removed. A remote (http/https) photo URL is left
 // alone — it is not ours to delete.
+/**
+ * GET /api/admin/users/:id/photo — stream a member's profile photo to an
+ * admin (2026-12-16, Syed's order: "admin can see the images of every
+ * member — admin only, and only in the admin panel").
+ *
+ * This deliberately bypasses photoAccessDecision(): that gate decides what
+ * MEMBERS may see and has no admin concept, so a private-tier photo — or
+ * any photo on a Private profile — could never be served through it, which
+ * is exactly what moderation needs to inspect. Member-facing behaviour is
+ * untouched. The protections here are the admin gate (requireAdminUser,
+ * DB-backed) and the audit trail: serving a LOCKED photo (tier not public,
+ * or a Private profile) writes an 'admin.photo_viewed' audit row, deduped
+ * to one per admin+member per hour (the photoAccessLog pattern). The bytes
+ * are never cached (no-store) and never watermarked — the admin sees the
+ * true stored photo, as stored.
+ */
+function adminUserPhotoServe(string $userId): void
+{
+    // routeAdmin already enforced admin, but check again so this function
+    // is safe no matter how it is reached (same convention as adminUserPhoto).
+    $me = requireAdminUser();
+
+    $stmt = db()->prepare('SELECT photo_url, photos_visibility, visibility FROM profiles WHERE user_id = ? LIMIT 1');
+    $stmt->execute([$userId]);
+    $row = $stmt->fetch();
+    if (!$row || (string)($row['photo_url'] ?? '') === '') {
+        je('Not found.', 404);
+    }
+
+    // Same path re-validation as photoServe: a tampered photo_url must not
+    // be able to read arbitrary files.
+    $base = realpath(photoBaseDir()) ?: photoBaseDir();
+    $real = realpath((string)$row['photo_url']) ?: '';
+    if ($real === '' || strncmp($real, $base, strlen($base)) !== 0 || !is_file($real)) {
+        je('Photo unavailable.', 404);
+    }
+
+    $tier = (string)($row['photos_visibility'] ?? 'members');
+    $profileVisibility = (string)($row['visibility'] ?? 'public');
+    if ($tier !== 'public' || $profileVisibility === 'private') {
+        // Deduped read audit, written before the bytes go out — a view that
+        // happened is always attributable. Best-effort: a logging failure
+        // never blocks the photo.
+        try {
+            $dupe = db()->prepare(
+                "SELECT 1 FROM admin_audit
+                  WHERE actor_id = ? AND action = 'admin.photo_viewed'
+                    AND target_type = 'user' AND target_id = ?
+                    AND created_at > DATE_SUB(UTC_TIMESTAMP(), INTERVAL 1 HOUR)
+                  LIMIT 1"
+            );
+            $dupe->execute([(string)($me['uid'] ?? ''), $userId]);
+            if (!$dupe->fetch()) {
+                auditLog('admin.photo_viewed', 'user', $userId, [
+                    'tier' => $tier,
+                    'visibility' => $profileVisibility,
+                ]);
+            }
+        } catch (Throwable) {
+            // Audit is best-effort; pre-migration this is a no-op.
+        }
+    }
+
+    // Same ext-fileinfo dependency as photoServe: never call finfo unguarded.
+    $mime = class_exists('finfo')
+        ? ((new finfo(FILEINFO_MIME_TYPE))->file($real) ?: 'application/octet-stream')
+        : (sniffImageMime((string)@file_get_contents($real)) ?: 'application/octet-stream');
+    $size = filesize($real);
+
+    header('Content-Type: ' . $mime);
+    header('Content-Length: ' . $size);
+    header('Cache-Control: private, no-store, no-cache, must-revalidate, max-age=0');
+    header('Pragma: no-cache');
+    header('X-Content-Type-Options: nosniff');
+    header('Content-Disposition: inline');
+    readfile($real);
+    exit;
+}
+
 function adminUserPhoto(string $userId): void
 {
     // routeAdmin already enforced admin, but check again so this function is
