@@ -164,7 +164,7 @@ export default function ProfileCard({ profile, className = '', homepage = false 
   // is destroyed, not CSS-hidden. The original is never sent to a
   // locked viewer. Needs no auth header: the derivative itself is the
   // protection, so a plain <img> is correct here.
-  const blurUrl = !homepage && photoLocked && profile.photoBlur ? apiUrl(profile.photoBlur) : null;
+  const blurUrl = photoLocked && profile.photoBlur ? apiUrl(profile.photoBlur) : null;
   // The API returns `bio` (and `expectations` / `aboutFamily`). There is no
   // `about` field on the payload — reading it made excerptText() fall through
   // to "No profile summary yet." for EVERY member, no matter what they wrote.
