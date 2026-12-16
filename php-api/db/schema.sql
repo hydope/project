@@ -17,6 +17,11 @@
 -- request sealed this digest while the pre-attribution migrate.php
 -- was still uploading. migrate.php is fully live now; this bump
 -- reopens the pass so migrateAddSignupAttributionColumns runs.
+-- Marker bump 2026-12-16b: the 16 bump's pass ran, but the column
+-- probe (usersColumnExists) used a prepared SHOW COLUMNS, which this
+-- MariaDB rejects — every caller read the column as absent and kept
+-- writing the fallback shape. The probe is a literal query now;
+-- this bump re-runs the pass as belt-and-braces.
 -- Marker bump 2026-10-12: re-run migrations to apply the broadened
 -- users.is_test backfill (QA emails + test-shell profile patterns).
 -- Marker bump 2026-10-13: re-run migrations to seed blog_queue batch 7

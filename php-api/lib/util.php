@@ -368,15 +368,22 @@ function signupAttribution(array $payload): array
  * first and fall back to the pre-column shape instead of 500ing a
  * registration. Cached per request; a failed probe reads as "absent",
  * which is the safe direction for every caller.
+ *
+ * The probe is a literal query, NOT a prepared statement: this MariaDB
+ * does not support placeholders in SHOW COLUMNS (every other probe in
+ * the codebase queries the literal for the same reason). The first cut
+ * used prepare()+LIKE ? — it threw on every call, the catch read it as
+ * "absent", and signup_landing_path was silently never written even
+ * after the column existed. The name is therefore restricted to a
+ * plain identifier before interpolation; callers pass literals only.
  */
 function usersColumnExists(string $col): bool
 {
     static $cache = [];
     if (isset($cache[$col])) return $cache[$col];
+    if (!preg_match('/^[a-z][a-z0-9_]*$/', $col)) return $cache[$col] = false;
     try {
-        $stmt = db()->prepare('SHOW COLUMNS FROM users LIKE ?');
-        $stmt->execute([$col]);
-        return $cache[$col] = (bool)$stmt->fetch();
+        return $cache[$col] = (bool)db()->query("SHOW COLUMNS FROM users LIKE '{$col}'")->fetch();
     } catch (Throwable) {
         return $cache[$col] = false;
     }
