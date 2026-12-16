@@ -1321,7 +1321,7 @@ const FIELD_LABELS = {
   now: 'Ready for nikah now', '6m': 'Within 6 months', '1y': 'Within 6–12 months', '2y': 'Within 1–2 years', exploring: 'Exploring openly',
   anywhere: 'Anywhere', 'same-country': 'Same country', 'same-city': 'Same city', discuss: 'Open to discuss',
   'from-start': 'From the start', 'after-match': 'After compatibility', 'wali-required': 'Wali in all talks', 'couple-first': 'Couple first',
-  public: 'Everyone', members: 'Members only', private: 'Only me',
+  public: 'Everyone', members: 'Members only', private: 'Private',
   // Old drafts may still carry the retired values — both normalized to
   // 'members' at save, so the review screen says the same.
   request: 'Members only', match: 'Members only',

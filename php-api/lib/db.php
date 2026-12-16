@@ -473,7 +473,15 @@ function photoAccessDecision(
     if ($pairBlocked) return ['allowed' => false, 'via' => null, 'signIn' => false];
     if ($hasReveal && $viewerSignedIn) return ['allowed' => true, 'via' => 'reveal', 'signIn' => false];
     if ($blockUnverifiedApplies) return ['allowed' => false, 'via' => null, 'signIn' => false];
-    if ($tier === 'private') return ['allowed' => false, 'via' => null, 'signIn' => false];
+    // Private tier (Syed's rule, 2026-12-15): the photo is blurred for
+    // everyone (photoBlurServe), but the CLEAR photo opens for a match —
+    // mutual interest is the owner's standing consent, one rung below an
+    // explicit reveal grant (handled above).
+    if ($tier === 'private') {
+        return ($viewerSignedIn && $isMutual)
+            ? ['allowed' => true, 'via' => 'mutual', 'signIn' => false]
+            : ['allowed' => false, 'via' => null, 'signIn' => false];
+    }
     if ($tier === 'public') return ['allowed' => true, 'via' => 'public', 'signIn' => false];
     if ($tier === 'members') {
         return $viewerSignedIn
@@ -696,7 +704,9 @@ function visibleProfile(array $row, ?array $viewer): ?array
     // photo. The previous behaviour hid everything behind a "sign up to view"
     // wall, which meant the browse pages had nothing to show and search traffic
     // bounced. A member's own settings still decide what is hidden: only
-    // `private` hides the profile, and only `private` photos are withheld.
+    // `private` hides the profile; photos are tiered, and a locked photo
+    // shows its blurred derivative — never the original — to everyone
+    // without clear access (2026-12-15: the private tier included).
     // Messaging stays gated — see messages.php, which requires a mutual match.
     if ($isAnonymous) {
         $tier = (string)($row['photos_visibility'] ?? 'members');
@@ -784,9 +794,11 @@ function visibleProfile(array $row, ?array $viewer): ?array
             // heavily blurred DERIVATIVE of the real photo instead of a
             // monogram — a real person is visibly there, but the detail
             // is destroyed server-side (photoBlurServe), never hidden by
-            // CSS over the original. 'private'-tier photos stay fully
-            // withheld: that tier means nobody sees the photo at all.
-            'photoBlur' => ($photosLocked && $tier !== 'private' && (string)($row['photo_url'] ?? '') !== '')
+            // CSS over the original. Since 2026-12-15 the 'private' tier
+            // gets the blur too (Syed's rule): private now means "blurred
+            // for everyone — clear only for people you approve or match
+            // with", not "nobody sees anything".
+            'photoBlur' => ($photosLocked && (string)($row['photo_url'] ?? '') !== '')
                 ? '/api/profiles/' . $ownerId . '/photo-blur'
                 : null,
             // Photo focal point (2026-11-29): the member's own
@@ -810,10 +822,11 @@ function visibleProfile(array $row, ?array $viewer): ?array
         // Per-tier entitlement (2026-11-09; Syed's decision — option A — and
         // the repo's own visibility test, admin-routing-test.php:768): a
         // non-owner sees the photo for a public tier (anyone), for the
-        // 'members' tier when signed in, and for a legacy restricted tier
-        // ('request'/'match') only with a mutual interest; 'private'
-        // never. photoServe() enforces the same rule, so a payload URL
-        // never 404s for a viewer the payload says may see it.
+        // 'members' tier when signed in, for a legacy restricted tier
+        // ('request'/'match') only with a mutual interest, and for the
+        // 'private' tier only with a mutual interest (a match) or a reveal
+        // grant (2026-12-15). photoServe() enforces the same rule, so a
+        // payload URL never 404s for a viewer the payload says may see it.
         if ($isOwner || $photosVisibility === 'public') {
             $photosLocked = false;
         } elseif ($photosVisibility === 'members') {
@@ -823,14 +836,19 @@ function visibleProfile(array $row, ?array $viewer): ?array
             // is ever reached signed-out.
             $photosLocked = $viewer === null;
         } elseif ($photosVisibility === 'private') {
-            $photosLocked = true;
+            // Private tier (2026-12-15): clear only for a match (mutual
+            // interest) or a reveal grant (applied just below); everyone
+            // else is offered the blurred derivative via photoBlur.
+            $photosLocked = !$isMutual;
         } else {
             // Legacy restricted tiers ('request'/'match'): mutual interest only.
             $photosLocked = !$isMutual;
         }
         // Video follows the tier alone — a photo reveal grant is consent
-        // for the photo, not silently for the video too.
-        $videoLocked = $photosLocked;
+        // for the photo, not silently for the video too. videoServe still
+        // treats the 'private' tier as never, so a match unlocking the
+        // PHOTO must not advertise a video URL that would 404.
+        $videoLocked = $photosLocked || (!$isOwner && $photosVisibility === 'private');
         if ($hasReveal) {
             $photosLocked = false;
         }
@@ -929,9 +947,11 @@ function visibleProfile(array $row, ?array $viewer): ?array
                 : '/api/profiles/' . $ownerId . '/photo',
             // Blurred preview (2026-11-29, Syed's order — Shaadi-style):
             // same rule as the anonymous branch — a locked photo offers
-            // its server-blurred derivative, except the 'private' tier,
-            // which stays fully withheld.
-            'photoBlur' => ($photosLocked && $photosVisibility !== 'private' && (string)($row['photo_url'] ?? '') !== '')
+            // its server-blurred derivative, the 'private' tier included
+            // (2026-12-15). The one exclusion is a private PROFILE:
+            // photoBlurServe 404s those for everyone but the owner, so
+            // the payload must not advertise a URL that would 404.
+            'photoBlur' => ($photosLocked && (string)($row['photo_url'] ?? '') !== '' && ($row['visibility'] ?? 'members') !== 'private')
                 ? '/api/profiles/' . $ownerId . '/photo-blur'
                 : null,
             // Photo focal point (2026-11-29): same rule as the

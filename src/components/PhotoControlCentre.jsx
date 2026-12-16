@@ -10,7 +10,7 @@ import { Eye, EyeOff, Lock, ShieldCheck } from 'lucide-react';
 const TIER_COPY = {
   public: 'Anyone can see your photo, even without an account.',
   members: 'Only signed-in members can see your photo.',
-  private: 'Only you can see your photo — unless you reveal it to someone below.',
+  private: 'Blurred for everyone — clear only for people you approve below or match with.',
   request: 'Only members you have matched with can see your photo.',
   match: 'Only members you have matched with can see your photo.',
 };
@@ -105,7 +105,7 @@ export default function PhotoControlCentre({ onChange }) {
             aria-label="Who can see your photo"
             className="px-3 py-2 rounded-lg border border-line/30 bg-base text-sm text-ink"
           >
-            <option value="private">Private — only me</option>
+            <option value="private">Private — blurred until approved/matched</option>
             <option value="members">Members only</option>
             <option value="public">Public — anyone</option>
           </select>

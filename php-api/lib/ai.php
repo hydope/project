@@ -33,7 +33,8 @@ function aiPlatformFacts(): array
                 . "Family and wali involvement are part of the design: a member can list a guardian (wali) who gets read-only "
                 . "access to the profile, and verified matchmakers and guardians can open introductions.\n\n"
                 . "Privacy is built around that purpose: photos have tiers — public (anyone can see), members-only (any "
-                . "signed-in member), or private (only you) — and members control who sees each detail of their profile.",
+                . "signed-in member), or private (blurred for everyone — clear only for people you approve or match "
+                . "with) — and members control who sees each detail of their profile.",
         ],
         [
             'w' => ['verification', 'verified', 'badge', 'gold badge', 'id check', 'identity', 'verify'],
@@ -55,7 +56,8 @@ function aiPlatformFacts(): array
             'w' => ['privacy', 'private', 'hidden', 'hide', 'incognito', 'who can see', 'visible', 'photos', 'screenshot', 'blur'],
             'x' => "You control three separate visibility settings:\n\n"
                 . "• Profile — public, visible only after you express interest, or only after you match.\n"
-                . "• Photos — public (anyone can see), members-only (any signed-in member), or private (only you). "
+                . "• Photos — public (anyone can see), members-only (any signed-in member), or private (blurred for "
+                . "everyone — the clear photo opens only for people you approve or match with). "
                 . "Older 'request'/'match' photo settings still need a mutual interest before the photo opens.\n"
                 . "• Chats — readable only by you and the person you are talking to.\n\n"
                 . "Incognito mode hides your profile from search entirely without unlisting you.\n\n"

@@ -560,10 +560,10 @@ function photoServe(string $id): void
     // Entitlement (tiers 2026-11-09 option A + reveal grants 2026-12-14)
     // lives in photoAccessDecision() so serve, payload and probe agree:
     // public -> anyone; members -> signed-in; legacy request/match ->
-    // mutual only; private -> owner only, unless the owner granted this
-    // viewer a temporary reveal. A private/paused profile and a block beat
-    // every grant. Anonymous viewers who need an account get 401, not 404,
-    // so the link is not mistaken for a bug.
+    // mutual only; private -> a match (mutual interest) or the owner's
+    // temporary reveal grant (2026-12-15). A private/paused profile and
+    // a block beat every grant. Anonymous viewers who need an account
+    // get 401, not 404, so the link is not mistaken for a bug.
     $tier = (string)($row['photos_visibility'] ?? 'members');
     $viewerId = $viewer !== null ? (string)$viewer['uid'] : '';
     $hasReveal = !$isOwner && $viewer !== null
@@ -572,7 +572,7 @@ function photoServe(string $id): void
         $tier,
         $isOwner,
         $viewer !== null,
-        !$isOwner && $viewer !== null && $tier !== 'public' && $tier !== 'members' && $tier !== 'private'
+        !$isOwner && $viewer !== null && $tier !== 'public' && $tier !== 'members'
             ? mutualInterest((string)$row['user_id'], $viewerId)
             : false,
         $hasReveal,
@@ -661,11 +661,14 @@ function photoServe(string $id): void
  * explicitly NOT acceptable: anyone could open the URL unblurred.
  *
  * Who may fetch the derivative mirrors who may browse the profile:
- * guests included. The one hard exclusion is the 'private' PHOTO
- * tier — that setting means nobody sees the photo in any form, so
- * the derivative 404s exactly like the original does, and
- * visibleProfile() never advertises it. Seeded profiles have no
- * photos at all (Syed's rule, 2026-11-23) and 404 here too.
+ * guests included. Since 2026-12-15 (Syed's rule) that includes the
+ * 'private' PHOTO tier: private now means "blurred for everyone —
+ * clear only for people you approve or match with", so the derivative
+ * is exactly what a private photo shows the world. The hard
+ * exclusions are unchanged: a private PROFILE (visibility) serves
+ * nothing to non-owners, a block in either direction refuses, and
+ * seeded profiles have no photos at all (Syed's rule, 2026-11-23)
+ * and 404 here too.
  */
 function photoBlurServe(string $id): void
 {
@@ -687,9 +690,9 @@ function photoBlurServe(string $id): void
         if ((string)($row['visibility'] ?? 'members') === 'private') {
             je('Not found.', 404);
         }
-        if ((string)($row['photos_visibility'] ?? 'members') === 'private') {
-            je('Not found.', 404);
-        }
+        // No photos_visibility check here (2026-12-15): the 'private'
+        // photo tier gets the blur like every other locked tier — that
+        // is the whole point of the derivative.
         if (!empty($row['block_unverified']) && ($viewer === null || !viewerIsEmailVerified($viewer))) {
             je('Not found.', 404);
         }

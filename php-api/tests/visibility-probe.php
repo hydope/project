@@ -12,15 +12,28 @@
  */
 declare(strict_types=1);
 
-/** Minimal statement: hands back whatever rows the test queued. */
+/**
+ * Minimal statement: hands back whatever rows the test queued.
+ *
+ * SQL-aware since 2026-12-15: the queued rows belong to the interests
+ * table ONLY (they drive mutualInterest()). Every other table reads as
+ * empty — no blocks, no reveal grants, no verified-email row — because
+ * visibleProfile() also consults blocks/reveals for signed-in viewers,
+ * and an interest row handed to the blocks query would read as a block
+ * and hide the very profile under test.
+ */
 final class ProbeStmt
 {
+    private string $sql = '';
+    public function __construct(string $sql = '') { $this->sql = $sql; }
     public function execute(array $p = []): bool { return true; }
-    public function fetchAll(): array { return $GLOBALS['probe_rows'] ?? []; }
+    public function fetchAll(): array
+    {
+        return str_contains($this->sql, 'FROM interests') ? ($GLOBALS['probe_rows'] ?? []) : [];
+    }
     public function fetch()
     {
-        $rows = $GLOBALS['probe_rows'] ?? [];
-        return $rows ? $rows[0] : false;
+        return false;
     }
     public function rowCount(): int { return count($GLOBALS['probe_rows'] ?? []); }
 }
@@ -29,8 +42,8 @@ final class ProbeStmt
 function db()
 {
     return new class {
-        public function prepare(string $sql): ProbeStmt { return new ProbeStmt(); }
-        public function query(string $sql): ProbeStmt { return new ProbeStmt(); }
+        public function prepare(string $sql): ProbeStmt { return new ProbeStmt($sql); }
+        public function query(string $sql): ProbeStmt { return new ProbeStmt($sql); }
         public function exec(string $sql): bool { return true; }
     };
 }
@@ -159,6 +172,30 @@ $GLOBALS['probe_rows'] = [
     ['from_user_id' => 'u2', 'to_user_id' => 'u1'],
 ];
 emit('two_way_is_match', mutualInterest('u1', 'u2'));
+
+// ── Private PHOTO tier (Syed's rule, 2026-12-15) ────────────────────────────
+// A private-tier photo is no longer invisible: everyone without clear
+// access is offered the crushed blur derivative, and the clear photo
+// opens for a match (mutual interest). Profile visibility 'private'
+// (above) is a different, unchanged switch.
+$GLOBALS['probe_rows'] = [];
+$privAnon = visibleProfile(probeRow(['photos_visibility' => 'private']), null);
+emit('private_photo_anon_blur', $privAnon['photoBlur'] ?? null);
+emit('private_photo_anon_photo', $privAnon['photo'] ?? null);
+emit('private_photo_anon_locked', (bool)($privAnon['photosLocked'] ?? false));
+$privMember = visibleProfile(probeRow(['photos_visibility' => 'private']), ['uid' => 'u1']);
+emit('private_photo_member_blur', $privMember['photoBlur'] ?? null);
+emit('private_photo_member_photo', $privMember['photo'] ?? null);
+emit('private_photo_member_locked', (bool)($privMember['photosLocked'] ?? false));
+$GLOBALS['probe_rows'] = [
+    ['from_user_id' => 'u1', 'to_user_id' => 'u2'],
+    ['from_user_id' => 'u2', 'to_user_id' => 'u1'],
+];
+$privMatch = visibleProfile(probeRow(['photos_visibility' => 'private']), ['uid' => 'u1']);
+emit('private_photo_match_photo', $privMatch['photo'] ?? null);
+emit('private_photo_match_blur', $privMatch['photoBlur'] ?? null);
+emit('private_photo_match_locked', (bool)($privMatch['photosLocked'] ?? true));
+$GLOBALS['probe_rows'] = [];
 
 // ── Sample profiles ───────────────────────────────────────────────────────────
 // A seeded example profile must be labelled as one in every payload, so the UI

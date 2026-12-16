@@ -198,7 +198,10 @@ class ProfileService
         $isOwner = $viewer !== null && (string)$viewer['uid'] === (string)$profileRow['user_id'];
         if ($isOwner) return 'open';
         $tier = (string)($profileRow['photos_visibility'] ?? 'members');
-        if ($tier === 'private') return 'hidden';
+        // Private tier (2026-12-15): blurred for everyone, clear only on
+        // approval or a match — 'locked', not 'hidden'. The serve-time
+        // gate (photoAccessDecision) decides the clear photo per viewer.
+        if ($tier === 'private') return 'locked';
         if ($tier === 'public') return 'open';
         // members/request/match — locked for anonymous, open for signed-in
         // (the photo endpoint enforces mutual-interest for match tier).

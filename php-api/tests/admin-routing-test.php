@@ -859,6 +859,31 @@ check(
 check('a one-sided interest is not a match', ($probe['one_sided_is_match'] ?? true) === false);
 check('two mutual interests are a match', ($probe['two_way_is_match'] ?? false) === true);
 
+// Private PHOTO tier (Syed's rule, 2026-12-15): blurred for everyone,
+// clear only on approval (reveal grant) or a match. The payload must
+// offer the blur — never the clear URL — to viewers without access, and
+// the clear URL to a match. (array_key_exists discipline as above: a
+// correctly-withheld photo decodes as null, and `??` would mask it.)
+$privAnonBlur = array_key_exists('private_photo_anon_blur', $probe) && $probe['private_photo_anon_blur'] !== null;
+$privAnonWithheld = array_key_exists('private_photo_anon_photo', $probe) && $probe['private_photo_anon_photo'] === null;
+check(
+    'a private-tier photo offers its blur — not the photo — to an anonymous visitor',
+    $privAnonBlur && $privAnonWithheld && ($probe['private_photo_anon_locked'] ?? false) === true,
+    'a private-tier photo leaked (or lost its blur) for a signed-out visitor'
+);
+$privMemberBlur = array_key_exists('private_photo_member_blur', $probe) && $probe['private_photo_member_blur'] !== null;
+$privMemberWithheld = array_key_exists('private_photo_member_photo', $probe) && $probe['private_photo_member_photo'] === null;
+check(
+    'a private-tier photo offers its blur — not the photo — to a signed-in non-match',
+    $privMemberBlur && $privMemberWithheld && ($probe['private_photo_member_locked'] ?? false) === true,
+    'a private-tier photo leaked (or lost its blur) for a signed-in non-match'
+);
+check(
+    'a match sees a private-tier photo clearly',
+    ($probe['private_photo_match_photo'] ?? null) !== null && ($probe['private_photo_match_locked'] ?? true) === false,
+    'a matched member was kept from a private-tier photo'
+);
+
 // ── Favourites ──────────────────────────────────────────────────────────────
 // Favourites are session-scoped and must never expose anyone else's list.
 check(

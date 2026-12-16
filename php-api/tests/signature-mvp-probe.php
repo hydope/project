@@ -49,6 +49,17 @@ $d = photoAccessDecision('private', false, true, false, true, false, false, fals
 check('reveal overrides private tier', $d['allowed'] && $d['via'] === 'reveal');
 $d = photoAccessDecision('private', false, true, false, false, false, false, false);
 check('private tier without reveal denied', !$d['allowed']);
+// Syed's rule (2026-12-15): a match unlocks the CLEAR private-tier photo;
+// everyone else gets the blur derivative only (photoBlurServe), so the
+// clear-photo decision stays denied for non-matches, signed out included.
+$d = photoAccessDecision('private', false, true, true, false, false, false, false);
+check('private tier mutual allowed', $d['allowed'] && $d['via'] === 'mutual');
+$d = photoAccessDecision('private', false, false, false, false, false, false, false);
+check('private tier anonymous denied (blur only)', !$d['allowed']);
+$d = photoAccessDecision('private', false, true, true, false, false, true, false);
+check('block beats private-tier mutual', !$d['allowed']);
+$d = photoAccessDecision('private', false, true, true, false, true, false, false);
+check('paused profile beats private-tier mutual', !$d['allowed']);
 $d = photoAccessDecision('members', false, true, false, true, true, false, false);
 check('paused profile beats reveal', !$d['allowed']);
 $d = photoAccessDecision('members', false, true, false, true, false, true, false);
