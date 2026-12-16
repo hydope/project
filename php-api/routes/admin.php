@@ -445,6 +445,19 @@ function routeAdmin(string $method, array $segments): void
         return;
     }
 
+    // GET /api/admin/users/:id/photo — admin views a member's profile photo
+    // (2026-12-16, Syed's order: admin can see every member's photo, admin
+    // only and only in the admin panel). Bypasses the member-facing tier
+    // gate on purpose; requireAdminUser() at the top of routeAdmin is the
+    // protection, and locked-photo views are audit-logged in the handler.
+    // This branch MUST precede the plain users-list branch below: that
+    // branch matches any GET with action=users and would swallow the
+    // photo path (the same trap the verifications file branch documents).
+    if ($method === 'GET' && $action === 'users' && ($segments[1] ?? null) !== null && ($segments[2] ?? null) === 'photo') {
+        adminUserPhotoServe((string)$segments[1]);
+        return;
+    }
+
     // Member search with pagination. The old adminUsers() returned a flat
     // LIMIT 100 list with no way to find anybody and no way to page.
     if ($method === 'GET' && $action === 'users') { adminUsers(); return; }
@@ -567,15 +580,7 @@ function routeAdmin(string $method, array $segments): void
         adminUserPhoto((string)$segments[1]);
         return;
     }
-    // GET /api/admin/users/:id/photo — admin views a member's profile photo
-    // (2026-12-16, Syed's order: admin can see every member's photo, admin
-    // only and only in the admin panel). Bypasses the member-facing tier
-    // gate on purpose; requireAdminUser() at the top of routeAdmin is the
-    // protection, and locked-photo views are audit-logged in the handler.
-    if ($method === 'GET' && $action === 'users' && ($segments[1] ?? null) !== null && ($segments[2] ?? null) === 'photo') {
-        adminUserPhotoServe((string)$segments[1]);
-        return;
-    }
+
     // PATCH /api/admin/users/:id — edit a member's name, photo and details.
     if ($method === 'PATCH' && $action === 'users' && ($segments[1] ?? null) !== null && ($segments[2] ?? null) === null) {
         adminUpdateUser((string)$segments[1]);
