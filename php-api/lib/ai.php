@@ -605,7 +605,7 @@ function aiAnswerQuestion(string $question, array $history = [], array $context 
     // siteSettings.php is not, and there the shipped default (ON) applies.
     $factsFirst = !function_exists('siteSettingBool') || siteSettingBool('ai_facts_first_enabled', true);
     if ($factsFirst && $facts && (int)$facts[0]['score'] >= AI_FACTS_FIRST_MIN_SCORE) {
-        return ['answer' => $facts[0]['text'], 'grounded' => true, 'source' => 'facts-first'];
+        return ['answer' => $facts[0]['text'], 'grounded' => true, 'source' => 'facts'];
     }
 
     $topics = aiPublishedTopics();
