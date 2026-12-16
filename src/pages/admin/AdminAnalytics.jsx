@@ -417,6 +417,43 @@ export default function AdminAnalytics() {
                   </ul>
                 </div>
               )}
+              {data.acquisition.resolvedSources && (
+                <div className="mt-5 pt-4 border-t border-line/20">
+                  <p className="text-xs font-semibold text-ink mb-2">Where signups come from (resolved)</p>
+                  {Array.isArray(data.acquisition.resolvedSources.byChannel) && data.acquisition.resolvedSources.byChannel.length > 0 ? (
+                    <ul className="space-y-1">
+                      {data.acquisition.resolvedSources.byChannel.map((c, i) => (
+                        <li key={i} className="flex justify-between text-xs text-muted">
+                          <span className="capitalize">{c.channel}</span>
+                          <span className="font-bold text-ink">{c.signups}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="text-xs text-muted">No signups in this window yet.</p>
+                  )}
+                  <p className="text-xs text-muted mt-3">
+                    Of {data.acquisition.resolvedSources.total} signups: {data.acquisition.resolvedSources.methods.stored} named
+                    themselves at registration (UTM or referrer stored on the account), {data.acquisition.resolvedSources.methods.eventTrail}{' '}
+                    were recovered from the visitor trail — the registration event matched to that visitor&rsquo;s first
+                    pageview — and {data.acquisition.resolvedSources.methods.unresolved} are still unresolved. A trail that
+                    proves a direct visit counts as resolved, not unknown.
+                  </p>
+                  {Array.isArray(data.acquisition.resolvedSources.topLandingPages) && data.acquisition.resolvedSources.topLandingPages.length > 0 && (
+                    <div className="mt-3">
+                      <p className="text-xs font-semibold text-ink mb-2">Pages that convert — top first landings of people who joined</p>
+                      <ul className="space-y-1">
+                        {data.acquisition.resolvedSources.topLandingPages.map((p, i) => (
+                          <li key={i} className="flex justify-between text-xs text-muted">
+                            <span className="truncate mr-3">{p.path}</span>
+                            <span className="font-bold text-ink">{p.signups}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           </section>
         )}

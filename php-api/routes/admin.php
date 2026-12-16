@@ -1366,6 +1366,137 @@ function adminAnalytics(): void
         'visitorToSignup' => $acqRate($acqSignups, $acqVisitors),
     ];
 
+    // ── Resolved signup sources (2026-12-16) ──────────────────────────
+    // The stored buckets above leave most signups 'unknown': attribution
+    // is only stored since 2026-12-14, the client capture used to be
+    // session-scoped, and our own published links carried no UTMs. This
+    // resolves every real signup in the same trailing-30-day window
+    // three ways, in order:
+    //   (a) stored — the UTM/referrer saved on the account at
+    //       registration, classified with the same analyticsChannel()
+    //       taxonomy as the pageview log;
+    //   (b) eventTrail — the registration event in client_events
+    //       (submit/register or onboarding/register_start) fired minutes
+    //       before the account was created carries the visitor_hash,
+    //       and that hash's EARLIEST pageview in the window holds the
+    //       channel + landing page that actually brought them;
+    //   (c) unresolved — neither trail exists; counted separately from
+    //       a proven 'direct' (a trail whose first pageview was direct
+    //       IS a resolution, not an unknown).
+    $resolvedSources = [
+        'window' => 'Last 30 days',
+        'total' => 0,
+        'byChannel' => [],
+        'methods' => ['stored' => 0, 'eventTrail' => 0, 'unresolved' => 0],
+        'topLandingPages' => [],
+    ];
+    try {
+        $hasLandingCol = usersColumnExists('signup_landing_path');
+        $signupCols = 'u.id, u.created_at, u.signup_utm_source, u.signup_referrer_host'
+            . ($hasLandingCol ? ', u.signup_landing_path' : '');
+        $signupRows = $queryRows(
+            "SELECT {$signupCols} FROM users u {$joinP} WHERE {$real} AND u.created_at >= {$acqSince} ORDER BY u.created_at ASC"
+        );
+        $byChannel = [];
+        $methods = ['stored' => 0, 'eventTrail' => 0, 'unresolved' => 0];
+        $landingCounts = [];
+        $pending = []; // user id => created_at unix ts, awaiting the trail
+        foreach ($signupRows as $s) {
+            $utm = trim((string)($s['signup_utm_source'] ?? ''));
+            $host = strtolower(trim((string)($s['signup_referrer_host'] ?? '')));
+            $channel = null;
+            if ($utm !== '') {
+                $channel = analyticsChannel(null, $utm);
+            } elseif ($host !== '' && $host !== 'shiarishta.com' && !str_ends_with($host, '.shiarishta.com')) {
+                $channel = analyticsChannel($host, null);
+            }
+            if ($channel !== null) {
+                $methods['stored']++;
+                $byChannel[$channel] = ($byChannel[$channel] ?? 0) + 1;
+                $lp = trim((string)($s['signup_landing_path'] ?? ''));
+                if ($lp !== '') $landingCounts[$lp] = ($landingCounts[$lp] ?? 0) + 1;
+            } else {
+                $pending[(string)($s['id'] ?? '')] = strtotime((string)($s['created_at'] ?? '')) ?: 0;
+            }
+        }
+        if ($pending) {
+            // Registration events for the whole window, matched in PHP:
+            // the LAST matching event no earlier than 30 minutes before
+            // the account row and no later than a minute after it (the
+            // submit beacon and the INSERT race by seconds).
+            $regEvents = $queryRows(
+                "SELECT visitor_hash, created_at FROM client_events
+                  WHERE kind IN ('submit', 'onboarding') AND name IN ('register', 'register_start')
+                    AND created_at >= {$acqSince} ORDER BY created_at ASC"
+            );
+            $hashFor = [];
+            foreach ($pending as $uid => $ts) {
+                if ($ts <= 0) continue;
+                $best = null;
+                $bestTs = null;
+                foreach ($regEvents as $e) {
+                    $ets = strtotime((string)($e['created_at'] ?? '')) ?: 0;
+                    if ($ets >= $ts - 1800 && $ets <= $ts + 60 && ($bestTs === null || $ets >= $bestTs)) {
+                        $best = (string)($e['visitor_hash'] ?? '');
+                        $bestTs = $ets;
+                    }
+                }
+                if ($best !== null && $best !== '') $hashFor[$uid] = $best;
+            }
+            $firstPv = [];
+            if ($hashFor) {
+                $hashes = array_values(array_unique(array_values($hashFor)));
+                $in = implode(',', array_fill(0, count($hashes), '?'));
+                $pvRows = $queryRows(
+                    "SELECT visitor_hash, channel, referrer_host, path, utm_source FROM pageviews
+                      WHERE visitor_hash IN ({$in}) AND created_at >= {$acqSince}
+                      ORDER BY created_at ASC, id ASC",
+                    $hashes
+                );
+                foreach ($pvRows as $pv) {
+                    $h = (string)($pv['visitor_hash'] ?? '');
+                    if ($h !== '' && !isset($firstPv[$h])) $firstPv[$h] = $pv;
+                }
+            }
+            foreach ($pending as $uid => $ts) {
+                $pv = isset($hashFor[$uid]) ? ($firstPv[$hashFor[$uid]] ?? null) : null;
+                if ($pv !== null) {
+                    $ch = trim((string)($pv['channel'] ?? ''));
+                    if ($ch === '') {
+                        $ch = analyticsChannel(
+                            isset($pv['referrer_host']) ? (string)$pv['referrer_host'] : null,
+                            isset($pv['utm_source']) ? (string)$pv['utm_source'] : null
+                        );
+                    }
+                    $methods['eventTrail']++;
+                    $byChannel[$ch] = ($byChannel[$ch] ?? 0) + 1;
+                    $lp = trim((string)($pv['path'] ?? ''));
+                    if ($lp !== '') $landingCounts[$lp] = ($landingCounts[$lp] ?? 0) + 1;
+                } else {
+                    $methods['unresolved']++;
+                    $byChannel['direct/unresolved'] = ($byChannel['direct/unresolved'] ?? 0) + 1;
+                }
+            }
+        }
+        $channelList = [];
+        foreach ($byChannel as $ch => $n) $channelList[] = ['channel' => $ch, 'signups' => $n];
+        usort($channelList, fn($a, $b) => $b['signups'] <=> $a['signups']);
+        $landingList = [];
+        foreach ($landingCounts as $p => $n) $landingList[] = ['path' => $p, 'signups' => $n];
+        usort($landingList, fn($a, $b) => $b['signups'] <=> $a['signups']);
+        $resolvedSources = [
+            'window' => 'Last 30 days',
+            'total' => count($signupRows),
+            'byChannel' => $channelList,
+            'methods' => $methods,
+            'topLandingPages' => array_slice($landingList, 0, 5),
+        ];
+    } catch (Throwable) {
+        // Keep the zeroed block: a resolution failure must never blank
+        // the analytics page.
+    }
+    $acquisition['resolvedSources'] = $resolvedSources;
+
     json([
         'range' => $range,
         'granularity' => $hourly ? 'hour' : 'day',

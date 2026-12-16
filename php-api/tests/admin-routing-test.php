@@ -107,6 +107,37 @@ if (!function_exists('mailSend')) {
     }
 }
 
+/** routes/analytics.php channel taxonomy, mirrored for the analytics
+ *  handler: production loads the real analyticsChannel() via index.php
+ *  before dispatch, but this harness does not include that route file,
+ *  so adminAnalytics' resolved-sources block needs the classifier
+ *  present. Key branches only — the resolution logic, not the taxonomy,
+ *  is what this suite asserts. */
+if (!function_exists('analyticsChannel')) {
+    function analyticsChannel(?string $host, ?string $utmSource): string
+    {
+        $s = strtolower(trim((string)$utmSource));
+        if ($s !== '') {
+            if (str_contains($s, 'facebook') || str_contains($s, 'fb')) return 'facebook';
+            if (str_contains($s, 'instagram')) return 'instagram';
+            if (str_contains($s, 'whatsapp')) return 'whatsapp';
+            if (str_contains($s, 'google')) return 'google';
+            return 'campaign';
+        }
+        if ($host === null || $host === '') return 'direct';
+        $h = strtolower($host);
+        if (str_contains($h, 'google')) return 'google';
+        if (str_contains($h, 'facebook') || str_contains($h, 'fb.com')) return 'facebook';
+        if (str_contains($h, 'instagram')) return 'instagram';
+        return 'referral';
+    }
+}
+/** lib/util.php column probe: production checks the live schema; the
+ *  stub schema is treated as fully migrated. */
+if (!function_exists('usersColumnExists')) {
+    function usersColumnExists(string $col): bool { return true; }
+}
+
 /** Minimal PDO stand-in: records SQL, returns empty result sets. */
 final class StubStmt
 {
@@ -264,6 +295,43 @@ route('GET /user/:id loads the detail bundle', 'GET', ['user', 'abc'], 'FROM rep
 route('GET /user/:id counts messages via conversations', 'GET', ['user', 'abc'], 'JOIN conversations c ON c.id = m.conversation_id');
 route('GET /wali reads wali_links', 'GET', ['wali'], 'FROM wali_links');
 route('GET /analytics reads the time series', 'GET', ['analytics'], 'FROM users');
+
+// Resolved signup sources (2026-12-16): 'unknown' signups are resolved
+// from the visitor trail — the registration event in client_events
+// matched to that visitor's earliest pageview — so the handler must
+// actually run those two lookups, and the payload must carry a
+// resolvedSources block whose method counts sum to its total.
+route(
+    'GET /analytics matches registration events for source resolution',
+    'GET', ['analytics'],
+    "name IN ('register', 'register_start')"
+);
+route(
+    'GET /analytics reads earliest pageviews of resolved visitors',
+    'GET', ['analytics'],
+    'visitor_hash IN ('
+);
+$GLOBALS['sql_seen'] = [];
+$GLOBALS['json_out'] = null;
+$GLOBALS['request_body'] = [];
+$analyticsThrew = '';
+try {
+    routeAdmin('GET', ['analytics']);
+} catch (Throwable $e) {
+    if ($e->getMessage() !== 'JSON_CAPTURED') $analyticsThrew = substr($e->getMessage(), 0, 90);
+}
+$resolvedBlock = $GLOBALS['json_out']['data']['acquisition']['resolvedSources'] ?? null;
+check(
+    'GET /analytics payload carries resolvedSources with methods summing to total',
+    $analyticsThrew === ''
+        && is_array($resolvedBlock)
+        && is_array($resolvedBlock['byChannel'] ?? null)
+        && is_array($resolvedBlock['topLandingPages'] ?? null)
+        && (($resolvedBlock['methods']['stored'] ?? -1) + ($resolvedBlock['methods']['eventTrail'] ?? -1) + ($resolvedBlock['methods']['unresolved'] ?? -1))
+            === ($resolvedBlock['total'] ?? -2),
+    $analyticsThrew !== '' ? 'threw: ' . $analyticsThrew
+        : 'resolvedSources missing or inconsistent: ' . substr((string)json_encode($resolvedBlock), 0, 120)
+);
 
 // Manual account verification: the queue a moderator works through.
 // 2026-11-09 unification: the queue lists FROM the verifications table
@@ -591,6 +659,47 @@ check(
     'no route queries the non-existent messages.receiver_id',
     stripos((string)$adminSqlOnly, 'receiver_id') === false,
     'a live query still references messages.receiver_id'
+);
+
+// ── Signup attribution: durable first touch + resolved sources ────────
+// The landing-path column must exist in BOTH schema.sql and the
+// migration (the migration marker is keyed on the schema digest — a
+// column declared in only one of them never reaches production), and
+// both registration paths must write it.
+echo "\nsignup attribution\n";
+
+check(
+    'schema.sql users carries the full signup attribution column set',
+    !array_diff(
+        ['signup_utm_source', 'signup_utm_medium', 'signup_utm_campaign', 'signup_referrer_host', 'signup_landing_path'],
+        $canonical['users'] ?? []
+    ),
+    'an attribution column is missing from schema.sql users'
+);
+check(
+    'migration adds signup_landing_path with the other attribution columns',
+    strpos($migrateSrc, "'signup_landing_path'") !== false,
+    'migrateAddSignupAttributionColumns does not declare signup_landing_path'
+);
+$utilSrc = (string)file_get_contents(__DIR__ . '/../lib/util.php');
+check(
+    'signupAttribution() consumes the durable first-touch fields',
+    strpos($utilSrc, 'signup_referrer_host_first') !== false
+        && strpos($utilSrc, 'signup_landing_path') !== false,
+    'util.php signupAttribution ignores the first-touch host / landing path'
+);
+$authSrc = (string)file_get_contents(__DIR__ . '/../routes/auth.php');
+$socialSrc = (string)file_get_contents(__DIR__ . '/../routes/social.php');
+check(
+    'email + social registration both persist signup_landing_path',
+    strpos($authSrc, 'signup_landing_path') !== false
+        && strpos($socialSrc, 'signup_landing_path') !== false,
+    'a registration path does not store the landing path'
+);
+check(
+    'adminAnalytics builds the resolvedSources block',
+    strpos($adminSrc, "'resolvedSources'") !== false,
+    'admin.php never computes resolved signup sources'
 );
 
 // ── AI credential containment ───────────────────────────────────────────────
