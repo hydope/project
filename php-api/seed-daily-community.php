@@ -6,14 +6,16 @@
  * community rooms. Runs via GitHub Actions cron through
  * seed-daily-community-cron.php (SEEDER_CRON_KEY protected).
  *
- * Content pools below cover 25 days of posts without repetition; a
- * community_seed_log table tracks used items so nothing repeats. The
- * pool NEVER recycles: when the catalogue is exhausted the run is a
- * no-op (the old wipe-and-restart behaviour re-inserted the whole
- * catalogue as fresh rows — the D-03 duplicate pairs), and a live-copy
- * guard below makes a duplicate insert impossible even if the log and
- * the posts table disagree. Replies are generic-but-warm and fit most
- * threads.
+ * Content pools below cover 50 days of posts without repetition; a
+ * community_seed_log table tracks used items so nothing repeats within
+ * a cycle. When the catalogue is exhausted the pool CYCLES: the used
+ * log resets and items are re-used, each in a different room than its
+ * last use, and a live-copy guard below makes a same-room duplicate
+ * insert impossible even if the log and the posts table disagree. The
+ * previous never-recycle rule silently inserted nothing for a month
+ * (Nov–Dec 2026) while the workflow reported success daily — the cycle,
+ * plus the workflow's insert-count check, exist so that cannot happen
+ * again. Replies are generic-but-warm and fit most threads.
  */
 
 // ── Configuration ──────────────────────────────────────────────
@@ -26,7 +28,7 @@ $AUTHORS = [
   'Imran R.', 'Hina S.', 'Danish A.', 'Farah K.', 'Anonymous',
 ];
 
-// [community_id, title, body, author] — 50 posts, 25 days at 2/day
+// [community_id, title, body, author] — 100 posts (two batches of 50), 50 days at 2/day
 $COMMUNITY_POSTS = [
   ['parents', 'When did you start the rishta conversation with your daughter?', 'Our daughter just turned 24 and we are unsure whether to bring it up directly or wait for her to signal readiness. How did your family handle the first conversation?', 'Anonymous'],
   ['hyderabad', 'Best time of year for rishta meetings in Hyderabad?', 'With Muharram and Ramadan around the corner, families pause everything. When do serious rishta conversations actually happen here — after Ramadan?', 'Fatima Z.'],
@@ -78,6 +80,57 @@ $COMMUNITY_POSTS = [
   ['dubai', 'Best time to visit families in Pakistan for rishta talks?', 'Planning a trip specifically for rishta meetings. Which months do families actually have time and energy?', 'Anonymous'],
   ['toronto', 'Snow-day childcare swaps between Shia families?', 'Any informal networks where families cover for each other during school closures? Trying to build our village.', 'Fatima Z.'],
   ['all', 'What made you say YES? (Share your story)', 'For the married members: what was the moment or quality that made you certain? Give the searchers some hope.', 'Ali R.'],
+  // ── Batch 2 (2026-12-16): 50 fresh topics, none repeated from batch 1 ──
+  ['parents', 'When a proposal goes silent — how long before you follow up?', 'We sent our son\'s biodata three weeks ago and heard nothing. One polite follow-up feels right, but how many is too many before you accept the silence as the answer?', 'Hassan M.'],
+  ['parents', 'Helping your daughter heal after a broken engagement', 'Our daughter\'s engagement ended two months before the nikah. She is not ready to hear "the next one" yet. Parents who have walked this road — what actually helped your child?', 'Anonymous'],
+  ['parents', 'A relative insists on checking "stars" before the rishta', 'An elder wants star-matching done before we proceed. Our marja\'s ruling is clear, but refusing without a family rift is the hard part. How did you handle it?', 'Imran R.'],
+  ['parents', 'Your child wants to marry outside your culture — your experience?', 'Our son is serious about a sister from a different culture and background. The deen matches; the customs do not. Parents who navigated this — what mattered in the end?', 'Mehdi H.'],
+  ['parents', 'Introducing your child through the majlis vs an app — what worked?', 'We have tried both routes for our daughter this year. Curious what other parents found: do majlis introductions still produce more serious proposals than the apps?', 'Kulsum A.'],
+  ['parents', 'Both families clicked — but the couple did not', 'Everything looked perfect on paper and both families got along beautifully. The young people met and felt nothing. Do you gently encourage a second meeting or accept it?', 'Rabab S.'],
+  ['parents', 'Who stands as wali for a bride whose father has passed?', 'Our niece lost her father young and we are arranging her rishta. For families in this position — how was the wali role handled, and by whom?', 'Abbas J.'],
+  ['parents', 'Supporting a divorced son searching again — without the stigma', 'Our son is divorced and looking to remarry. Some proposals go quiet the moment it is mentioned. How do families present a second search with honesty and dignity?', 'Farah K.'],
+  ['general', 'New here? Introduce yourself — where are you searching from?', 'A gentle welcome thread. Tell us your city, where you are in the search, and one thing you are hoping this community helps with. No biodata details, just people.', 'Zainab K.'],
+  ['general', 'Gratitude thread: one blessing from your search this week', 'The search can feel like all waiting. Name one small blessing from this week — a kind reply, a lesson learned, a dua answered in an unexpected way.', 'Ruqaya T.'],
+  ['general', 'One piece of rishta advice you would give your younger self', 'If you could sit with yourself at the very start of the search, what would you say? Married members and searchers both welcome.', 'Ali R.'],
+  ['general', 'Books that changed how you think about marriage', 'Beyond the usual titles — which book (Islamic or not) genuinely reshaped how you approach nikah, family, or choosing a spouse? A line or two on why.', 'Tahira B.'],
+  ['general', 'Small daily practices that strengthen a marriage', 'The big gestures get the attention, but couples keep mentioning small habits: a shared dua, tea together, a nightly check-in. What small practice carries your marriage?', 'Maryam S.'],
+  ['general', 'What does a healthy engagement period look like?', 'Between the yes and the nikah there is this in-between season. How much contact, what boundaries, which conversations must happen in it? Share what your family does.', 'Shazia A.'],
+  ['general', 'Moving cities for marriage — who here has actually done it?', 'New city, new job, no family nearby — many proposals quietly depend on one side relocating. Those who moved: what made it work, and what do you wish you had negotiated first?', 'Danish A.'],
+  ['hyderabad', 'Old City or the new side — where do young couples settle in Hyderabad?', 'Families keep asking where a new couple should base themselves: near parents in the Old City, or near work in Gachibowli and HITEC City? Couples who chose — how is it going?', 'Fatima Z.'],
+  ['hyderabad', 'Vetting a matchmaker in Hyderabad — what do you check?', 'Everyone knows a "rishta aunty" with a notebook of profiles. Before trusting one with your child\'s details, what do you verify — references, fees, how they share photos?', 'Sajjad H.'],
+  ['hyderabad', 'Mangni (engagement) customs in Hyderabadi families — what is expected?', 'Our family is new to the mangni side of things. What is genuinely expected — rings, mithai, the size of the gathering — and what is optional show?', 'Hina S.'],
+  ['hyderabad', 'Jahez expectations — how are Hyderabad families pushing back?', 'The list quietly grows: furniture, appliances, sometimes more. Families who drew a clear line at the start — how did you say it without poisoning the rishta?', 'Kamran M.'],
+  ['hyderabad', 'Learning Dakhni for the in-laws — anyone else?', 'Marrying into a Hyderabadi family and my Urdu is textbook while theirs is pure Dakhni. Half the jokes fly over my head. What helped you actually pick it up?', 'Yusuf K.'],
+  ['london', 'Registry office and mosque nikah in London — which order?', 'For couples who did both in London: did you do the civil ceremony before or after the nikah, and what paperwork did the registry office actually ask for?', 'Ali R.'],
+  ['london', 'Renting as a new couple in London — areas near the community?', 'Newly married and flat-hunting. Which areas give you a Shia centre within reach without impossible rent? Zone compromises welcome.', 'Zainab K.'],
+  ['london', 'Spouse visa to the UK — recent timelines and surprises?', 'If your spouse joined you in the UK recently: how long did the visa actually take, and what part of the process do you wish someone had warned you about?', 'Jafar S.'],
+  ['london', 'Islamic home finance in the UK — real experiences?', 'Looking at halal alternatives to a conventional mortgage. Those who used an Islamic bank or home purchase plan in the UK — how did the costs and process compare?', 'Imran R.'],
+  ['london', 'Eid gifts for your fiancé\'s family — UK etiquette?', 'First Eid during our engagement and I do not want to overdo or underdo the gifts for her family. What is normal here — and does it go both ways?', 'Danish A.'],
+  ['dallas', 'DFW Shia centres with real young-family programs?', 'Settling in DFW with two small kids. Which centres have actual weekend programs for young families — not just majalis in Muharram?', 'Sakina R.'],
+  ['dallas', 'Marriage license in Texas — the steps before the nikah?', 'For couples who married in Texas: which county office, what waiting period, and did the mosque need the license before performing the nikah?', 'Farah K.'],
+  ['dallas', 'Modest dress through a Dallas summer — practical tips', 'Sisters, 100-degree summers and a professional wardrobe. Fabrics, layering tricks, and abaya-friendly offices — what actually works here?', 'Maryam S.'],
+  ['dallas', 'DFW distances: how far is too far for a rishta?', 'Everything in DFW is a 45-minute drive. A great proposal is in Fort Worth, we are in Richardson. Couples who started long-distance-within-the-metroplex — did the drive matter?', 'Mehdi H.'],
+  ['dallas', 'Halal caterers in DFW for a small nikah function?', 'Planning a 60-guest nikah and want proper desi food without a banquet-hall budget. Which caterers have you used for small functions?', 'Tahira B.'],
+  ['dubai', 'Golden visa through marriage in the UAE — anyone done it?', 'My spouse may qualify for a golden visa and we are looking at what that changes for family sponsorship. Anyone who has been through the process recently?', 'Abbas J.'],
+  ['dubai', 'Family flats in Dubai — areas within reach of the centres?', 'Moving out of a shared setup now that we are expecting. Which areas do Shia families cluster in, and what do rents actually look like this year?', 'Rabab S.'],
+  ['dubai', 'Taking mehr gold out of Dubai — customs and safety?', 'Part of the mehr is gold bought here in Dubai and family wants it carried to Pakistan. What are the customs rules and the safe way people actually do this?', 'Sajjad H.'],
+  ['dubai', 'Newly married in Dubai with no family nearby — building your circle', 'Both our families are back home. The first year felt quiet in a way we did not expect. Couples in the Gulf — how did you build a real support circle?', 'Hina S.'],
+  ['dubai', 'Planning for school fees in Dubai — when do couples start?', 'Everyone warns that school fees here change the maths of family life. Couples a few years ahead of us: when did you start planning, and what do you wish you had known?', 'Kamran M.'],
+  ['toronto', 'GTA renting near a Shia centre — realistic options?', 'We want to be near a centre but the rent map is brutal. Couples in the GTA: which neighbourhoods balance commute, community, and cost?', 'Hassan M.'],
+  ['toronto', 'Spousal sponsorship to Canada — realistic 2026 timelines?', 'Files from couples who sponsored recently: how long from submission to landing, and which step took longer than the website suggested?', 'Nargis K.'],
+  ['toronto', 'Toronto nikah venues that handle segregated seating well?', 'Looking for a venue that treats a segregated setup as normal, not a problem. Where did you hold yours, and how did the venue handle it?', 'Sakina R.'],
+  ['toronto', 'Finding a Shia family doctor in the GTA?', 'New to the area and every clinic list is closed. How did you find a family doctor — and is there a community list anywhere?', 'Fatima Z.'],
+  ['toronto', 'First home in the GTA on two incomes — how are couples managing?', 'Saving for a down payment while renting in the GTA feels impossible some months. Couples who bought recently: what did you cut, and for how long?', 'Yusuf K.'],
+  ['reverts', 'Did you take a Muslim name after reverting?', 'Some reverts do, some keep their birth name, some use both in different rooms. What did you choose, and how did your family respond?', 'Yusuf K.'],
+  ['reverts', 'Your first visit to a Shia mosque — what surprised you?', 'Not Muharram, just an ordinary first visit. The turbah, the duas after prayer, the warmth or the awkwardness — what do you remember most?', 'Kulsum A.'],
+  ['reverts', 'Starting the rishta search as a revert in your thirties', 'I reverted at 33 and sometimes feel behind everyone. Reverts who searched later — how did you approach it, and what would you tell someone starting now?', 'Anonymous'],
+  ['reverts', 'Prayer and wudu breaks at work — how do you handle it?', 'The logistics nobody explains: where to make wudu, how to ask for ten minutes without a speech. What has worked in your workplace?', 'Hina S.'],
+  ['reverts', 'When your non-Muslim parent wants to attend your nikah', 'My mother wants to be there and I want her there. How did other reverts handle dress, seating, and explaining the ceremony to family?', 'Maryam S.'],
+  ['newlywed', 'Your first real disagreement — what was it actually about?', 'Not the dramatic stuff — ours was about how to load a dishwasher, and it was really about feeling unheard. What was your first one really about?', 'Danish A.'],
+  ['newlywed', 'Splitting Eid between two families — what is fair?', 'Both families expect the full day. Couples who survived the rota wars: what system ended the annual negotiation?', 'Fatima Z.'],
+  ['newlywed', 'Setting up a first home without going into debt', 'Deposit, furniture, kitchen basics — the list ate our savings plan. What did you buy first, what waited, and what do you wish you had never bought?', 'Jafar S.'],
+  ['newlywed', 'One of us loves the mosque, the other prays at home', 'Different rhythms, same deen — but it causes friction about evenings and weekends. Couples with different practice styles: how do you honour both?', 'Shazia A.'],
+  ['newlywed', 'Keeping your own friendships after marriage', 'My friends say I vanished; his say the same. How do couples keep real friendships alive without it becoming a loyalty contest?', 'Sakina R.'],
 ];
 
 // ── Generic warm replies (fit most threads) ──
@@ -178,6 +231,26 @@ $REPLIES = [
   'This thread is why I check this community every morning.',
   'Beautifully said. The niyyah behind the search matters enormously.',
   'For anyone new: lurk for a week, then introduce yourself. You will be welcomed.',
+  'The follow-up etiquette question is so real. One kind message, then leave it with Allah.',
+  'We printed this thread for our family discussion night. JazakAllah to everyone sharing.',
+  'Three years into our marriage and still learning from threads like this.',
+  'The honesty here about money and expectations — this is what new couples need to read.',
+  'Ask your marja\'s office directly for the fiqh side; the community side you will find here.',
+  'We kept a shared notebook for decisions like this. Sounds small, changed a lot.',
+  'For the parents reading quietly: your duas are doing more than you know.',
+  'This is exactly the question I was afraid to ask. Thank you for asking it first.',
+  'Location matters less than the support system around the couple. We learned that late.',
+  'Document the agreement, keep the tone kind, and involve an elder both sides trust.',
+  'Reading this from a different city and the experience is identical. We are one community.',
+  'The first year teaches you these things; threads like this teach them cheaper.',
+  'Please update us when it resolves — the follow-ups here help the next family.',
+  'We disagreed with our families on this and stayed respectful. Both can be true.',
+  'A short istikhara, a clear list of non-negotiables, and tawakkul. That is the formula that worked for us.',
+  'The revert perspectives in this community are a treasure. Please keep posting.',
+  'We budgeted this on paper before the nikah and it removed half the stress.',
+  'Someone should pin this for the new members joining every week.',
+  'Kindness in the replies is why people dare to ask real questions here.',
+  'We chose the simpler option and our families thanked us later.',
 ];
 
 // ── Seeder logic ───────────────────────────────────────────────
@@ -199,31 +272,46 @@ try {
 
 $db = db();
 
-// Track used content so nothing repeats until the pool cycles
+// Track used content so nothing repeats within a cycle. The log also
+// remembers which room each item was last seeded into, so a later cycle
+// can re-use the item in a DIFFERENT room (see the cycle branch below).
 $db->exec("CREATE TABLE IF NOT EXISTS community_seed_log (
   content_key VARCHAR(64) NOT NULL PRIMARY KEY,
   used_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
-
-$used = [];
-foreach ($db->query('SELECT content_key FROM community_seed_log')->fetchAll() as $r) {
-    $used[$r['content_key']] = true;
+if ($db->query("SHOW COLUMNS FROM community_seed_log LIKE 'room'")->fetchColumn() === false) {
+    $db->exec("ALTER TABLE community_seed_log ADD COLUMN room VARCHAR(32) NULL");
 }
 
-// Pick 2 unused posts. The log is NEVER wiped: when the pool runs out,
-// the catalogue is done and the run is a no-op. (The previous behaviour —
-// DELETE the whole log and start the catalogue again — is what created
-// the D-03 duplicate title pairs: every re-insert got a fresh UUID while
-// the earlier cycle's rows stayed live.) With one post left, seed just
-// that one; the next run then no-ops.
+$used = [];
+$lastRoom = [];
+foreach ($db->query('SELECT content_key, room FROM community_seed_log')->fetchAll() as $r) {
+    $used[$r['content_key']] = true;
+    $lastRoom[$r['content_key']] = $r['room'];
+}
+
+// Pick 2 unused posts. When every catalogue item has been used, the pool
+// CYCLES instead of going silent: the used log resets and items are
+// re-used, each in a different room than its last use wherever a room
+// without a live copy of the title exists, so the D-03 same-room
+// duplicate guard below is not tripped by the cycle itself. (The old
+// never-recycle rule returned ok:true while inserting nothing for a
+// month — Nov–Dec 2026 — while the workflow reported success daily.)
+// With one post left in a cycle, seed just that one; the next run cycles.
 $available = [];
 foreach ($COMMUNITY_POSTS as $i => $p) {
     $key = 'post-' . md5($p[1]);
     if (!isset($used[$key])) $available[] = [$i, $key];
 }
+$cycled = false;
 if (count($available) === 0) {
-    echo 'OK: seed pool exhausted — all ' . count($COMMUNITY_POSTS) . " catalogue posts already seeded; nothing inserted\n";
-    return;
+    $cycled = true;
+    $db->exec('DELETE FROM community_seed_log');
+    $used = [];
+    foreach ($COMMUNITY_POSTS as $i => $p) {
+        $available[] = [$i, 'post-' . md5($p[1])];
+    }
+    echo "NOTE: seed pool exhausted — new cycle started; catalogue items will be re-used in different rooms than their last use\n";
 }
 shuffle($available);
 $chosen = array_slice($available, 0, 2);
@@ -233,7 +321,10 @@ $insRoom = $db->prepare("INSERT IGNORE INTO communities (id, name) VALUES (?, ?)
 // 'all' is a client-side pseudo-room (every room's feed), never a DB row.
 $ROOM_NAMES = ['hyderabad' => 'Hyderabad', 'dubai' => 'Dubai', 'dallas' => 'Dallas', 'london' => 'London', 'toronto' => 'Toronto', 'reverts' => 'Reverts', 'parents' => 'Parents', 'newlywed' => 'Newlywed', 'general' => 'General'];
 $insReply = $db->prepare('INSERT INTO replies (id, post_id, author_id, author_name, body) VALUES (?, ?, NULL, ?, ?)');
-$insLog = $db->prepare('INSERT IGNORE INTO community_seed_log (content_key) VALUES (?)');
+$insLog = $db->prepare('INSERT IGNORE INTO community_seed_log (content_key, room) VALUES (?, ?)');
+// Rooms a cycled item may rotate into ('all' is a client-side
+// pseudo-room, never a rotation target).
+$ROTATION_ROOMS = ['general', 'hyderabad', 'dubai', 'dallas', 'london', 'toronto', 'reverts', 'parents', 'newlywed'];
 // D-03 guard: a catalogue post may be inserted only if no LIVE copy of the
 // same title already exists in the same room.
 $existsPost = $db->prepare('SELECT 1 FROM posts WHERE community_id = ? AND title = ? AND is_hidden = 0 LIMIT 1');
@@ -244,25 +335,53 @@ $postsSkipped = 0;
 
 foreach ($chosen as [$i, $key]) {
     [$community, $title, $body, $author] = $COMMUNITY_POSTS[$i];
-    // Never insert a second live copy of a catalogue post (D-03). The pick
-    // is still logged below so the rotation advances past it.
-    $existsPost->execute([$community, $title]);
+    $targetRoom = $community;
+    if ($cycled) {
+        // Re-use this item in a different room than its last use: try the
+        // catalogue room first when it differs from the last-used room,
+        // then the rotation rooms; take the first room with no live copy
+        // of this title. If every room already has a live copy, log the
+        // pick under its previous room (so the next cycle still rotates
+        // it) and move on.
+        $prevRoom = $lastRoom[$key] ?? $community;
+        $candidates = [];
+        if ($community !== $prevRoom) $candidates[] = $community;
+        foreach ($ROTATION_ROOMS as $r) {
+            if ($r !== $prevRoom && !in_array($r, $candidates, true)) $candidates[] = $r;
+        }
+        $targetRoom = null;
+        foreach ($candidates as $cand) {
+            $existsPost->execute([$cand, $title]);
+            $taken = $existsPost->fetchColumn() !== false;
+            $existsPost->closeCursor();
+            if (!$taken) { $targetRoom = $cand; break; }
+        }
+        if ($targetRoom === null) {
+            $insLog->execute([$key, $prevRoom]);
+            $postsSkipped++;
+            continue;
+        }
+    }
+    // Never insert a second live copy of a catalogue post in the same
+    // room (D-03). The pick is still logged below so the rotation
+    // advances past it.
+    $existsPost->execute([$targetRoom, $title]);
     $alreadyLive = $existsPost->fetchColumn() !== false;
     $existsPost->closeCursor();
     if ($alreadyLive) {
-        $insLog->execute([$key]);
+        $insLog->execute([$key, $targetRoom]);
         $postsSkipped++;
         continue;
     }
     // Never orphan a post in a room that doesn't exist (the /community/dallas
     // 404: rooms only resolve from the DB `communities` table in remote mode).
-    if ($community !== 'all' && isset($ROOM_NAMES[$community])) {
-        $insRoom->execute([$community, $ROOM_NAMES[$community]]);
+    if ($targetRoom !== 'all' && isset($ROOM_NAMES[$targetRoom])) {
+        $insRoom->execute([$targetRoom, $ROOM_NAMES[$targetRoom]]);
     }
     $postId = communityUuid();
     $likes = mt_rand(3, 28);
-    $insPost->execute([$postId, $community, $author, $title, $body, $likes]);
-    $insLog->execute([$key]);
+    $insPost->execute([$postId, $targetRoom, $author, $title, $body, $likes]);
+    $insLog->execute([$key, $targetRoom]);
     $postsMade++;
 
     // 2-4 replies per post, varied authors (never the post author twice in a row)
@@ -281,4 +400,5 @@ foreach ($chosen as [$i, $key]) {
 
 echo "OK: seeded $postsMade posts, $repliesMade replies"
     . ($postsSkipped > 0 ? ", $postsSkipped skipped (already live)" : '')
+    . ($cycled ? ' [new cycle]' : '')
     . "\n";

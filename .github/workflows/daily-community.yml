@@ -5,8 +5,11 @@ name: Daily Community Seeder
 #
 # Fully autonomous: calls the server-side HTTP trigger which runs
 # the seeder PHP script on the production server (where MySQL is reachable).
-# Content pool covers 25 days without repetition; the seeder tracks used
-# items and cycles only when exhausted.
+# Content pool covers 50 days without repetition; when the catalogue is
+# exhausted the seeder cycles (re-using items in different rooms). This
+# workflow FAILS any run that inserts nothing without cycling — in
+# Nov–Dec 2026 it reported success daily for a month while the exhausted
+# seeder inserted nothing.
 
 on:
   schedule:
@@ -28,10 +31,30 @@ jobs:
 
           echo "Response: $RESP"
 
-          echo "$RESP" | grep -q '"ok":true' && {
-            echo "✓ Community seeder completed successfully"
-            exit 0
-          }
+          if ! echo "$RESP" | grep -q '"ok":true'; then
+            echo "✗ Community seeder failed"
+            exit 1
+          fi
 
-          echo "✗ Community seeder failed"
+          # Deliberately switched off in Admin → Settings is a valid
+          # green run — it inserted nothing on purpose.
+          if echo "$RESP" | grep -q '"skipped"'; then
+            echo "✓ Community seeder disabled in admin settings — skipped by design"
+            exit 0
+          fi
+
+          # A green run must have actually inserted posts. The seeder's
+          # summary reads "OK: seeded N posts, M replies" and carries a
+          # "[new cycle]" marker on the run that cycles the pool. Fail
+          # loudly when nothing was inserted and no cycle happened.
+          SEEDED=$(echo "$RESP" | grep -o 'seeded [0-9]* posts' | grep -o '[0-9]*' | head -1)
+          if [ "${SEEDED:-0}" -gt 0 ]; then
+            echo "✓ Community seeder inserted $SEEDED posts"
+            exit 0
+          fi
+          if echo "$RESP" | grep -q '\[new cycle\]'; then
+            echo "⚠ Community seeder cycled the pool but inserted 0 posts (every room already has a live copy)"
+            exit 0
+          fi
+          echo "✗ Community seeder inserted nothing and did not cycle — treating as failure"
           exit 1
