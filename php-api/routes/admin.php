@@ -2511,7 +2511,7 @@ function adminUserDetail(string $userId): void
         'SELECT u.id, u.email, u.display_name, u.role, u.email_verified, u.is_admin, u.created_at,
                 p.display_name AS profile_name, p.age, p.city, p.country, p.sect, p.profession,
                 p.bio, p.username, p.is_blocked, p.is_verified AS id_verified,
-                (p.photo_url IS NOT NULL AND p.photo_url <> '') AS has_photo,
+                (p.photo_url IS NOT NULL AND p.photo_url <> \'\') AS has_photo,
                 p.visibility, p.photos_visibility
            FROM users u
            LEFT JOIN profiles p ON p.user_id = u.id
