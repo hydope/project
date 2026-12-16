@@ -553,6 +553,13 @@ function routeAdmin(string $method, array $segments): void
         adminVerifyEmail((string)$segments[1]);
         return;
     }
+    // POST /api/admin/users/:id/message { subject, body } — email a member a
+    // custom message from the admin portal (e.g. warn about incorrect
+    // profile data). Recorded in the audit trail only when delivery succeeds.
+    if ($method === 'POST' && $action === 'users' && ($segments[1] ?? null) !== null && ($segments[2] ?? null) === 'message') {
+        adminMessageUser((string)$segments[1]);
+        return;
+    }
     // POST /api/admin/users/:id/photo — admin uploads a member's profile photo.
     // Same validation pipeline as the member photoUpload(); the file lands in
     // the member's own photo dir and profiles.photo_url is updated.
@@ -3072,6 +3079,55 @@ function adminVerifyEmail(string $userId): void
     db()->prepare('UPDATE users SET email_verified = 1 WHERE id = ?')->execute([$userId]);
     auditLog('user.email_verified', 'user', $userId, ['email' => (string)$row['email']]);
     json(['ok' => true, 'id' => $row['id'], 'email' => $row['email']]);
+}
+
+// POST /api/admin/users/:id/message { subject, body } — send a member a
+// custom email from the admin portal (2026-12-16, Syed's order: warn a
+// member directly, e.g. about an incorrect date of birth). Uses the standard
+// mailSend() transport and From identity; the admin's text is wrapped with a
+// short footer identifying the sender as the admin team and pointing at
+// Settings. The audit row is written ONLY after mailSend() reports success,
+// so the trail never claims a message was sent when delivery failed.
+function adminMessageUser(string $userId): void
+{
+    $probe = db()->prepare('SELECT id, email, role, is_admin FROM users WHERE id = ? LIMIT 1');
+    $probe->execute([$userId]);
+    $row = $probe->fetch();
+    if (!$row) {
+        je('Member not found.', 404);
+    }
+    // Admins are contacted out of band, never through the member-warning tool.
+    if (!empty($row['is_admin']) || in_array((string)($row['role'] ?? ''), ['admin', 'superadmin'], true)) {
+        je('Admin accounts cannot be messaged from the admin portal.', 403);
+    }
+    $body = requestJson();
+    // The subject lands in a mail header: collapse any line breaks so it can
+    // never smuggle extra headers, then enforce the length contract.
+    $subject = trim(preg_replace('/\s+/', ' ', (string)($body['subject'] ?? '')) ?? '');
+    $text = trim((string)($body['body'] ?? ''));
+    if ($subject === '' || mb_strlen($subject) > 120) {
+        je('A subject of 1-120 characters is required.', 400);
+    }
+    if ($text === '' || mb_strlen($text) > 4000) {
+        je('A message of 1-4000 characters is required.', 400);
+    }
+    $email = trim((string)($row['email'] ?? ''));
+    if ($email === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+        je('This member has no valid email address on file.', 400);
+    }
+
+    $fullText = $text
+        . "\n\n—\nThis is a message from the Shia Rishta admin team."
+        . "\nYou can update your profile and preferences any time in Settings: https://shiarishta.com/settings";
+    $result = mailSend(['to' => $email, 'subject' => $subject, 'text' => $fullText]);
+    if (empty($result['sent'])) {
+        error_log('[api] admin member message failed for ' . $userId . ': ' . substr((string)($result['error'] ?? 'delivery failed'), 0, 120));
+        je('The message could not be sent. Nothing was delivered — please try again.', 502);
+    }
+
+    auditLog('member.messaged', 'user', $userId, ['subject' => $subject, 'body' => $text]);
+
+    json(['ok' => true, 'id' => $row['id'], 'email' => $email, 'subject' => $subject]);
 }
 
 // POST /api/admin/users/:id/test — mark or unmark an account as a test

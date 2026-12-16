@@ -95,6 +95,17 @@ function currentUser(): ?array
 }
 function requireVerifiedEmail(string $uid): void {}
 function cleanMessage(string $text): string { return substr(trim(strip_tags($text)), 0, 4000); }
+/** mailSend lives in lib/mail.php, which index.php loads in production but
+ *  this harness does not include. Record instead of sending; delivery
+ *  succeeds by default, a test can flip $GLOBALS['mail_result'] to simulate
+ *  a transport failure. */
+if (!function_exists('mailSend')) {
+    function mailSend(array $opts): array
+    {
+        $GLOBALS['mail_sent'][] = $opts;
+        return $GLOBALS['mail_result'] ?? ['sent' => true, 'method' => 'stub'];
+    }
+}
 
 /** Minimal PDO stand-in: records SQL, returns empty result sets. */
 final class StubStmt
@@ -321,6 +332,66 @@ try {
         'threw: ' . substr($e->getMessage(), 0, 90)
     );
 }
+
+// POST /users/:id/message — the admin-portal member message (2026-12-16).
+// Happy path: the member probe runs, exactly one mail is handed to mailSend
+// with the admin's subject, and the audit INSERT is recorded. Validation,
+// the admin-target guard and a failed delivery must all refuse BEFORE any
+// audit row claims a message was sent.
+$GLOBALS['mail_sent'] = [];
+$GLOBALS['mail_result'] = ['sent' => true, 'method' => 'stub'];
+$GLOBALS['fake_responses'] = [];
+route(
+    'POST /users/:id/message sends and audits',
+    'POST',
+    ['users', 'abc', 'message'],
+    'INSERT INTO admin_audit',
+    ['subject' => 'Please correct your date of birth', 'body' => 'Assalamu alaikum, please update your date of birth.']
+);
+check(
+    'POST /users/:id/message hands one mail to mailSend',
+    count($GLOBALS['mail_sent']) === 1 && ($GLOBALS['mail_sent'][0]['subject'] ?? '') === 'Please correct your date of birth',
+    'mail calls: ' . count($GLOBALS['mail_sent'])
+);
+
+$GLOBALS['mail_sent'] = [];
+$GLOBALS['json_out'] = null;
+$GLOBALS['request_body'] = ['subject' => '', 'body' => 'Hello'];
+$msgRejected = false;
+try {
+    routeAdmin('POST', ['users', 'abc', 'message']);
+} catch (Throwable $e) {
+    $msgRejected = str_starts_with($e->getMessage(), 'J:400:');
+}
+check('POST /users/:id/message rejects an empty subject before sending', $msgRejected && count($GLOBALS['mail_sent']) === 0);
+
+$GLOBALS['mail_sent'] = [];
+$GLOBALS['json_out'] = null;
+$GLOBALS['request_body'] = ['subject' => 'Hi', 'body' => 'Hello'];
+fakeResponses([['id' => 'admin-9', 'email' => 'root@test.local', 'display_name' => 'Root', 'role' => 'admin', 'is_admin' => 1]]);
+$adminRejected = false;
+try {
+    routeAdmin('POST', ['users', 'admin-9', 'message']);
+} catch (Throwable $e) {
+    $adminRejected = str_starts_with($e->getMessage(), 'J:403:');
+}
+check('POST /users/:id/message refuses an admin target', $adminRejected && count($GLOBALS['mail_sent']) === 0);
+fakeResponses([]);
+
+$GLOBALS['mail_sent'] = [];
+$GLOBALS['mail_result'] = ['sent' => false, 'error' => 'stub failure'];
+$GLOBALS['sql_seen'] = [];
+$GLOBALS['json_out'] = null;
+$GLOBALS['request_body'] = ['subject' => 'Hi', 'body' => 'Hello'];
+$sendFailed = false;
+try {
+    routeAdmin('POST', ['users', 'abc', 'message']);
+} catch (Throwable $e) {
+    $sendFailed = str_starts_with($e->getMessage(), 'J:502:');
+}
+$failureAudited = stripos(implode(' || ', $GLOBALS['sql_seen']), 'INSERT INTO admin_audit') !== false;
+check('POST /users/:id/message reports a failed delivery and audits nothing', $sendFailed && !$failureAudited);
+$GLOBALS['mail_result'] = ['sent' => true, 'method' => 'stub'];
 
 // A genuinely unknown action must still 404 rather than silently passing.
 $GLOBALS['sql_seen'] = [];

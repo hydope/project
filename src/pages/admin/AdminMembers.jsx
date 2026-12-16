@@ -2,7 +2,20 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import Layout from '@/layouts/AdminLayout';
 import { http, apiUrl } from '@/lib/api/transport';
-import { Search, Users, RefreshCw, X, ShieldCheck, Ban, History, Mail, Check, Pencil, Upload, Sprout, FlaskConical, Trash2, Loader2 } from 'lucide-react';
+import { Search, Users, RefreshCw, X, ShieldCheck, Ban, History, Mail, Check, Pencil, Upload, Sprout, FlaskConical, Trash2, Loader2, Send } from 'lucide-react';
+
+// Prefilled admin-to-member message templates (2026-12-16). The template is
+// a starting point only — subject and body land in editable fields and the
+// admin reviews every word before sending. {firstName} is replaced with the
+// member's first name when the template is picked.
+const MESSAGE_TEMPLATES = [
+  {
+    id: 'incorrect-age',
+    label: 'Incorrect age / date of birth',
+    subject: 'Please correct your date of birth on Shia Rishta',
+    body: (firstName) => `Assalamu alaikum ${firstName},\n\nWe noticed your profile shows your age as 99, which looks like the date of birth was entered incorrectly. Please update your date of birth so your profile shows your correct age: open Shia Rishta → Settings → Date of birth.\n\nProfiles with correct details get better matches. If you need help, just reply to this email.\n\nJazakumullah khairan,\nShia Rishta Admin Team`,
+  },
+];
 
 /**
  * Member directory â€” searchable, paginated, with a full detail drawer.
@@ -21,6 +34,15 @@ export default function AdminMembers() {
   const [selected, setSelected] = useState(null);
   const [detail, setDetail] = useState(null);
   const [detailBusy, setDetailBusy] = useState(false);
+  // "Message member" composer state — declared up here because open()
+  // (below) resets it, and this file has been bitten before by referencing
+  // state before its declaration line.
+  const [msgTemplate, setMsgTemplate] = useState('');
+  const [msgSubject, setMsgSubject] = useState('');
+  const [msgBody, setMsgBody] = useState('');
+  const [msgArmed, setMsgArmed] = useState(false);
+  const [msgBusy, setMsgBusy] = useState(false);
+  const [msgFeedback, setMsgFeedback] = useState(null);
 
   // ?seeded=1 (from the "Seed Members" nav item) filters the directory to
   // synthetic seeder profiles only. Declared BEFORE load(): load() reads
@@ -75,6 +97,10 @@ export default function AdminMembers() {
     setSelected(row);
     setDetail(null);
     setDetailBusy(true);
+    // A half-written message to the previous member must never follow the
+    // admin into the next member's drawer.
+    setMsgTemplate(''); setMsgSubject(''); setMsgBody('');
+    setMsgArmed(false); setMsgFeedback(null);
     try {
       setDetail(await http.get(`/api/admin/user/${row.id}`));
     } catch (e) {
@@ -130,6 +156,40 @@ export default function AdminMembers() {
       setDetail(await http.get(`/api/admin/user/${id}`));
     } catch (e) {
       setError(e?.message || 'Could not verify email.');
+    }
+  };
+
+  // Message member (2026-12-16) — a custom email from the admin portal,
+  // sent by POST /api/admin/users/:id/message and recorded in the member's
+  // audit trail. Two-step send: the first click arms the button so a stray
+  // tap can never fire off a half-written warning.
+  const applyTemplate = (id) => {
+    setMsgTemplate(id);
+    setMsgArmed(false);
+    setMsgFeedback(null);
+    const t = MESSAGE_TEMPLATES.find((x) => x.id === id);
+    if (!t) return;
+    const name = (detail?.user?.display_name || selected?.display_name || '').trim();
+    const firstName = name.split(/\s+/)[0] || 'there';
+    setMsgSubject(t.subject);
+    setMsgBody(t.body(firstName));
+  };
+
+  const sendMessage = async () => {
+    if (!selected) return;
+    if (!msgArmed) { setMsgArmed(true); return; }
+    setMsgBusy(true);
+    setMsgFeedback(null);
+    try {
+      await http.post(`/api/admin/users/${selected.id}/message`, { subject: msgSubject.trim(), body: msgBody.trim() });
+      setMsgFeedback({ ok: true, text: `Message sent to ${selected.email}. It is recorded in the audit trail below.` });
+      setMsgTemplate(''); setMsgSubject(''); setMsgBody(''); setMsgArmed(false);
+      setDetail(await http.get(`/api/admin/user/${selected.id}`));
+    } catch (e) {
+      setMsgFeedback({ ok: false, text: e?.message || 'Could not send the message.' });
+      setMsgArmed(false);
+    } finally {
+      setMsgBusy(false);
     }
   };
 
@@ -378,6 +438,53 @@ export default function AdminMembers() {
                 <p className="text-[11px] text-muted mt-1.5">
                   Removes the account, profile, messages and interests for good. The exit is recorded in Deleted Profiles, like a member leaving on their own.
                 </p>
+              </div>
+              <div className="mt-4 pt-4 border-t border-line/20">
+                <h3 className="text-xs font-semibold text-muted uppercase tracking-wide mb-2 flex items-center gap-1.5">
+                  <Mail className="w-3.5 h-3.5" /> Message member
+                </h3>
+                <p className="text-[11px] text-muted mb-2">
+                  Emails this member from the Shia Rishta admin team. Sent messages are recorded under
+                  “Admin actions on this member” below.
+                </p>
+                <label className="text-[11px] font-semibold text-muted block mb-1">Template</label>
+                <select value={msgTemplate} onChange={(e) => applyTemplate(e.target.value)}
+                  className="input w-full mb-2" aria-label="Message template">
+                  <option value="">No template — write your own</option>
+                  {MESSAGE_TEMPLATES.map((t) => (
+                    <option key={t.id} value={t.id}>{t.label}</option>
+                  ))}
+                </select>
+                <label className="text-[11px] font-semibold text-muted block mb-1">Subject</label>
+                <input value={msgSubject} maxLength={120}
+                  onChange={(e) => { setMsgSubject(e.target.value); setMsgArmed(false); }}
+                  placeholder="e.g. Please correct your date of birth on Shia Rishta"
+                  className="input w-full mb-2" aria-label="Message subject" />
+                <label className="text-[11px] font-semibold text-muted block mb-1">Message</label>
+                <textarea value={msgBody} maxLength={4000} rows={7}
+                  onChange={(e) => { setMsgBody(e.target.value); setMsgArmed(false); }}
+                  placeholder="Write the message to this member…"
+                  className="input w-full mb-1" aria-label="Message body" />
+                <p className="text-[11px] text-muted mb-2">{msgBody.length}/4000 characters</p>
+                {msgFeedback && (
+                  <div className={`mb-2 rounded-lg border p-2.5 text-xs ${msgFeedback.ok ? 'border-success/40 text-success' : 'border-danger/40 text-danger'}`}>
+                    {msgFeedback.text}
+                  </div>
+                )}
+                <div className="flex items-center gap-2">
+                  <button onClick={sendMessage}
+                    disabled={msgBusy || !msgSubject.trim() || !msgBody.trim()}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-white disabled:opacity-40 ${msgArmed ? 'bg-danger' : 'bg-primary'}`}>
+                    {msgBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+                    {msgBusy ? 'Sending…' : msgArmed ? `Confirm send to ${selected.email}` : 'Send message'}
+                  </button>
+                  {msgArmed && !msgBusy && (
+                    <button onClick={() => setMsgArmed(false)}
+                      className="px-3 py-1.5 rounded-lg text-xs font-semibold border border-line/30 text-muted">
+                      Cancel
+                    </button>
+                  )}
+                </div>
               </div>
               {detailBusy && <div className="skeleton h-40 rounded-xl mt-4" />}
               {!detailBusy && detail && (
