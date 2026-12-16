@@ -215,5 +215,38 @@ check('stored comment: ingest stores first_comment on the post insert',
 check('stored comment: post payload exposes firstComment',
     str_contains($routes, "'firstComment' => \$row['first_comment'] ?? null"));
 
+// ── FIX 5: UTM-tag our own site links at publish time (2026-12-16) ────
+// Our own posts were a top 'unknown' in signup attribution: the caption
+// links carried no campaign params and the platforms strip referrers.
+// socialTagSiteLinks tags ONLY links already present, at publish time
+// (socialCaptionFor), never adds a link, and never touches profile URLs.
+check('utm: bare site link gains the platform source',
+    socialTagSiteLinks('Begin your search: https://shiarishta.com', 'facebook')
+    === 'Begin your search: https://shiarishta.com?utm_source=facebook');
+check('utm: subpath link is tagged',
+    socialTagSiteLinks('Try it free: https://shiarishta.com/biodata-maker', 'instagram')
+    === 'Try it free: https://shiarishta.com/biodata-maker?utm_source=instagram');
+check('utm: existing query string gets & separator',
+    socialTagSiteLinks('Open https://shiarishta.com/settings?tab=notifications now', 'youtube')
+    === 'Open https://shiarishta.com/settings?tab=notifications&utm_source=youtube now');
+check('utm: a link already carrying utm params is left alone',
+    socialTagSiteLinks('Join https://shiarishta.com/biodata-maker?utm_source=whatsapp today', 'facebook')
+    === 'Join https://shiarishta.com/biodata-maker?utm_source=whatsapp today');
+check('utm: profile URLs are never tagged',
+    socialTagSiteLinks('See https://shiarishta.com/profiles/abc-123 here', 'facebook')
+    === 'See https://shiarishta.com/profiles/abc-123 here');
+check('utm: trailing sentence punctuation stays outside the tag',
+    socialTagSiteLinks('Start today at https://shiarishta.com.', 'instagram')
+    === 'Start today at https://shiarishta.com?utm_source=instagram.');
+check('utm: text without a site link is unchanged',
+    socialTagSiteLinks('Koi link nahi hai is caption mein. #ShiaRishta', 'facebook')
+    === 'Koi link nahi hai is caption mein. #ShiaRishta');
+check('utm: caption path applies the tagger (publish-time wiring)',
+    socialCaptionFor(['caption' => 'Meet singles: https://shiarishta.com', 'caption_overrides' => null], 'youtube')
+    === 'Meet singles: https://shiarishta.com?utm_source=youtube');
+check('utm: per-platform override caption is tagged with that platform',
+    socialCaptionFor(['caption' => 'Base https://shiarishta.com', 'caption_overrides' => json_encode(['instagram' => 'Override https://shiarishta.com'])], 'instagram')
+    === 'Override https://shiarishta.com?utm_source=instagram');
+
 echo $failures === 0 ? "ALL PASS\n" : "{$failures} FAILURE(S)\n";
 exit($failures === 0 ? 0 : 1);

@@ -5,23 +5,28 @@
 // (members-only profiles need sign-in; private profiles are not visible
 // to share). No new privacy setting, no permission gate.
 
-export function profileUrl(profile) {
-  return `${window.location.origin}/profiles/${profile.id}`;
+export function profileUrl(profile, source = 'share') {
+  // UTM-tagged (2026-12-16): shared profiles were the biggest single
+  // 'unknown' in signup attribution — the link carried no campaign
+  // params and WhatsApp strips the referrer, so a signup arriving from
+  // a family share named no source at all. The tag rides the URL only;
+  // canonical/SEO URLs are built elsewhere and stay clean.
+  return `${window.location.origin}/profiles/${profile.id}?utm_source=${source}&utm_medium=share`;
 }
 
-export function shareText(profile) {
+export function shareText(profile, source = 'share') {
   const name = String(profile.displayName || profile.display_name || '').trim();
   const city = String(profile.city || '').trim();
   const bits = [name];
   if (profile.age) bits.push(String(profile.age));
   if (city) bits.push(city);
   const who = bits.filter(Boolean).join(', ');
-  if (!who) return `I found this profile on Shia Rishta: ${profileUrl(profile)}`;
-  return `I found this profile on Shia Rishta — ${who}: ${profileUrl(profile)}`;
+  if (!who) return `I found this profile on Shia Rishta: ${profileUrl(profile, source)}`;
+  return `I found this profile on Shia Rishta — ${who}: ${profileUrl(profile, source)}`;
 }
 
 export function whatsappShareUrl(profile) {
-  return `https://wa.me/?text=${encodeURIComponent(shareText(profile))}`;
+  return `https://wa.me/?text=${encodeURIComponent(shareText(profile, 'whatsapp'))}`;
 }
 
 // Returns true when the link landed on the clipboard. Falls back to a

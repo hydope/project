@@ -546,13 +546,46 @@ function socialYouTubeSetThumbnail(string $token, string $videoId, string $thumb
 
 // ── Orchestration (shared by publish-now, retry and the cron worker) ────
 
+/**
+ * Tag the site links ALREADY in outgoing copy with the platform as
+ * utm_source (2026-12-16): our own posts were a top 'unknown' in signup
+ * attribution because the links carried no campaign params and the
+ * platforms strip referrers. Only links already present are tagged —
+ * none are added, profile URLs are never touched (captions carry no
+ * profile links by rule), a link already carrying utm_* is left alone,
+ * and trailing sentence punctuation stays outside the URL. Pure:
+ * unit-tested.
+ */
+function socialTagSiteLinks(string $text, string $platform): string
+{
+    $platform = preg_replace('/[^a-z]/', '', strtolower($platform)) ?: 'social';
+    $out = preg_replace_callback(
+        '#https://shiarishta\.com[^\s)\]"\']*#',
+        static function (array $m) use ($platform): string {
+            $url = $m[0];
+            $trail = '';
+            while ($url !== '' && str_contains('.,!', substr($url, -1))) {
+                $trail = substr($url, -1) . $trail;
+                $url = substr($url, 0, -1);
+            }
+            if (str_contains($url, '/profiles/') || stripos($url, 'utm_') !== false) {
+                return $url . $trail;
+            }
+            $sep = str_contains($url, '?') ? '&' : '?';
+            return $url . $sep . 'utm_source=' . $platform . $trail;
+        },
+        $text
+    );
+    return $out ?? $text;
+}
+
 function socialCaptionFor(array $post, string $platform): string
 {
     $overrides = json_decode((string)($post['caption_overrides'] ?? ''), true);
     if (is_array($overrides) && isset($overrides[$platform]) && trim((string)$overrides[$platform]) !== '') {
-        return (string)$overrides[$platform];
+        return socialTagSiteLinks((string)$overrides[$platform], $platform);
     }
-    return (string)$post['caption'];
+    return socialTagSiteLinks((string)$post['caption'], $platform);
 }
 
 /**
@@ -661,7 +694,7 @@ function socialPostFirstComment(array $account, string $platform, string $platfo
     if (!in_array($platform, ['facebook', 'instagram'], true)) {
         return ['ok' => false, 'skipped' => true, 'error' => 'First comment applies to Facebook and Instagram only.'];
     }
-    $question = socialFirstCommentText($caption, $storedComment);
+    $question = socialTagSiteLinks(socialFirstCommentText($caption, $storedComment), $platform);
     if ($question === '' || $platformPostId === '') {
         return ['ok' => false, 'skipped' => true, 'error' => 'No first comment text available — nothing to comment.'];
     }

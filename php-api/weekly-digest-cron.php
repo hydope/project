@@ -90,7 +90,7 @@ try {
         $body = "Assalamu alaikum {$name},\n\n"
             . "Here is what happened on your Shia Rishta profile this week:\n\n"
             . implode("\n", $lines)
-            . "\n\nSee your full activity: https://shiarishta.com/dashboard\n\n"
+            . "\n\nSee your full activity: https://shiarishta.com/dashboard?utm_source=email&utm_medium=digest\n\n"
             . "You receive this weekly summary because you turned on the weekly digest in Settings → Notifications. "
             . "Turn it off there any time.\n\n"
             . "— Shia Rishta";
@@ -154,8 +154,8 @@ try {
                 $body = "Assalamu alaikum,\n\n"
                     . "New Shia Rishta members joined this week:\n\n"
                     . implode("\n", $lines)
-                    . "\n\nBrowse all profiles: https://shiarishta.com/profiles/\n"
-                    . "Create your free profile: https://shiarishta.com/auth/register\n\n"
+                    . "\n\nBrowse all profiles: https://shiarishta.com/profiles/?utm_source=email&utm_medium=digest\n"
+                    . "Create your free profile: https://shiarishta.com/auth/register?utm_source=email&utm_medium=digest\n\n"
                     . "You asked for new-profile alerts on shiarishta.com. Unsubscribe any time: {$unsub}\n\n"
                     . "— Shia Rishta";
                 try {

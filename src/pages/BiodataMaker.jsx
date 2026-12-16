@@ -833,7 +833,7 @@ export default function BiodataMaker() {
                               <button onClick={() => copyShareLink(s)} className="text-xs font-semibold hover:underline" style={{ color: 'var(--color-primary)' }}>
                                 {copiedToken === s.token ? 'Copied ✓' : 'Copy link'}
                               </button>
-                              <a href={`https://wa.me/?text=${encodeURIComponent(`Assalamu alaikum! Sharing a marriage biodata privately: ${s.url}`)}`}
+                              <a href={`https://wa.me/?text=${encodeURIComponent(`Assalamu alaikum! Sharing a marriage biodata privately: ${s.url}${s.url.includes('?') ? '&' : '?'}utm_source=whatsapp&utm_medium=biodata_share`)}`}
                                 target="_blank" rel="noopener noreferrer"
                                 className="text-xs font-semibold hover:underline" style={{ color: 'var(--color-primary)' }}>
                                 Send on WhatsApp

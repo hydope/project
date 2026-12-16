@@ -73,7 +73,7 @@ class NotificationService
             mailSend([
                 'to' => $to,
                 'subject' => $subject,
-                'text' => $text . "\n\n— Shia Rishta\nManage these emails in Settings → Notifications: https://shiarishta.com/settings?tab=notifications",
+                'text' => $text . "\n\n— Shia Rishta\nManage these emails in Settings → Notifications: https://shiarishta.com/settings?tab=notifications&utm_source=email&utm_medium=notification",
             ]);
         } catch (Throwable $e) {
             error_log('[api] notification email failed: ' . substr($e->getMessage(), 0, 120));

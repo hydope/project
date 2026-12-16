@@ -145,34 +145,34 @@ $verifyTemplates = [
 $completeTemplates = [
     'complete_1' => [
         'subject' => 'Finish your Shia Rishta profile in 2 minutes',
-        'body' => fn($name) => "Assalamu Alaikum {$name},\n\nYour email is verified — you're almost there. Your profile is still missing a location or a short bio, and without them other members can't find you as easily.\n\nFinish in 2 minutes: https://shiarishta.com/onboard\n\nThat's all it takes to start appearing in searches and on the homepage.",
+        'body' => fn($name) => "Assalamu Alaikum {$name},\n\nYour email is verified — you're almost there. Your profile is still missing a location or a short bio, and without them other members can't find you as easily.\n\nFinish in 2 minutes: https://shiarishta.com/onboard?utm_source=email&utm_medium=recovery\n\nThat's all it takes to start appearing in searches and on the homepage.",
     ],
     'complete_2' => [
         'subject' => 'You\'re almost there — one more step on Shia Rishta',
-        'body' => fn($name) => "Assalamu Alaikum {$name},\n\nYour Shia Rishta profile is still missing a location or a bio. Members search by city first — without one, you're invisible in the results that matter most.\n\nAdd them now (2 minutes): https://shiarishta.com/onboard",
+        'body' => fn($name) => "Assalamu Alaikum {$name},\n\nYour Shia Rishta profile is still missing a location or a bio. Members search by city first — without one, you're invisible in the results that matter most.\n\nAdd them now (2 minutes): https://shiarishta.com/onboard?utm_source=email&utm_medium=recovery",
     ],
     'complete_3' => [
         'subject' => 'Last step to be seen on Shia Rishta',
-        'body' => fn($name) => "Assalamu Alaikum {$name},\n\nYour profile has been waiting. Add your city and a line about yourself and you'll start appearing to Shia families looking for someone like you:\n\nhttps://shiarishta.com/onboard\n\nIt takes 2 minutes.",
+        'body' => fn($name) => "Assalamu Alaikum {$name},\n\nYour profile has been waiting. Add your city and a line about yourself and you'll start appearing to Shia families looking for someone like you:\n\nhttps://shiarishta.com/onboard?utm_source=email&utm_medium=recovery\n\nIt takes 2 minutes.",
     ],
     'complete_weekly' => [
         'subject' => 'Quick reminder — finish your Shia Rishta profile',
-        'body' => fn($name) => "Assalamu Alaikum {$name},\n\nQuick reminder: your Shia Rishta profile is still missing a location and bio, so other members can't find you yet. Two minutes finishes it:\n\nhttps://shiarishta.com/onboard",
+        'body' => fn($name) => "Assalamu Alaikum {$name},\n\nQuick reminder: your Shia Rishta profile is still missing a location and bio, so other members can't find you yet. Two minutes finishes it:\n\nhttps://shiarishta.com/onboard?utm_source=email&utm_medium=recovery",
     ],
 ];
 
 $interestTemplates = [
     'interest_1' => [
         'subject' => 'Someone expressed interest in your Shia Rishta profile',
-        'body' => fn($name, $who, $verified) => "Assalamu Alaikum {$name},\n\n{$who} expressed interest in your profile on Shia Rishta — and is still waiting for your response.\n\nSee their profile and respond here: https://shiarishta.com/messages\n\nIf it's a match, one tap sends interest back. If it's not for you, a respectful pass takes one tap too — either way, they won't be left waiting." . ($verified ? '' : "\n\nOne note: you can respond right away, but messaging unlocks once you verify your email — the link is waiting in your account."),
+        'body' => fn($name, $who, $verified) => "Assalamu Alaikum {$name},\n\n{$who} expressed interest in your profile on Shia Rishta — and is still waiting for your response.\n\nSee their profile and respond here: https://shiarishta.com/messages?utm_source=email&utm_medium=recovery\n\nIf it's a match, one tap sends interest back. If it's not for you, a respectful pass takes one tap too — either way, they won't be left waiting." . ($verified ? '' : "\n\nOne note: you can respond right away, but messaging unlocks once you verify your email — the link is waiting in your account."),
     ],
     'interest_2' => [
         'subject' => 'A reminder — someone is still waiting for your reply',
-        'body' => fn($name, $who, $verified) => "Assalamu Alaikum {$name},\n\nJust a reminder: {$who} expressed interest in your Shia Rishta profile and hasn't heard back yet.\n\nTake a look and respond here: https://shiarishta.com/messages\n\nSerious members don't wait forever — a yes or a respectful no both take one tap." . ($verified ? '' : "\n\nOne note: you can respond right away, but messaging unlocks once you verify your email — the link is waiting in your account."),
+        'body' => fn($name, $who, $verified) => "Assalamu Alaikum {$name},\n\nJust a reminder: {$who} expressed interest in your Shia Rishta profile and hasn't heard back yet.\n\nTake a look and respond here: https://shiarishta.com/messages?utm_source=email&utm_medium=recovery\n\nSerious members don't wait forever — a yes or a respectful no both take one tap." . ($verified ? '' : "\n\nOne note: you can respond right away, but messaging unlocks once you verify your email — the link is waiting in your account."),
     ],
     'interest_weekly' => [
         'subject' => 'Quick reminder — you have interest waiting on Shia Rishta',
-        'body' => fn($name, $who, $verified) => "Assalamu Alaikum {$name},\n\nQuick reminder: {$who} expressed interest in your profile on Shia Rishta and is still waiting.\n\nRespond here: https://shiarishta.com/messages" . ($verified ? '' : "\n\nOne note: you can respond right away, but messaging unlocks once you verify your email — the link is waiting in your account."),
+        'body' => fn($name, $who, $verified) => "Assalamu Alaikum {$name},\n\nQuick reminder: {$who} expressed interest in your profile on Shia Rishta and is still waiting.\n\nRespond here: https://shiarishta.com/messages?utm_source=email&utm_medium=recovery" . ($verified ? '' : "\n\nOne note: you can respond right away, but messaging unlocks once you verify your email — the link is waiting in your account."),
     ],
 ];
 
