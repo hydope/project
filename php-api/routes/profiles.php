@@ -1937,12 +1937,34 @@ function profileUpdate(): void
     // DOB step (date_of_birth NULL) cannot save a profile until the DOB
     // is on file. The client locks such members to /auth/dob; this is the
     // server-side half of the same gate.
+    $b = requestJson();
     $dobStmt = db()->prepare('SELECT date_of_birth FROM users WHERE id = ? LIMIT 1');
     $dobStmt->execute([(string)$user['uid']]);
     if (empty($dobStmt->fetchColumn())) {
-        je('Please confirm your date of birth before setting up your profile.', 403);
+        // In-form DOB rescue (2026-12-16): if THIS save carries a valid
+        // adult dateOfBirth, store it and proceed — a client that collected
+        // the DOB inside the form must never be stranded by a gate that
+        // only reads the stored row (that stranded the site's own admin
+        // account, created before DOB collection, for a whole morning).
+        // No payload DOB, a malformed date, a future date, or an under-18
+        // date all keep the original 403: the 18+ rule is not weakened in
+        // any path, and an under-age date is never stored from here (the
+        // account-removal semantics for under-18 live only in authSetDob).
+        $payloadDob = trim((string)($b['dateOfBirth'] ?? ''));
+        $dobOk = false;
+        if ($payloadDob !== '') {
+            $dobParsed = DateTimeImmutable::createFromFormat('Y-m-d', $payloadDob);
+            if ($dobParsed !== false && $dobParsed->format('Y-m-d') === $payloadDob) {
+                $today = new DateTimeImmutable('today', new DateTimeZone('UTC'));
+                if ($dobParsed <= $today && $today->diff($dobParsed)->y >= 18) $dobOk = true;
+            }
+        }
+        if (!$dobOk) {
+            je('Please confirm your date of birth before setting up your profile.', 403);
+        }
+        db()->prepare('UPDATE users SET date_of_birth = ? WHERE id = ?')
+            ->execute([$payloadDob, (string)$user['uid']]);
     }
-    $b = requestJson();
 
     // Duplicate display name guard (2026-11-15, Batch A): a profile save
     // may not rename the member onto another account's exact name.

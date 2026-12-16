@@ -34,8 +34,19 @@ export function RequireAuth() {
   // an under-18 date there could delete the account. isAdmin comes
   // from the session payload (user.isAdmin, set by the server at
   // login/register/social exchange) via AuthContext.
-  if (user?.needsDob && !isAdmin && location.pathname !== '/auth/dob') {
-    return <Navigate to="/auth/dob" replace />;
+  //
+  // Setup-route exception (2026-12-16): the exemption must NOT extend
+  // to the profile-setup surfaces (/onboard, /profile, /settings). The
+  // server gate has no admin exemption, so a needsDob admin waved into
+  // the wizard by this guard hit a 403 on every save for two hours
+  // (Syed's own session, 2026-12-16) with only a generic error shown.
+  // On setup routes a needsDob member — admin included — goes to
+  // /auth/dob FIRST and is returned to setup afterwards (state.from;
+  // AuthDob honours it). Everywhere else the admin exemption stands.
+  const SETUP_PATHS = ['/onboard', '/profile', '/settings'];
+  if (user?.needsDob && location.pathname !== '/auth/dob'
+    && (!isAdmin || SETUP_PATHS.includes(location.pathname))) {
+    return <Navigate to="/auth/dob" replace state={{ from: location.pathname }} />;
   }
   return <Outlet />;
 }

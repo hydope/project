@@ -90,9 +90,12 @@ export default function SocialLogin({ mode = 'signin', placement = 'bottom', onR
       // Store the session exactly like a normal login does.
       if (res.token) http.setToken(res.token);
       if (res.user) localStorage.setItem('session', JSON.stringify(res.user));
-      // Admins are exempt from the DOB gate (see RequireAuth): never
-      // land the admin account on the /auth/dob form.
-      if (res.user?.needsDob && res.user?.isAdmin !== true) {
+      // DOB gate (see RequireAuth): a needsDob member goes to /auth/dob
+      // before any profile surface. Admins are exempt on ordinary
+      // routes, but a NEW account's next step is profile setup — and
+      // setup refuses every save without a DOB, admins included
+      // (2026-12-16) — so a new needsDob account always lands here.
+      if (res.user?.needsDob && (res.user?.isAdmin !== true || res.isNew)) {
         window.location.href = '/auth/dob';
       } else {
         window.location.href = res.isNew ? '/onboard' : '/dashboard';

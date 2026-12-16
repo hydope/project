@@ -9,10 +9,19 @@ async function unwrap(promise, message) {
   try {
     return await promise;
   } catch (e) {
-    // Keep the deliberate per-call copy above, but preserve the server's
-    // structured signal so a page can branch on status / payload instead of
-    // collapsing every failure into one generic message.
-    const err = new Error(message);
+    // The server's own error message wins when there is one (2026-12-16):
+    // transport.js already builds err.message from the response's `error`
+    // field, and payload.error carries the same text. Collapsing every
+    // failure into the generic per-call copy hid real refusals — a 403
+    // "Please confirm your date of birth…" reached the member only as
+    // "Could not save this profile." The generic copy remains the fallback
+    // for network/unknown failures, which carry no server message; a
+    // client-side timeout keeps its own descriptive message.
+    const serverMessage =
+      (typeof e?.payload?.error === 'string' && e.payload.error) ||
+      (e?.status && typeof e?.message === 'string' && e.message && !/^Request failed \(\d+\)$/.test(e.message) ? e.message : null) ||
+      (e?.code === 'timeout' && typeof e?.message === 'string' ? e.message : null);
+    const err = new Error(serverMessage || message);
     if (e?.status !== undefined) err.status = e.status;
     if (e?.payload) err.payload = e.payload;
     err.cause = e;

@@ -483,6 +483,17 @@ export default function Onboard() {
       // asks for verification. Photo stays optional at publish: requiring one
       // would stall people again at a later step for privacy reasons, and the
       // dashboard completion flow keeps prompting for it after publish.
+      // DOB gate (2026-12-16): a needsDob member's save is refused
+      // server-side (403) no matter what the wizard collected — route to
+      // the DOB step instead of attempting the save and surfacing a
+      // dead-end error. RequireAuth also bounces setup routes here;
+      // this is the in-wizard half for any session that slips through.
+      if (user?.needsDob) {
+        logSubmit('onboarding_publish', false, 'blocked: date of birth not confirmed');
+        setPublishError('One quick thing first: confirm your date of birth. Your profile can’t save without it.');
+        navigate('/auth/dob', { state: { from: '/onboard' } });
+        return;
+      }
       if (user?.emailVerified === false) {
         logSubmit('onboarding_publish', false, 'blocked: email not verified');
         setPublishError('Verify your email first — one tap, then publish. Use Resend above if the link never arrived.');

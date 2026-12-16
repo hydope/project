@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { CalendarCheck } from 'lucide-react';
 import Layout from '../../layouts/MainLayout';
 import { useAuth } from '../../lib/auth/AuthContext';
@@ -32,6 +32,11 @@ export default function AuthDob() {
   usePageTitle('Date of Birth');
   const { user, loading, refreshUser, logout } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
+  // Members bounced here from profile setup (RequireAuth / Onboard pass
+  // state.from) go straight back to setup once the date is on file.
+  const returnTo = ['/onboard', '/profile'].includes(location.state?.from) ? location.state.from : '/onboard';
+  const fromSetup = Boolean(location.state?.from);
   const [parts, setParts] = useState(emptyDobParts);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -60,7 +65,7 @@ export default function AuthDob() {
     try {
       await http.post('/api/auth/dob', { dateOfBirth: iso });
       await refreshUser();
-      navigate('/onboard', { replace: true });
+      navigate(returnTo, { replace: true });
     } catch (err) {
       if (err?.status === 403) {
         // Under-18: the server removed the account. Sign out locally and
@@ -109,6 +114,11 @@ export default function AuthDob() {
         <h1 className="text-2xl sm:text-3xl font-bold text-center" style={{ color: 'var(--color-ink)' }}>
           One quick step
         </h1>
+        {fromSetup && (
+          <p role="alert" className="mt-3 text-sm font-medium leading-relaxed text-center" style={{ color: 'var(--color-danger)' }}>
+            One quick thing first: confirm your date of birth. Your profile can’t save without it.
+          </p>
+        )}
         <p className="mt-3 text-sm leading-relaxed text-center" style={{ color: 'var(--color-ink-secondary)' }}>
           You signed in — welcome. Every member confirms their date of birth
           so we can keep Shia Rishta 18+. Your exact date is never shown on
