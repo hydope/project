@@ -4,9 +4,6 @@ import { Search } from 'lucide-react';
 import { COUNTRIES } from '../lib/onboardingData';
 import { logEvent } from '../lib/eventLog';
 
-// Sect values must match Profiles.jsx SECT_FILTERS / API exact match.
-const SECT_OPTIONS = ['Ithna Ashari (Twelver)', 'Ismaili', 'Bohra', 'Zaydi'];
-
 // Search-first entry (conversion batch, 2026-11-29): a guest states what
 // they are looking for and lands on browse already filtered to it,
 // instead of facing a generic directory and a signup wall. The values
@@ -27,7 +24,6 @@ const selectStyle = {
 export default function HeroSearch() {
   const navigate = useNavigate();
   const [gender, setGender] = useState('');
-  const [sect, setSect] = useState('');
   const [country, setCountry] = useState('');
   const [minAge, setMinAge] = useState('');
   const [maxAge, setMaxAge] = useState('');
@@ -37,7 +33,6 @@ export default function HeroSearch() {
     const params = new URLSearchParams();
     if (gender) params.set('gender', gender);
     if (country) params.set('country', country);
-    if (sect) params.set('sect', sect);
     if (minAge) params.set('minAge', minAge);
     if (maxAge) params.set('maxAge', maxAge);
     logEvent('search', 'hero_search', { form: 'hero_search' });
@@ -54,7 +49,7 @@ export default function HeroSearch() {
       <p className="text-sm font-bold mb-3" style={{ color: 'var(--color-ink)' }}>
         Start with who you are looking for
       </p>
-      <div className="grid grid-cols-2 lg:grid-cols-[1fr_1.2fr_1.2fr_0.7fr_0.7fr_auto] gap-2">
+      <div className="grid grid-cols-2 lg:grid-cols-[1fr_1.2fr_0.7fr_0.7fr_auto] gap-2">
         <label className="block min-w-0">
           <span className="block text-xs font-semibold mb-1" style={{ color: 'var(--color-ink-secondary)' }}>Looking for</span>
           <select value={gender} onChange={(e) => setGender(e.target.value)} className="input w-full min-w-[7.5rem]" style={selectStyle}>
@@ -68,13 +63,6 @@ export default function HeroSearch() {
           <select value={country} onChange={(e) => setCountry(e.target.value)} className="input w-full min-w-[8rem]" style={selectStyle}>
             <option value="">Anywhere</option>
             {COUNTRIES.map((c) => <option key={c} value={c}>{c}</option>)}
-          </select>
-        </label>
-        <label className="block min-w-0">
-          <span className="block text-xs font-semibold mb-1" style={{ color: 'var(--color-ink-secondary)' }}>Sect</span>
-          <select value={sect} onChange={(e) => setSect(e.target.value)} className="input w-full min-w-[8rem]" style={selectStyle}>
-            <option value="">Any sect</option>
-            {SECT_OPTIONS.map((s) => <option key={s} value={s}>{s}</option>)}
           </select>
         </label>
         <label className="block min-w-0">
