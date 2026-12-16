@@ -12,6 +12,11 @@
 -- landed mid-upload sealed the 20b digest marker while the old
 -- migrate.php was still in place, so the gate never reopened.
 -- This bump reopens it with the current migrate.php already live.
+-- Marker bump 2026-12-16: same seal during the attribution deploy —
+-- users.signup_landing_path (declared below) never landed because a
+-- request sealed this digest while the pre-attribution migrate.php
+-- was still uploading. migrate.php is fully live now; this bump
+-- reopens the pass so migrateAddSignupAttributionColumns runs.
 -- Marker bump 2026-10-12: re-run migrations to apply the broadened
 -- users.is_test backfill (QA emails + test-shell profile patterns).
 -- Marker bump 2026-10-13: re-run migrations to seed blog_queue batch 7
