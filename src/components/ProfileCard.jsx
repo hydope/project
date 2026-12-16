@@ -255,8 +255,11 @@ export default function ProfileCard({ profile, className = '', homepage = false 
               )}
             </div>
           </div>
-          {/* Bottom gradient scrim */}
-          <div className="absolute inset-x-0 bottom-0 h-1/3 bg-gradient-to-t from-black/60 to-transparent" />
+          {/* Bottom gradient scrim — zIndex 2 keeps every media overlay
+              ABOVE the photo layers (clear/blurred photos sit at zIndex 1);
+              without it the scrim and chips painted under the blurred
+              photo and the lock chip was invisible on blurred cards. */}
+          <div className="absolute inset-x-0 bottom-0 h-1/3 bg-gradient-to-t from-black/60 to-transparent" style={{ zIndex: 2 }} />
 
           {/* Photo-privacy signal — a small chip, not a full-cover overlay
               (2026-11-09, P0 batch): the old overlay dimmed the whole photo
@@ -265,7 +268,7 @@ export default function ProfileCard({ profile, className = '', homepage = false 
           {photoLocked && (
             <div
               className="absolute bottom-2.5 left-2.5 flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-[11px] font-semibold text-white"
-              style={{ background: 'rgba(11,15,23,0.65)', border: '1px solid rgba(255,255,255,0.18)', backdropFilter: 'blur(8px)' }}
+              style={{ background: 'rgba(11,15,23,0.65)', border: '1px solid rgba(255,255,255,0.18)', backdropFilter: 'blur(8px)', zIndex: 2 }}
             >
               <Lock className="w-3.5 h-3.5" />
               {profile.photosVisibility === 'match' ? 'After match'
@@ -279,7 +282,7 @@ export default function ProfileCard({ profile, className = '', homepage = false 
           {typeof matchScore === 'number' && !Number.isNaN(matchScore) && (
             <div
               className="absolute top-2.5 left-2.5 px-2 py-1 rounded-full text-[10px] font-bold backdrop-blur-md"
-              style={{ background: 'rgba(11,15,23,0.6)', border: '1px solid rgba(255,255,255,0.18)', color: 'var(--color-success)', boxShadow: '0 4px 16px rgba(0,0,0,0.35)' }}
+              style={{ background: 'rgba(11,15,23,0.6)', border: '1px solid rgba(255,255,255,0.18)', color: 'var(--color-success)', boxShadow: '0 4px 16px rgba(0,0,0,0.35)', zIndex: 2 }}
               title="Compatibility based on your onboarding answers: faith alignment, values, lifestyle, and timeline."
             >
               {matchScore}% match
@@ -291,7 +294,7 @@ export default function ProfileCard({ profile, className = '', homepage = false 
             verifiedKind={profile.verified_kind}
             variant="icon"
             size={28}
-            className="absolute top-2.5 right-2.5"
+            className="absolute top-2.5 right-2.5 z-[2]"
           />
 
           {/* Syed / Sadat badge — stacked ABOVE the photo-privacy chip when
@@ -307,6 +310,7 @@ export default function ProfileCard({ profile, className = '', homepage = false 
                 background: 'linear-gradient(135deg,#d4af37,#b8860b)',
                 color: '#1a1a1a',
                 boxShadow: '0 2px 8px rgba(0,0,0,0.3)',
+                zIndex: 2,
               }}
               title={profile.syedStatus === 'sadat-both' ? 'Syed / Sadat — both sides' : 'Syed (paternal)'}
             >
