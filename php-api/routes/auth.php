@@ -83,9 +83,17 @@ function authRegister(): void
     $pdo = db();
     try {
         $pdo->beginTransaction();
-        [$utmSource, $utmMedium, $utmCampaign, $refHost] = signupAttribution($payload);
-        $stmt = $pdo->prepare('INSERT INTO users (id, email, password_hash, display_name, is_admin, role, date_of_birth, signup_utm_source, signup_utm_medium, signup_utm_campaign, signup_referrer_host) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
-        $stmt->execute([$userId, $email, $hash, $displayName, $isAdmin ? 1 : 0, $role, $dobRaw, $utmSource, $utmMedium, $utmCampaign, $refHost]);
+        [$utmSource, $utmMedium, $utmCampaign, $refHost, $landingPath] = signupAttribution($payload);
+        // signup_landing_path is the newest attribution column: if its
+        // migration has not landed yet, register with the pre-column
+        // shape rather than failing the signup (usersColumnExists).
+        if (usersColumnExists('signup_landing_path')) {
+            $stmt = $pdo->prepare('INSERT INTO users (id, email, password_hash, display_name, is_admin, role, date_of_birth, signup_utm_source, signup_utm_medium, signup_utm_campaign, signup_referrer_host, signup_landing_path) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+            $stmt->execute([$userId, $email, $hash, $displayName, $isAdmin ? 1 : 0, $role, $dobRaw, $utmSource, $utmMedium, $utmCampaign, $refHost, $landingPath]);
+        } else {
+            $stmt = $pdo->prepare('INSERT INTO users (id, email, password_hash, display_name, is_admin, role, date_of_birth, signup_utm_source, signup_utm_medium, signup_utm_campaign, signup_referrer_host) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+            $stmt->execute([$userId, $email, $hash, $displayName, $isAdmin ? 1 : 0, $role, $dobRaw, $utmSource, $utmMedium, $utmCampaign, $refHost]);
+        }
         $profileStmt = $pdo->prepare('INSERT INTO profiles (user_id, display_name, sect) VALUES (?, ?, ?)');
         $profileStmt->execute([$userId, $displayName, $sect]);
         $pdo->commit();

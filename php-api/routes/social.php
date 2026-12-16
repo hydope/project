@@ -85,10 +85,18 @@ function socialLogin(): void
         $isAdmin = in_array($email, $adminEmails, true);
         $pdo->beginTransaction();
         try {
-            [$utmSource, $utmMedium, $utmCampaign, $refHost] = signupAttribution($body);
-            $pdo->prepare(
-                'INSERT INTO users (id, email, password_hash, display_name, is_admin, email_verified, date_of_birth, signup_utm_source, signup_utm_medium, signup_utm_campaign, signup_referrer_host) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)'
-            )->execute([$userId, $email, 'social:' . $provider, $name, $isAdmin ? 1 : 0, $dobRaw, $utmSource, $utmMedium, $utmCampaign, $refHost]);
+            [$utmSource, $utmMedium, $utmCampaign, $refHost, $landingPath] = signupAttribution($body);
+            // Same migration-lag fallback as email registration: without
+            // the signup_landing_path column, insert the pre-column shape.
+            if (usersColumnExists('signup_landing_path')) {
+                $pdo->prepare(
+                    'INSERT INTO users (id, email, password_hash, display_name, is_admin, email_verified, date_of_birth, signup_utm_source, signup_utm_medium, signup_utm_campaign, signup_referrer_host, signup_landing_path) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)'
+                )->execute([$userId, $email, 'social:' . $provider, $name, $isAdmin ? 1 : 0, $dobRaw, $utmSource, $utmMedium, $utmCampaign, $refHost, $landingPath]);
+            } else {
+                $pdo->prepare(
+                    'INSERT INTO users (id, email, password_hash, display_name, is_admin, email_verified, date_of_birth, signup_utm_source, signup_utm_medium, signup_utm_campaign, signup_referrer_host) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)'
+                )->execute([$userId, $email, 'social:' . $provider, $name, $isAdmin ? 1 : 0, $dobRaw, $utmSource, $utmMedium, $utmCampaign, $refHost]);
+            }
             $pdo->prepare(
                 'INSERT INTO profiles (user_id, display_name, sect) VALUES (?, ?, ?)'
             )->execute([$userId, $name, 'Ithna Ashari (Twelver)']);

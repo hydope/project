@@ -67,10 +67,13 @@ CREATE TABLE IF NOT EXISTS users (
   last_active_at          DATETIME     DEFAULT NULL,
   -- Signup attribution (2026-12-14): first-touch UTM + referrer host joined
   -- to the account at registration, so a Reel/campaign can be credited.
+  -- signup_landing_path (2026-12-16): the path the durable 30-day first
+  -- touch landed on, so the admin can see WHICH page converts.
   signup_utm_source       VARCHAR(120) DEFAULT NULL,
   signup_utm_medium       VARCHAR(120) DEFAULT NULL,
   signup_utm_campaign     VARCHAR(160) DEFAULT NULL,
   signup_referrer_host    VARCHAR(255) DEFAULT NULL,
+  signup_landing_path     VARCHAR(255) DEFAULT NULL,
   -- Member email unsubscribe (2026-12-14): set by the token link in
   -- recovery/nudge mail; honoured by both senders. NULL = subscribed.
   email_unsubscribed_at   DATETIME     DEFAULT NULL,

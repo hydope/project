@@ -309,8 +309,17 @@ function mailEnabled(): bool
 /**
  * Signup attribution (2026-12-14): sanitise first-touch UTM + referrer host
  * from a register/social payload. Returns [source, medium, campaign,
- * referrerHost], each ?string. Values are length-capped and stripped of
- * control characters; referrer is reduced to host only, never full URL.
+ * referrerHost, landingPath], each ?string. Values are length-capped and
+ * stripped of control characters; referrer is reduced to host only, never
+ * full URL.
+ *
+ * Durable first touch (2026-12-16): the client also sends
+ * signup_referrer_host_first (the first EXTERNAL referrer host of the
+ * visitor's 30-day first touch) and signup_landing_path (the path that
+ * touch landed on). When the registration-time referrer is empty or our
+ * own host — the visitor merely navigated internally before signing up —
+ * the first-touch host is what gets stored in signup_referrer_host, so
+ * the account names the source that actually brought the visitor.
  */
 function signupAttribution(array $payload): array
 {
@@ -326,7 +335,51 @@ function signupAttribution(array $payload): array
         $host = parse_url($ref, PHP_URL_HOST);
         if (is_string($host) && $host !== '') $refHost = mb_substr(strtolower($host), 0, 255);
     }
-    return [$clean('utm_source', 120), $clean('utm_medium', 120), $clean('utm_campaign', 160), $refHost];
+    // First-touch host: the client sends a bare host, but never trust the
+    // shape — if a full URL sneaks in, reduce it to its host.
+    $firstHost = $clean('signup_referrer_host_first', 255);
+    if ($firstHost !== null) {
+        if (str_contains($firstHost, '://')) {
+            $h = parse_url($firstHost, PHP_URL_HOST);
+            $firstHost = is_string($h) && $h !== '' ? mb_substr(strtolower($h), 0, 255) : null;
+        } else {
+            $firstHost = mb_substr(strtolower($firstHost), 0, 255);
+        }
+    }
+    $isInternal = static fn(?string $h): bool => $h === null || $h === ''
+        || $h === 'shiarishta.com' || str_ends_with($h, '.shiarishta.com');
+    if ($isInternal($refHost) && !$isInternal($firstHost)) {
+        $refHost = $firstHost;
+    }
+    // Landing path: path only — a query string can carry tokens, so it is
+    // cut at ? or #, and anything that is not an absolute path is dropped.
+    $landing = $clean('signup_landing_path', 255);
+    if ($landing !== null) {
+        $landing = preg_split('/[?#]/', $landing, 2)[0];
+        if ($landing === '' || $landing[0] !== '/') $landing = null;
+    }
+    return [$clean('utm_source', 120), $clean('utm_medium', 120), $clean('utm_campaign', 160), $refHost, $landing];
+}
+
+/**
+ * Whether a users-table column exists yet (2026-12-16). A migration can
+ * lag the code that uses its column — the migration marker can be sealed
+ * mid-upload (see migrate.php) — so writers of a brand-new column check
+ * first and fall back to the pre-column shape instead of 500ing a
+ * registration. Cached per request; a failed probe reads as "absent",
+ * which is the safe direction for every caller.
+ */
+function usersColumnExists(string $col): bool
+{
+    static $cache = [];
+    if (isset($cache[$col])) return $cache[$col];
+    try {
+        $stmt = db()->prepare('SHOW COLUMNS FROM users LIKE ?');
+        $stmt->execute([$col]);
+        return $cache[$col] = (bool)$stmt->fetch();
+    } catch (Throwable) {
+        return $cache[$col] = false;
+    }
 }
 
 // ── Member email unsubscribe (2026-12-14) ────────────────────────────────

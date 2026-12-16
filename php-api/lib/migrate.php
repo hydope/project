@@ -1939,7 +1939,11 @@ function migrateAddMarjaVisibleColumn(): void
     }
 }
 
-/** Signup attribution columns on users (2026-12-14). Declared in schema.sql. */
+/**
+ * Signup attribution columns on users (2026-12-14; signup_landing_path
+ * added 2026-12-16 for the durable first-touch capture). Declared in
+ * schema.sql — the schema change is what makes this run on production.
+ */
 function migrateAddSignupAttributionColumns(): void
 {
     try {
@@ -1952,6 +1956,7 @@ function migrateAddSignupAttributionColumns(): void
             'signup_utm_medium'    => "VARCHAR(120) DEFAULT NULL",
             'signup_utm_campaign'  => "VARCHAR(160) DEFAULT NULL",
             'signup_referrer_host' => "VARCHAR(255) DEFAULT NULL",
+            'signup_landing_path'  => "VARCHAR(255) DEFAULT NULL",
         ];
         foreach ($add as $col => $def) {
             if (!isset($have[$col])) {

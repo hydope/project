@@ -44,7 +44,7 @@ for (const rel of [
 fs.writeFileSync(path.join(seoTmp, 'package.json'), JSON.stringify({ type: 'module' }));
 
 (async () => {
-  const { createAnalytics } = await import('file:///' + path.join(tmp, 'analytics.mjs').replace(/\\/g, '/'));
+  const { createAnalytics, captureFirstTouch, signupAttribution } = await import('file:///' + path.join(tmp, 'analytics.mjs').replace(/\\/g, '/'));
   const { computeProfileCompleteness } = await import('file:///' + path.join(tmp, 'onboardingData.mjs').replace(/\\/g, '/'));
   const { daysInMonth, applyDobPart, dobIso, splitDobParts, dobPartsFromDraft, emptyDobParts } = await import('file:///' + path.join(tmp, 'dobParts.mjs').replace(/\\/g, '/'));
   const { parseHeightToCm, heightPartsToCm, cmToHeightParts, heightStringToParts } = await import('file:///' + path.join(tmp, 'height.mjs').replace(/\\/g, '/'));
@@ -98,6 +98,71 @@ fs.writeFileSync(path.join(seoTmp, 'package.json'), JSON.stringify({ type: 'modu
   assert.doesNotThrow(() => d.track('still_works')); // never throws
   assert.equal(d.count(), 0);           // reads stay corrupt; writes are best-effort
   pass('analytics tolerates bad input and corrupted storage without throwing');
+
+  // 3b. Durable first touch (2026-12-16): localStorage-backed, 30-day
+  // TTL, first external referrer host + landing path; first recorded
+  // values win and later visits only fill gaps.
+  const ftStorage = memoryStorage();
+  const ftSession = memoryStorage();
+  const setScene = (storage, search, pathname, referrer) => {
+    globalThis.window = {
+      localStorage: storage,
+      sessionStorage: ftSession,
+      location: { search, pathname, host: 'shiarishta.com' },
+    };
+    globalThis.document = { referrer };
+  };
+  setScene(ftStorage, '?utm_source=instagram&utm_medium=social', '/profiles/abc', 'https://www.instagram.com/reel/xyz');
+  const ft1 = captureFirstTouch();
+  assert.equal(ft1.utm_source, 'instagram');
+  assert.equal(ft1.referrer_host, 'www.instagram.com');
+  assert.equal(ft1.landing_path, '/profiles/abc');
+  assert.ok(JSON.parse(ftStorage.getItem('shiarishta_first_touch_v1')));
+  // A later, different arrival must NOT overwrite the first touch.
+  setScene(ftStorage, '?utm_source=google', '/', 'https://www.google.com/search?q=x');
+  const ft2 = captureFirstTouch();
+  assert.equal(ft2.utm_source, 'instagram');
+  assert.equal(ft2.referrer_host, 'www.instagram.com');
+  pass('first touch persists and first recorded values win');
+
+  // Gap fill: a direct first visit records no referrer; the first
+  // EXTERNAL referrer seen later fills the gap (and re-pins the path).
+  const gapStorage = memoryStorage();
+  setScene(gapStorage, '', '/', '');
+  const g1 = captureFirstTouch();
+  assert.equal(g1.referrer_host, '');
+  setScene(gapStorage, '', '/city/dallas', 'https://www.google.com/');
+  const g2 = captureFirstTouch();
+  assert.equal(g2.referrer_host, 'www.google.com');
+  assert.equal(g2.landing_path, '/city/dallas');
+  // An internal referrer is not a source.
+  const intStorage = memoryStorage();
+  setScene(intStorage, '', '/profiles', 'https://shiarishta.com/onboard');
+  assert.equal(captureFirstTouch().referrer_host, '');
+  pass('first touch fills the first external referrer and ignores internal ones');
+
+  // TTL: a touch older than 30 days is wiped and re-captured.
+  const oldStorage = memoryStorage();
+  oldStorage.setItem('shiarishta_first_touch_v1', JSON.stringify({
+    utm_source: 'old', utm_medium: '', utm_campaign: '',
+    referrer_host: 'old.example.com', landing_path: '/old',
+    ts: Date.now() - 31 * 24 * 60 * 60 * 1000,
+  }));
+  setScene(oldStorage, '?utm_source=fresh', '/new', '');
+  const g3 = captureFirstTouch();
+  assert.equal(g3.utm_source, 'fresh');
+  assert.equal(g3.landing_path, '/new');
+  pass('first touch expires after 30 days and re-captures');
+
+  // signupAttribution carries the durable fields to the register payload.
+  setScene(ftStorage, '', '/onboard', 'https://shiarishta.com/profiles');
+  const attr = signupAttribution();
+  assert.equal(attr.utm_source, 'instagram');
+  assert.equal(attr.signup_referrer_host_first, 'www.instagram.com');
+  assert.equal(attr.signup_landing_path, '/profiles/abc');
+  delete globalThis.window;
+  delete globalThis.document;
+  pass('signupAttribution sends first-touch host and landing path');
 
   // 4. Completeness scoring is ordered, bounded, and numeric.
   const empty = computeProfileCompleteness({});
