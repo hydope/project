@@ -1,5 +1,5 @@
 import { usePageTitle } from '../lib/usePageTitle';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { readIsDark, writeIsDark, applyIsDark } from '../lib/theme';
 import Layout from '../layouts/MainLayout';
@@ -15,7 +15,7 @@ import PhotoControlCentre from '../components/PhotoControlCentre';
 import ConfirmDialog from '../components/ConfirmDialog';
 import { DELETION_REASONS } from '../lib/api/safety';
 import {
-  Shield, Bell, User, Lock, Moon, Sun, AlertTriangle
+  Shield, Bell, User, Lock, Moon, Sun, AlertTriangle, X
 } from 'lucide-react';
 
 // Hide-any-field (2026-11-09): every user-provided profile detail, grouped
@@ -115,6 +115,52 @@ function settingsKey() {
   }
 }
 
+// Profile-form draft (2026-12-16): the Profile tab's fields used to live
+// only in React state until a save — a chunk-heal hard reload (or any
+// refresh) mid-edit wiped everything typed since the last save, which is
+// exactly what happened to Syed filling in his own profile. The draft
+// autosaves the editable profile fields to localStorage and restores
+// them on the next visit. Keyed per signed-in member exactly like
+// settingsKey() — and unlike settingsKey() there is NO bare-key fallback:
+// without a uid there is no draft, so one account's unsaved edits can
+// never surface in another account's form on a shared browser.
+const PROFILE_DRAFT_BASE = 'sr_profile_draft';
+function profileDraftKey() {
+  try {
+    const raw = localStorage.getItem('sh_session');
+    const uid = raw ? JSON.parse(raw)?.uid : null;
+    return uid ? `${PROFILE_DRAFT_BASE}_${uid}` : null;
+  } catch {
+    return null;
+  }
+}
+
+// Draft scope: exactly the Profile tab's `profile` form state (display
+// name, email, bio, city, country, phone, partner preferences) plus the
+// username field — the fields that form edits. Passwords, sessions,
+// delete-account, privacy toggles and notification prefs are NOT in the
+// draft: they live in separate state with their own save flows, and are
+// excluded by construction.
+const PROFILE_DRAFT_FIELDS = [
+  'displayName', 'email', 'phone', 'city', 'country', 'bio',
+  'prefAgeMin', 'prefAgeMax', 'prefHeightMinParts', 'prefHeightMaxParts',
+  'prefEducation', 'prefLocation', 'prefMustHaves',
+];
+// Fixed-shape picker so a draft and the server snapshot compare by value
+// (JSON.stringify over a stable key order, scalars coerced to strings).
+function pickProfileDraftFields(profile) {
+  const out = {};
+  for (const k of PROFILE_DRAFT_FIELDS) {
+    if (k === 'prefHeightMinParts' || k === 'prefHeightMaxParts') {
+      const parts = profile?.[k];
+      out[k] = { feet: String(parts?.feet ?? ''), inches: String(parts?.inches ?? '') };
+    } else {
+      out[k] = String(profile?.[k] ?? '');
+    }
+  }
+  return out;
+}
+
 export default function Settings() {
   usePageTitle('Settings');
   const { user, logout } = useAuth();
@@ -158,6 +204,17 @@ export default function Settings() {
   // would wipe the stored city/country/phone before they ever load.
   const [profileLoaded, setProfileLoaded] = useState(false);
 
+  // Profile-form draft (2026-12-16): see profileDraftKey() above. The
+  // restore decision waits for BOTH server loads (profile + bio), then
+  // freezes the server snapshot the draft is compared against.
+  const [bioLoaded, setBioLoaded] = useState(false);
+  const [draftRestored, setDraftRestored] = useState(false);
+  const [draftNoteVisible, setDraftNoteVisible] = useState(false);
+  const serverSnapshotRef = useRef(null); // { profile, username } — last-known server values of the drafted fields
+  const draftGateRef = useRef(false); // true once the restore decision has been made
+  const profileRef = useRef(profile);
+  const usernameRef = useRef(username);
+
   const [privacy, setPrivacy] = useState({
     profileVisibility: 'public', photoVisibility: 'members',
     contactVisibility: 'members',
@@ -192,6 +249,39 @@ export default function Settings() {
     pushMessages: true, pushMatches: false, pushProfileViews: false
   });
   const [notifNote, setNotifNote] = useState('');
+
+  // Draft helpers (2026-12-16). They read refs only, so the save handlers
+  // below can call them regardless of declaration order. reconcileDraft
+  // keeps localStorage in step with the form: it writes the draft while
+  // the form differs from the server snapshot, and removes it the moment
+  // the form matches the server again (saved, or manually reverted).
+  const currentDraftValues = () => ({
+    profile: pickProfileDraftFields(profileRef.current),
+    username: usernameRef.current || '',
+  });
+  const reconcileDraft = () => {
+    const key = profileDraftKey();
+    const snapshot = serverSnapshotRef.current;
+    if (!key || !snapshot || !draftGateRef.current) return;
+    try {
+      if (JSON.stringify(currentDraftValues()) === JSON.stringify(snapshot)) {
+        localStorage.removeItem(key);
+      } else {
+        localStorage.setItem(key, JSON.stringify({ ...currentDraftValues(), savedAt: Date.now() }));
+      }
+    } catch { /* storage full — non-fatal */ }
+  };
+  const discardDraft = () => {
+    const snapshot = serverSnapshotRef.current;
+    if (snapshot) {
+      setProfile(pp => ({ ...pp, ...snapshot.profile }));
+      setUsername(snapshot.username);
+    }
+    const key = profileDraftKey();
+    if (key) { try { localStorage.removeItem(key); } catch { /* ignore */ } }
+    setDraftRestored(false);
+    setDraftNoteVisible(false);
+  };
 
   // Load the current handle once so the field is not blank for members who
   // already set one. The same owner payload carries the server truth for the
@@ -266,6 +356,11 @@ export default function Settings() {
     try {
       const { api } = await import('../lib/api/client');
       await api.updateProfile(user?.uid, { username: value });
+      // Draft bookkeeping: the saved handle is server truth now.
+      if (serverSnapshotRef.current) {
+        serverSnapshotRef.current = { ...serverSnapshotRef.current, username: value };
+      }
+      reconcileDraft();
       setUsernameNote(value ? `Saved — other members can now use @${value}.` : 'Handle removed.');
     } catch (e) {
       setUsernameNote(e?.message || 'Could not save your username.');
@@ -310,6 +405,17 @@ export default function Settings() {
         return;
       }
       await http.put('/api/users/me', payload);
+      // Draft bookkeeping: a saved display name becomes server truth. A
+      // changed email does NOT — the address only becomes the account
+      // email after the verification link is clicked — so the snapshot
+      // keeps the old email and the draft keeps holding the new one.
+      if (serverSnapshotRef.current && payload.displayName) {
+        serverSnapshotRef.current = {
+          ...serverSnapshotRef.current,
+          profile: { ...serverSnapshotRef.current.profile, displayName: payload.displayName },
+        };
+      }
+      reconcileDraft();
       // Sync the cached session — otherwise the old displayName overwrites the
       // input on reload (the backend is correct; the localStorage copy was stale).
       if (payload.displayName) {
@@ -513,6 +619,24 @@ export default function Settings() {
         prefLocation: profile.prefLocation,
         prefMustHaves: profile.prefMustHaves,
       });
+      // Draft bookkeeping: the fields this save just persisted become the
+      // new server truth. Name/email/username have their own save buttons
+      // and are deliberately NOT advanced here — if they still differ from
+      // the server, reconcileDraft keeps them in the draft.
+      if (serverSnapshotRef.current) {
+        const cur = pickProfileDraftFields(profileRef.current);
+        serverSnapshotRef.current = {
+          ...serverSnapshotRef.current,
+          profile: {
+            ...serverSnapshotRef.current.profile,
+            bio: cur.bio, city: cur.city, country: cur.country, phone: cur.phone,
+            prefAgeMin: cur.prefAgeMin, prefAgeMax: cur.prefAgeMax,
+            prefHeightMinParts: cur.prefHeightMinParts, prefHeightMaxParts: cur.prefHeightMaxParts,
+            prefEducation: cur.prefEducation, prefLocation: cur.prefLocation, prefMustHaves: cur.prefMustHaves,
+          },
+        };
+      }
+      reconcileDraft();
       setSaved(true);
     } catch (e) {
       setSaveError(e.message || 'Could not save your profile.');
@@ -535,9 +659,62 @@ export default function Settings() {
           setProfile((pp) => ({ ...pp, bio: me.bio }));
         }
       } catch { /* profile may not exist yet — non-fatal */ }
+      // The draft restore gate waits for this flag as well as
+      // profileLoaded: until the server bio has landed, the form does
+      // not yet show the server truth the draft must be compared to.
+      if (!cancelled) setBioLoaded(true);
     })();
     return () => { cancelled = true; };
   }, []);
+
+  // State mirrors for the draft machinery (declared before the gate
+  // effect so, within any commit, the mirrors update first).
+  useEffect(() => { profileRef.current = profile; }, [profile]);
+  useEffect(() => { usernameRef.current = username; }, [username]);
+
+  // Draft restore gate (2026-12-16): once BOTH server loads have landed,
+  // freeze the server snapshot from the form as loaded, then compare any
+  // stored draft against it. A differing draft is the member's unsaved
+  // work — put it back and say so. A matching draft is stale (its save
+  // landed before the last unload) and is dropped silently.
+  useEffect(() => {
+    if (!profileLoaded || !bioLoaded || draftGateRef.current) return;
+    draftGateRef.current = true;
+    serverSnapshotRef.current = currentDraftValues();
+    const key = profileDraftKey();
+    if (!key) return;
+    try {
+      const raw = localStorage.getItem(key);
+      if (!raw) return;
+      const draft = JSON.parse(raw);
+      if (!draft || typeof draft !== 'object' || typeof draft.profile !== 'object' || !draft.profile) {
+        localStorage.removeItem(key);
+        return;
+      }
+      const draftValues = {
+        profile: pickProfileDraftFields(draft.profile),
+        username: typeof draft.username === 'string' ? draft.username : '',
+      };
+      if (JSON.stringify(draftValues) !== JSON.stringify(serverSnapshotRef.current)) {
+        setProfile(pp => ({ ...pp, ...draftValues.profile }));
+        if (draftValues.username) setUsername(draftValues.username);
+        setDraftRestored(true);
+        setDraftNoteVisible(true);
+      } else {
+        localStorage.removeItem(key);
+      }
+    } catch { /* corrupted draft — start fresh */ }
+  }, [profileLoaded, bioLoaded]);
+
+  // Draft autosave (2026-12-16): 600ms after the last change to the
+  // drafted fields, persist them — or drop the draft when the form
+  // matches the server again. Gated on the restore decision so the
+  // stored draft is never clobbered by the initial server load itself.
+  useEffect(() => {
+    if (!draftGateRef.current) return;
+    const t = setTimeout(reconcileDraft, 600);
+    return () => clearTimeout(t);
+  }, [profile, username]);
 
   const tabs = [
     { id: 'profile', label: 'Profile', icon: User, desc: 'Personal information' },
@@ -576,6 +753,18 @@ export default function Settings() {
 
           {/* Content */}
           <div className="flex-1 bg-elevated rounded-xl border border-line/20 shadow-sm p-8">
+            {/* Draft restored note (2026-12-16): the member's unsaved
+                profile edits survived a refresh/reload and are back in
+                the form. Discard reverts to the server values. */}
+            {draftRestored && draftNoteVisible && (
+              <div className="mb-6 flex flex-wrap items-center gap-3 rounded-xl border border-primary/30 bg-primary/5 px-4 py-3">
+                <p className="text-sm text-ink flex-1 min-w-[220px]">Draft restored — your unsaved changes from before are back.</p>
+                <button onClick={discardDraft} className="btn btn-ghost px-3 py-1.5 text-sm font-semibold">Discard draft</button>
+                <button onClick={() => setDraftNoteVisible(false)} aria-label="Dismiss" className="btn btn-ghost px-2 py-1.5">
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            )}
             {activeTab === 'profile' && (
               <div className="space-y-6">
                 <h2 className="text-xl font-semibold text-ink">Profile Information</h2>
