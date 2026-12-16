@@ -16,12 +16,19 @@ function routeUsers(string $method, array $segments): void
         json(['error' => 'Users endpoint not found'], 404);
     }
     if ($method === 'POST' && ($segments[1] ?? '') === 'pause') { userPauseMe(); return; }
+    // Draft clear must match BEFORE the bare DELETE below — that one is
+    // account deletion and would otherwise swallow /me/draft.
+    if ($method === 'DELETE' && ($segments[1] ?? '') === 'draft') { userDeleteDraft(); return; }
     if ($method === 'DELETE') { userDeleteMe(); return; }
+    // Draft save must match BEFORE the bare PUT below — with the bare PUT
+    // first, /me/draft was swallowed by userUpdateMe (which returns a user
+    // object, so the client believed the save worked) and the server draft
+    // was never stored at all: GET draft always read null (2026-12-16).
+    if ($method === 'PUT' && ($segments[1] ?? '') === 'draft') { userPutDraft(); return; }
     if ($method === 'PUT')     { userUpdateMe(); return; }
     if ($method === 'POST' && ($segments[1] ?? '') === 'role') { userSetRole(); return; }
     if ($method === 'GET' && ($segments[1] ?? '') === 'completeness') { userCompleteness(); return; }
     if ($method === 'GET' && ($segments[1] ?? '') === 'draft') { userGetDraft(); return; }
-    if ($method === 'PUT' && ($segments[1] ?? '') === 'draft') { userPutDraft(); return; }
 
     json(['error' => 'Users endpoint not found'], 404);
 }
@@ -327,6 +334,18 @@ function userPutDraft(): void
     if (strlen($encoded) > 20000) { je('Draft too large.', 400); }
     db()->prepare('UPDATE profiles SET onboarding_draft = ? WHERE user_id = ?')
         ->execute([$encoded, $user['uid']]);
+    json(['ok' => true]);
+}
+
+// DELETE /api/users/me/draft — clear the server-side onboarding draft.
+// Called when a member's profile is published (wizard publish, and the
+// /profile entry gate when it finds a live profile): a stale draft must
+// never resurrect over a live profile (2026-12-16).
+function userDeleteDraft(): void
+{
+    $user = requireAuthUser();
+    db()->prepare('UPDATE profiles SET onboarding_draft = NULL WHERE user_id = ?')
+        ->execute([$user['uid']]);
     json(['ok' => true]);
 }
 

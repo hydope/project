@@ -73,6 +73,99 @@ const EMPTY_FORM = {
   bio: '', lookingFor: ''
 };
 
+// ── Published-member entry (2026-12-16) ─────────────────────────────────────
+// /profile and /onboard are this same wizard. A member whose profile is
+// already live must land on their live profile — not back at Step 1 with a
+// stale draft resurrected over it. Before this gate, the wizard restored
+// the draft (and its own locally-computed completeness) unconditionally,
+// so the stale source of truth won the screen forever.
+// "Published" is decided from the SERVER profile: every essential a live
+// profile must carry is present. The completeness endpoint's `visible`
+// verdict (the Dashboard's own signal) confirms it; a profile the member
+// deliberately set private also counts as published — it is live, just
+// hidden by choice.
+const PROFILE_ESSENTIALS = ['displayName', 'gender', 'seekingGender', 'city', 'country', 'bio', 'expectations'];
+
+function isPublishedProfile(p, recovery) {
+  if (!p || p.error) return false;
+  const has = (v) => (typeof v === 'string' ? v.trim() !== '' : !!v);
+  if (!PROFILE_ESSENTIALS.every(k => has(p[k]))) return false;
+  if (!recovery) return true;
+  return recovery.visible === true || p.visibility === 'private';
+}
+
+const splitList = (v) => (typeof v === 'string' && v ? v.split(',').map(s => s.trim()).filter(Boolean) : []);
+
+// Build wizard-shaped form data from a server profile (owner payload), so
+// the live-profile view and edit mode start from the server's truth — never
+// from a draft. A superset of the wizard's prefill map: it also carries
+// seeking, citizenships, Syed status, children and the privacy/management
+// choices, which the prefill map never restored.
+function profileToWizardData(p) {
+  const d = {
+    ...EMPTY_FORM,
+    heightParts: { feet: '', inches: '' },
+    prefHeightMinParts: { feet: '', inches: '' },
+    prefHeightMaxParts: { feet: '', inches: '' },
+  };
+  if (!p) return d;
+  const str = (v) => (v == null ? '' : String(v));
+  d.displayName = str(p.displayName);
+  d.age = p.age != null ? String(p.age) : '';
+  d.gender = str(p.gender);
+  d.seekingGender = str(p.seekingGender);
+  d.city = str(p.city);
+  d.country = str(p.country);
+  if (p.heightCm != null) d.heightParts = cmToHeightParts(p.heightCm);
+  d.maritalStatus = str(p.maritalStatus);
+  d.build = str(p.build);
+  d.sect = str(p.sect);
+  d.religiosity = str(p.religiosity);
+  d.prayer = str(p.prayer);
+  d.marja = str(p.marja);
+  d.modesty = str(p.modesty);
+  d.diet = str(p.diet);
+  d.convertStatus = str(p.convertStatus);
+  d.syedStatus = str(p.syedStatus);
+  d.ethnicity = str(p.ethnicity);
+  d.subEthnicity = str(p.subEthnicity);
+  d.languages = splitList(p.languages);
+  d.citizenships = splitList(p.citizenships);
+  d.residencyStatus = str(p.residencyStatus);
+  const hobbies = splitList(p.hobbies);
+  d.hobbies = hobbies.filter(h => HOBBIES.includes(h));
+  const otherHobbies = hobbies.filter(h => !HOBBIES.includes(h));
+  if (otherHobbies.length) d.hobbiesOther = otherHobbies.join(', ');
+  d.educationLevel = str(p.educationLevel);
+  d.educationField = str(p.educationField);
+  d.educationInstitution = str(p.educationInstitution);
+  d.profession = str(p.profession);
+  d.employer = str(p.employer);
+  d.incomeRange = str(p.incomeRange);
+  d.incomeCurrency = str(p.incomeCurrency);
+  d.timeline = str(p.timeline);
+  d.relocation = str(p.relocation);
+  d.familyInvolvement = str(p.familyInvolvement);
+  d.childrenStatus = str(p.children);
+  d.childrenPlans = str(p.childrenPlans);
+  d.prefAgeMin = p.prefAgeMin != null ? String(p.prefAgeMin) : '';
+  d.prefAgeMax = p.prefAgeMax != null ? String(p.prefAgeMax) : '';
+  if (p.prefHeightMinCm != null) d.prefHeightMinParts = cmToHeightParts(p.prefHeightMinCm);
+  if (p.prefHeightMaxCm != null) d.prefHeightMaxParts = cmToHeightParts(p.prefHeightMaxCm);
+  d.prefEducation = str(p.prefEducation);
+  d.prefLocation = str(p.prefLocation);
+  d.prefMustHaves = str(p.prefMustHaves);
+  // Privacy: the wizard's photo options are the stored tiers 1:1 (retired
+  // tiers collapse to 'members'); the stored profile visibility maps onto
+  // the wizard's discoverable/hidden choices.
+  d.photoAccess = ['public', 'members', 'private'].includes(p.photosVisibility) ? p.photosVisibility : 'members';
+  d.profileVisibility = p.visibility === 'private' ? 'hidden' : 'public';
+  d.managementMode = str(p.managementMode);
+  d.bio = str(p.bio);
+  d.lookingFor = str(p.expectations);
+  return d;
+}
+
 // ── Per-step validation — returns a map of field → error message ────────────
 function validateStep(step, d) {
   const e = {};
@@ -236,6 +329,13 @@ export default function Onboard() {
   const [verifyMsg, setVerifyMsg] = useState('');
   const [verifySending, setVerifySending] = useState(false);
   const [verifyUrl, setVerifyUrl] = useState('');
+  // Entry gate (2026-12-16): 'checking' until the server profile has been
+  // read, then 'live' for published members or 'wizard' for everyone else.
+  // While 'checking', neither the wizard nor a draft restore may start.
+  const [entryMode, setEntryMode] = useState('checking');
+  const [serverProfile, setServerProfile] = useState(null);
+  const [recovery, setRecovery] = useState(null);
+  const [editMode, setEditMode] = useState(false);
   const resendVerification = async () => {
     setVerifySending(true);
     setVerifyMsg('');
@@ -264,36 +364,68 @@ export default function Onboard() {
 
   const totalSteps = ONBOARDING_STEPS.length;
 
-  // Restore an in-progress draft exactly where the member left off.
-  // Server draft first (works from any device), localStorage as fallback.
+  // Entry gate (2026-12-16): read the SERVER profile before anything else.
+  // A published member lands on their live profile (ProfileLiveHome below)
+  // and any stale draft is cleared on both stores — it must never resurrect
+  // over a live profile. Everyone else gets the draft restore exactly as
+  // before: server draft first (works from any device), localStorage as
+  // fallback, resuming exactly where they left off.
   useEffect(() => {
     let cancelled = false;
-    const restoreLocal = () => {
-      try {
-        const raw = localStorage.getItem(scopedDraftKey());
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          const restored = normalizeRestoredData(parsed.data);
+    const restoreDraft = () => {
+      const restoreLocal = () => {
+        try {
+          const raw = localStorage.getItem(scopedDraftKey());
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            const restored = normalizeRestoredData(parsed.data);
+            setData(prev => ({ ...prev, ...restored, languages: restored?.languages || [], citizenships: restored?.citizenships || [] }));
+            setStep(Math.min(Math.max(parsed.step || 1, 1), totalSteps));
+            setDraftRestored(true);
+          }
+        } catch { /* corrupted draft — start fresh */ }
+        if (!cancelled) { setDraftReady(true); setEntryMode('wizard'); }
+      };
+      http.get('/users/me/draft').then(res => {
+        if (cancelled) return;
+        const d = res?.draft;
+        if (d && d.data) {
+          const restored = normalizeRestoredData(d.data);
           setData(prev => ({ ...prev, ...restored, languages: restored?.languages || [], citizenships: restored?.citizenships || [] }));
-          setStep(Math.min(Math.max(parsed.step || 1, 1), totalSteps));
+          setStep(Math.min(Math.max(d.step || 1, 1), totalSteps));
           setDraftRestored(true);
+          setDraftReady(true);
+          setEntryMode('wizard');
+        } else {
+          restoreLocal();
         }
-      } catch { /* corrupted draft — start fresh */ }
-      if (!cancelled) setDraftReady(true);
+      }).catch(() => { if (!cancelled) restoreLocal(); });
     };
-    http.get('/users/me/draft').then(res => {
+    (async () => {
+      let profile = null;
+      let rec = null;
+      try {
+        const p = await api.getProfile('me');
+        if (p && !p.error) profile = p;
+      } catch { /* no profile row yet — wizard */ }
+      try {
+        const r = await http.get('/api/users/me/completeness');
+        if (r && typeof r.percent === 'number') rec = r;
+      } catch { /* the essentials alone decide */ }
       if (cancelled) return;
-      const d = res?.draft;
-      if (d && d.data) {
-        const restored = normalizeRestoredData(d.data);
-        setData(prev => ({ ...prev, ...restored, languages: restored?.languages || [], citizenships: restored?.citizenships || [] }));
-        setStep(Math.min(Math.max(d.step || 1, 1), totalSteps));
-        setDraftRestored(true);
-        setDraftReady(true);
-      } else {
-        restoreLocal();
+      if (rec) setRecovery(rec);
+      if (isPublishedProfile(profile, rec)) {
+        setServerProfile(profile);
+        setData(profileToWizardData(profile));
+        // Draft hygiene: a published member's stale draft is deleted, not
+        // restored — 'Draft restored' can never appear over a live profile.
+        try { localStorage.removeItem(scopedDraftKey()); } catch { /* non-fatal */ }
+        http.del('/users/me/draft').catch(() => { /* best-effort */ });
+        setEntryMode('live');
+        return;
       }
-    }).catch(() => { if (!cancelled) restoreLocal(); });
+      restoreDraft();
+    })();
     return () => { cancelled = true; };
   }, [totalSteps]);
 
@@ -379,7 +511,21 @@ export default function Onboard() {
     setErrors(prev => (prev[field] ? { ...prev, [field]: undefined } : prev));
   }, []);
 
-  const completeness = useMemo(() => computeProfileCompleteness(data), [data]);
+  // One completeness number (2026-12-16): whenever the server's recovery
+  // percent is available, the wizard's ring shows THAT — the same figure
+  // the Dashboard shows — so the two surfaces can never contradict each
+  // other (the wizard's own 40-field count scored a stale draft at 57%
+  // while the server scored the live profile at 85%). The local count
+  // remains only as the fallback for when the endpoint cannot be reached.
+  // Refetched after every progress save so the ring tracks the server.
+  const refreshRecovery = useCallback(() => {
+    http.get('/api/users/me/completeness')
+      .then(r => { if (r && typeof r.percent === 'number') setRecovery(r); })
+      .catch(() => { /* keep the last known number */ });
+  }, []);
+
+  const localCompleteness = useMemo(() => computeProfileCompleteness(data), [data]);
+  const completeness = typeof recovery?.percent === 'number' ? recovery.percent : localCompleteness;
 
   // Build the server profile payload from wizard data, dropping empty fields.
   // The server 400s on an empty update, and omitting a field leaves its
@@ -460,7 +606,9 @@ export default function Onboard() {
   const saveProgress = () => {
     const clean = buildProfilePayload(data);
     if (Object.keys(clean).length === 0) return;
-    api.updateProfile(user?.uid || 'me', clean).catch(() => {});
+    api.updateProfile(user?.uid || 'me', clean)
+      .then(() => refreshRecovery())
+      .catch(() => {});
   };
 
   // Onboarding step instrumentation (2026-11-15, Batch B #5): each step
@@ -468,9 +616,12 @@ export default function Onboard() {
   // User Logs shows exactly where people stop — previously only
   // validation failures were visible, never successful progress.
   useEffect(() => {
+    // Wizard arrivals only — a published member on the live landing never
+    // "reaches step 1" (2026-12-16 entry gate).
+    if (entryMode !== 'wizard') return;
     logEvent('onboarding', `step_${step}`, { form: 'onboarding', message: `reached step ${step} of ${totalSteps}` });
-    // Intentionally [step] only — this logs step arrivals, not data edits.
-  }, [step]);
+    // Intentionally [step, entryMode] — this logs step arrivals, not data edits.
+  }, [step, entryMode]);
 
   const publish = async () => {
     setPublishing(true);
@@ -518,6 +669,9 @@ export default function Onboard() {
       saveMyProfile(profile);
       try { localStorage.removeItem('shiarishta_my_profile'); } catch { /* legacy bare key */ }
       localStorage.removeItem(scopedDraftKey());
+      // The server draft goes too (2026-12-16): a published member must
+      // never meet their own stale draft again on the next /profile visit.
+      http.del('/users/me/draft').catch(() => { /* best-effort */ });
       navigate('/dashboard');
     } catch (e) {
       logSubmit('onboarding_publish', false, e?.message || 'publish failed');
@@ -554,10 +708,66 @@ export default function Onboard() {
   };
 
   const goTo = (id) => { // jump back only — moving forward requires validation
-    if (id < step) { setErrors({}); setStep(id); window.scrollTo({ top: 0, behavior: 'smooth' }); }
+    // Edit mode (from the live profile) may jump freely: the profile is
+    // already published, so no step gates another (2026-12-16).
+    if (editMode || id < step) { setErrors({}); setStep(id); window.scrollTo({ top: 0, behavior: 'smooth' }); }
+  };
+
+  // Live → wizard in edit mode, at the section the member tapped. The
+  // wizard starts from the server profile (already loaded into `data` by
+  // the entry gate), never from a draft.
+  const enterEdit = (targetStep) => {
+    setEditMode(true);
+    setErrors({});
+    setStep(targetStep);
+    setDraftReady(true); // enables autosave + prefill for the edit session
+    setEntryMode('wizard');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  // Edit → back to the live profile, re-read from the server so progress
+  // saves made during the edit session are reflected immediately.
+  const backToLive = async () => {
+    try {
+      const p = await api.getProfile('me');
+      if (p && !p.error) { setServerProfile(p); setData(profileToWizardData(p)); }
+    } catch { /* keep the last known profile */ }
+    refreshRecovery();
+    setEditMode(false);
+    setEntryMode('live');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const stepProps = { data, update, errors, toggleIn };
+
+  // ── Entry gate renders (2026-12-16) ───────────────────────────────────────
+  // While the server profile is being read, render a plain loading state —
+  // never flash the wizard (or a restored draft) at a published member.
+  if (entryMode === 'checking') {
+    return (
+      <Layout>
+        <main className="max-w-2xl mx-auto px-4 sm:px-6 py-24 text-center">
+          <Loader2 className="w-8 h-8 animate-spin text-primary mx-auto" />
+          <p className="text-sm text-muted mt-4">Loading your profile…</p>
+        </main>
+      </Layout>
+    );
+  }
+
+  // A published member's /profile home: their live profile, not the wizard.
+  if (entryMode === 'live') {
+    return (
+      <ProfileLiveHome
+        data={data}
+        profile={serverProfile}
+        recovery={recovery}
+        completeness={completeness}
+        onEdit={enterEdit}
+        onView={() => navigate(`/profiles/${serverProfile?.id || user?.uid}`)}
+        onDashboard={() => navigate('/dashboard')}
+      />
+    );
+  }
 
   // ── Role selection: shown once, right after account creation ──────────────
   const chooseRole = async (r) => {
@@ -650,15 +860,20 @@ export default function Onboard() {
         {/* Header */}
         <div className="mb-8 sm:mb-10">
           <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-primary mb-2">
-            <Sparkles className="w-3.5 h-3.5" /> Profile setup
+            <Sparkles className="w-3.5 h-3.5" /> {editMode ? 'Edit profile' : 'Profile setup'}
           </div>
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div>
-              <h1 className="text-2xl sm:text-3xl font-bold text-ink">Build a profile that truly represents you</h1>
-              <p className="text-sm text-muted mt-1">Step {step} of {totalSteps} — {ONBOARDING_STEPS[step - 1].subtitle}</p>
+              <h1 className="text-2xl sm:text-3xl font-bold text-ink">{editMode ? 'Update your profile' : 'Build a profile that truly represents you'}</h1>
+              <p className="text-sm text-muted mt-1">Step {step} of {totalSteps} — {ONBOARDING_STEPS[step - 1].subtitle}{editMode ? ' · your profile stays live while you edit' : ''}</p>
             </div>
             <div className="flex items-center gap-3">
-              {draftRestored && (
+              {editMode && (
+                <button onClick={backToLive} className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary bg-primary/10 px-3 py-1.5 rounded-full hover:bg-primary/15 transition-colors">
+                  <ChevronLeft className="w-3 h-3" /> Back to my profile
+                </button>
+              )}
+              {draftRestored && !editMode && (
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary bg-primary/10 px-3 py-1.5 rounded-full">
                   <Save className="w-3 h-3" /> Draft restored
                 </span>
@@ -730,7 +945,7 @@ export default function Onboard() {
                     bypassing the step-7 validation that Publish enforces. Skip stays
                     on steps 1–6, so signup is never blocked by onboarding, and the
                     dashboard "Create my profile" action resumes the draft. */}
-                {step < totalSteps && (
+                {step < totalSteps && !editMode && (
                   <button onClick={skipOnboarding} className="text-sm font-semibold text-muted hover:text-ink px-2 py-2 underline underline-offset-2">
                     Skip for now
                   </button>
@@ -742,7 +957,7 @@ export default function Onboard() {
                   {publishing ? (
                     <><span className="w-4 h-4 border-2 border-white/40 border-t-white rounded-full animate-spin" /> Publishing…</>
                   ) : step === totalSteps ? (
-                    <><Check className="w-4 h-4" /> Publish profile</>
+                    <><Check className="w-4 h-4" /> {editMode ? 'Save changes' : 'Publish profile'}</>
                   ) : (
                     <>Continue <ChevronRight className="w-4 h-4" /></>
                   )}
@@ -1393,6 +1608,91 @@ function StepReview({ data, goTo, update, errors }) {
         </p>
       </div>
     </div>
+  );
+}
+
+// ── Published member's /profile home (2026-12-16) ───────────────────────────
+// What a member whose profile is already live sees instead of the wizard:
+// the server's own verdict (visible in browse, completeness %, what's
+// missing), their profile sections exactly as stored, and per-section Edit
+// actions that enter the wizard at that section in edit mode. "View my
+// profile" opens the public detail page — the profile as members see it.
+function ProfileLiveHome({ data, profile, recovery, completeness, onEdit, onView, onDashboard }) {
+  const visible = recovery ? recovery.visible === true : (profile && profile.visibility !== 'private');
+  const missing = recovery && Array.isArray(recovery.checklist) ? recovery.checklist.filter(i => !i.done) : [];
+  return (
+    <Layout>
+      <main className="max-w-5xl mx-auto px-4 sm:px-6 py-8 sm:py-12">
+        <div className="mb-8 sm:mb-10">
+          <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-primary mb-2">
+            <Check className="w-3.5 h-3.5" /> My profile
+          </div>
+          <div className="flex flex-wrap items-end justify-between gap-4">
+            <div>
+              <h1 className="text-2xl sm:text-3xl font-bold text-ink">
+                {visible ? 'Your profile is live' : 'Your profile is published'}
+              </h1>
+              <p className="text-sm text-muted mt-1">
+                {recovery?.visibleReason || (visible ? 'Members can find you in browse.' : 'Only you can see it right now.')}
+              </p>
+            </div>
+            <CompletenessRing value={completeness} />
+          </div>
+          {missing.length > 0 && (
+            <div className="mt-5 rounded-xl border border-line/20 bg-elevated px-4 py-3">
+              <p className="text-sm text-ink"><strong>{completeness}% complete.</strong> <span className="text-muted">Still to add:</span></p>
+              <div className="flex flex-wrap gap-2 mt-2">
+                {missing.map(i => (
+                  <span key={i.key} className="text-xs font-semibold px-2.5 py-1 rounded-full bg-primary/10 text-primary">{i.label}</span>
+                ))}
+              </div>
+            </div>
+          )}
+          <div className="flex flex-wrap gap-3 mt-6">
+            <button onClick={onView} className="button primary px-6 py-3 font-semibold">View my profile</button>
+            <button onClick={onDashboard} className="px-6 py-3 rounded-xl text-sm font-semibold" style={{ background: 'var(--color-elevated)', border: '1px solid var(--color-border)', color: 'var(--color-ink)' }}>
+              Open dashboard
+            </button>
+          </div>
+        </div>
+
+        <div className="space-y-6">
+          {REVIEW_SECTIONS.map(section => (
+            <div key={section.step} className="rounded-xl border border-line/20 overflow-hidden bg-elevated">
+              <div className="flex items-center justify-between px-4 py-2.5 bg-primary/5 border-b border-line/15">
+                <h3 className="text-sm font-bold text-ink">{section.title}</h3>
+                <button onClick={() => onEdit(section.step)} className="text-xs font-semibold text-primary hover:underline">Edit</button>
+              </div>
+              <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1 p-4">
+                {section.fields.map(([key, label]) => (
+                  <div key={key} className="flex items-baseline justify-between gap-3 py-1 border-b border-line/10 last:border-0">
+                    <dt className="text-xs text-muted flex-shrink-0">{label}</dt>
+                    <dd className="text-xs font-semibold text-ink text-right truncate">{fmt(key, data[key])}</dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
+          ))}
+
+          <div className="rounded-xl border border-line/20 overflow-hidden bg-elevated">
+            <div className="flex items-center justify-between px-4 py-2.5 bg-primary/5 border-b border-line/15">
+              <h3 className="text-sm font-bold text-ink">Your story</h3>
+              <button onClick={() => onEdit(7)} className="text-xs font-semibold text-primary hover:underline">Edit</button>
+            </div>
+            <div className="p-4 space-y-4">
+              <div>
+                <p className="text-xs text-muted mb-1">About you</p>
+                <p className="text-sm text-ink whitespace-pre-line">{data.bio || '—'}</p>
+              </div>
+              <div>
+                <p className="text-xs text-muted mb-1">What you&rsquo;re looking for</p>
+                <p className="text-sm text-ink whitespace-pre-line">{data.lookingFor || '—'}</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </main>
+    </Layout>
   );
 }
 
