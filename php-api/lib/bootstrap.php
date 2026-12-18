@@ -126,9 +126,102 @@ function clearAuthCookie(): void
  * reads directly); fall back to the TRUST_PROXY forwarded chain, then
  * REMOTE_ADDR.
  */
+// ── Cloudflare peer allowlist (Phase 3.6, critic §1.7) ─────────────────────
+// Cloudflare's published edge ranges (https://www.cloudflare.com/ips/,
+// fetched 2026-12-17 — 15 IPv4 + 7 IPv6 CIDRs; Cloudflare changes these
+// rarely, a couple of times a year at most). cip() trusts the
+// CF-Connecting-IP header ONLY when the direct peer (REMOTE_ADDR) is one
+// of these edges — before Phase 3.6 ANY request could set the header and
+// become any IP, evaporating every IP-keyed rate limit whenever the
+// origin was directly reachable. Extra CIDRs can be ADDED (never removed)
+// via the CF_PEER_EXTRA_CIDRS env var (comma-separated) if Cloudflare
+// publishes new ranges before this constant is refreshed.
+const CLOUDFLARE_PEER_RANGES = [
+    // IPv4
+    '103.21.244.0/22', '103.22.200.0/22', '103.31.4.0/22', '104.16.0.0/13',
+    '104.24.0.0/14', '108.162.192.0/18', '131.0.72.0/22', '141.101.64.0/18',
+    '162.158.0.0/15', '172.64.0.0/13', '173.245.48.0/20', '188.114.96.0/20',
+    '190.93.240.0/20', '197.234.240.0/22', '198.41.128.0/17',
+    // IPv6
+    '2400:cb00::/32', '2606:4700::/32', '2803:f800::/32', '2405:b500::/32',
+    '2405:8100::/32', '2a06:98c0::/29', '2c0f:f248::/32',
+];
+
+/** CIDR membership for IPv4 and IPv6 (byte-wise via inet_pton). */
+function ipInCidr(string $ip, string $cidr): bool
+{
+    $parts = explode('/', $cidr, 2);
+    if (count($parts) !== 2) return false;
+    $ipBin = @inet_pton(trim($ip));
+    $netBin = @inet_pton(trim($parts[0]));
+    if ($ipBin === false || $netBin === false || strlen($ipBin) !== strlen($netBin)) return false;
+    $prefix = (int)$parts[1];
+    $maxBits = strlen($ipBin) * 8;
+    if ($prefix < 0 || $prefix > $maxBits) return false;
+    $fullBytes = intdiv($prefix, 8);
+    $remBits = $prefix % 8;
+    if ($fullBytes > 0 && substr($ipBin, 0, $fullBytes) !== substr($netBin, 0, $fullBytes)) return false;
+    if ($remBits > 0) {
+        $mask = (0xFF << (8 - $remBits)) & 0xFF;
+        if ((ord($ipBin[$fullBytes]) & $mask) !== (ord($netBin[$fullBytes]) & $mask)) return false;
+    }
+    return true;
+}
+
+/** The effective peer allowlist: the published constant plus any valid
+ *  env additions. Invalid entries are dropped, never trusted. */
+function cloudflarePeerRanges(): array
+{
+    $ranges = CLOUDFLARE_PEER_RANGES;
+    $extra = trim((string)(getenv('CF_PEER_EXTRA_CIDRS') ?: ''));
+    if ($extra !== '') {
+        foreach (explode(',', $extra) as $cidr) {
+            $cidr = trim($cidr);
+            if ($cidr !== '' && str_contains($cidr, '/')
+                && filter_var(explode('/', $cidr, 2)[0], FILTER_VALIDATE_IP) !== false) {
+                $ranges[] = $cidr;
+            }
+        }
+    }
+    return $ranges;
+}
+
+/**
+ * May this direct peer's CF-Connecting-IP header be believed?
+ *
+ * Trusted: a Cloudflare edge (the normal production path — every real
+ * visitor arrives this way), or an INTERNAL hop (loopback / private /
+ * link-local peer: a local reverse proxy or dev server — an external
+ * attacker cannot connect with a private REMOTE_ADDR, so a private peer
+ * is inside the host's own chain by construction).
+ *
+ * NOT trusted: a public, non-Cloudflare peer — that is a direct-to-origin
+ * request, and its header is attacker-controlled.
+ *
+ * FAIL-SAFE: if the allowlist ever came back empty/garbage, only the
+ * internal-hop rule applies and Cloudflare headers are ignored —
+ * cip() degrades to REMOTE_ADDR (shared edge buckets), never to
+ * trusting a spoofable header.
+ */
+function peerMayAssertClientIp(string $peer): bool
+{
+    if ($peer === '' || filter_var($peer, FILTER_VALIDATE_IP) === false) return false;
+    if (filter_var($peer, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false) {
+        return true; // loopback / private / reserved = internal hop
+    }
+    foreach (cloudflarePeerRanges() as $cidr) {
+        if (ipInCidr($peer, $cidr)) return true;
+    }
+    return false;
+}
+
 function cip():string{
+    $peer = trim((string)($_SERVER['REMOTE_ADDR'] ?? ''));
     $cfIp = trim((string)($_SERVER['HTTP_CF_CONNECTING_IP'] ?? ''));
-    if ($cfIp !== '' && filter_var($cfIp, FILTER_VALIDATE_IP) !== false) {
+    // Phase 3.6: the header is trusted ONLY from a peer allowed to assert
+    // it (see peerMayAssertClientIp). A spoofed header on a direct
+    // request is ignored and the real peer address is used.
+    if ($cfIp !== '' && filter_var($cfIp, FILTER_VALIDATE_IP) !== false && peerMayAssertClientIp($peer)) {
         return $cfIp;
     }
     if((int)getenv('TRUST_PROXY')===1){

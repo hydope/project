@@ -54,7 +54,15 @@ function rateCheck(string $bucket, string $key, int $max, int $windowSec, string
 function writeRateCheck(): void {
     $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
     if (in_array($method, ['GET', 'HEAD', 'OPTIONS'], true)) return;
-    if (getenv('E2E_TEST_MODE') === '1' && isLocalIp(cip())) return;
+    // Phase 3.6 (critic §1.7): the E2E bypass additionally requires a
+    // NON-PRODUCTION environment. appEnv() fails closed (anything not
+    // explicitly 'development' is production), so E2E_TEST_MODE=1 left
+    // set on the production host no longer opens the bypass — and since
+    // cip() no longer trusts a spoofed CF-Connecting-IP from a public
+    // peer, a forged '127.0.0.1' header cannot satisfy isLocalIp either.
+    if (getenv('E2E_TEST_MODE') === '1'
+        && (!function_exists('isProductionEnv') || !isProductionEnv())
+        && isLocalIp(cip())) return;
     rateCheck('write', cip(), 30, 60, 'Slow down a little — the community will still be here in a minute.');
 }
 

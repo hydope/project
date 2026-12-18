@@ -152,7 +152,9 @@ function biodataSaveDraft(string $userId): void
 function biodataLogCreation(): void
 {
     // Simple per-IP throttle: max 20 biodata logs per hour.
-    $ip = (string)($_SERVER['HTTP_CF_CONNECTING_IP'] ?? $_SERVER['REMOTE_ADDR'] ?? '');
+    // Phase 3.6: resolve through cip() — the raw CF-Connecting-IP header
+    // is only trusted from a Cloudflare edge / internal peer now.
+    $ip = cip();
     $ipTag = $ip !== '' ? 'ip:' . substr(hash('sha256', $ip . 'biodata'), 0, 16) : '';
     try {
         if ($ipTag !== '') {
@@ -391,7 +393,7 @@ function biodataSharedView(string $token): void
     // View log: one row per guest viewer per hour. The viewer is an HMAC
     // of ip+ua under the data key — the owner sees when, never who/where.
     try {
-        $ip = (string)($_SERVER['HTTP_CF_CONNECTING_IP'] ?? $_SERVER['REMOTE_ADDR'] ?? '');
+        $ip = cip(); // Phase 3.6: peer-verified client IP (see biodataLogCreation).
         $ua = (string)($_SERVER['HTTP_USER_AGENT'] ?? '');
         try {
             $viewerHash = hash_hmac('sha256', $ip . '|' . $ua, dataKey());
