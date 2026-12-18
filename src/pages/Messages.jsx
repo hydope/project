@@ -52,6 +52,23 @@ function timeAgo(iso) {
   } catch { return ''; }
 }
 
+// Thread bubbles show the member's own local clock time (like the apps),
+// not a relative label: "8:21 PM" today, "Yesterday · 8:21 PM", then
+// "Dec 12 · 8:21 PM". Server timestamps arrive as ISO UTC (…Z), so the
+// parse is the true instant and the render is viewer-local.
+function clockTime(iso) {
+  try {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    const startOf = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+    const days = Math.round((startOf(new Date()) - startOf(d)) / 86400000);
+    if (days <= 0) return time;
+    if (days === 1) return `Yesterday · ${time}`;
+    return `${d.toLocaleDateString([], { month: 'short', day: 'numeric' })} · ${time}`;
+  } catch { return ''; }
+}
+
 function Avatar({ name, size = 'w-10 h-10' }) {
   return (
     <span aria-hidden
@@ -148,7 +165,7 @@ export default function Messages() {
         id: m.id,
         sender: m.senderId === 'me' ? 'me' : 'them',
         text: m.text,
-        time: timeAgo(m.timestamp),
+        time: clockTime(m.timestamp),
         // Image messages (2026-11-10): the server carries `type` + the
         // gated `image` URL; the bubble renders it through useAuthedImage.
         type: m.type === 'image' ? 'image' : 'text',
@@ -205,7 +222,7 @@ export default function Messages() {
       const saved = await api.sendMessage(activeId, t);
       setMessagesByConvo((prev) => ({
         ...prev,
-        [activeId]: [...(prev[activeId] || []), { id: saved.id || `m${Date.now()}`, sender: 'me', text: saved.text || t, time: 'Just now' }],
+        [activeId]: [...(prev[activeId] || []), { id: saved.id || `m${Date.now()}`, sender: 'me', text: saved.text || t, time: clockTime(saved.timestamp || new Date().toISOString()) }],
       }));
       setConvos((prev) => prev.map((c) => (c.id === activeId ? { ...c, lastMessage: t } : c)));
       analytics.track('message_sent', { thread: activeId });
@@ -239,7 +256,7 @@ export default function Messages() {
       const saved = await api.sendImage(activeId, file);
       setMessagesByConvo((prev) => ({
         ...prev,
-        [activeId]: [...(prev[activeId] || []), { id: saved.id || `m${Date.now()}`, sender: 'me', text: '', time: 'Just now', type: 'image', image: saved.image || null }],
+        [activeId]: [...(prev[activeId] || []), { id: saved.id || `m${Date.now()}`, sender: 'me', text: '', time: clockTime(saved.timestamp || new Date().toISOString()), type: 'image', image: saved.image || null }],
       }));
       setConvos((prev) => prev.map((c) => (c.id === activeId ? { ...c, lastMessage: 'Sent a photo' } : c)));
     } catch (e) {

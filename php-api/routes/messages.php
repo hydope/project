@@ -98,7 +98,7 @@ function messagesList(): void
             // An image message has no readable text — the list shows a
             // neutral label, never the (empty) decrypted body.
             'lastMessage' => ($row['last_attachment_type'] ?? null) === 'image' ? 'Sent a photo' : decAtRest($row['last_message']),
-            'timestamp' => $row['last_at'] ?: $row['created_at'],
+            'timestamp' => isoUtcTs($row['last_at'] ?: $row['created_at']),
             'unread' => $unreadCount > 0,
             // Both casings: the Messages list reads unreadCount, the
             // dashboard badge total reads unread_count. Same value.
@@ -175,7 +175,7 @@ function messageThread(string $id): void
             'id' => $row['id'],
             'senderId' => $row['sender_id'] === (string)$user['uid'] ? 'me' : 'them',
             'text' => decAtRest($row['body']),
-            'timestamp' => $row['created_at'],
+            'timestamp' => isoUtcTs($row['created_at']),
             'type' => $isImage ? 'image' : 'text',
             // A gated endpoint, not the file path — membership is re-checked
             // on every request, so a blocked member's link stops working.
@@ -310,7 +310,7 @@ function sendMessage(string $id): void
         'id' => $saved['id'],
         'senderId' => 'me',
         'text' => decAtRest($saved['body']),
-        'timestamp' => $saved['created_at'],
+        'timestamp' => isoUtcTs($saved['created_at']),
     ], 201);
 }
 
@@ -418,7 +418,7 @@ function sendMessageImage(string $id): void
         'text' => '',
         'type' => 'image',
         'image' => '/api/messages/' . $id . '/image/' . $msgId,
-        'timestamp' => $saved['created_at'],
+        'timestamp' => isoUtcTs($saved['created_at']),
     ], 201);
 }
 

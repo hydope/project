@@ -432,3 +432,17 @@ function memberEmailUnsubscribed(string $userId): bool
         return false; // column not migrated yet — subscribed, as before
     }
 }
+
+// Stored datetimes are UTC (the DB session runs at +00:00) but are stored
+// as naive 'Y-m-d H:i:s' strings. Emitted bare, JS `new Date()` parses
+// them as the viewer's LOCAL time — a message sent at 01:21 UTC rendered
+// as "Just now" for five hours for a UTC-5 member, and instantly hours
+// old for a UTC+5 member. Emit ISO 8601 with the Z designator instead so
+// every client parses the true instant. Idempotent: values already
+// carrying a designator pass through untouched.
+function isoUtcTs($s) {
+    if (!is_string($s) || trim($s) === '') return $s;
+    $s = trim($s);
+    if (str_ends_with($s, 'Z') || str_contains($s, 'T')) return $s;
+    return str_replace(' ', 'T', $s) . 'Z';
+}

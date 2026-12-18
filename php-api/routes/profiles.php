@@ -2693,7 +2693,7 @@ function interestsReceived(): void
             'country' => $row['country'],
             'photoUrl' => $photoUrl,
             'mutual' => (bool)$row['mutual'],
-            'receivedAt' => $row['created_at'],
+            'receivedAt' => isoUtcTs($row['created_at']),
         ];
     }
     json($out);
@@ -2730,7 +2730,7 @@ function interestsSent(): void
             'country' => $row['country'],
             'photoUrl' => $row['photo_url'],
             'mutual' => (bool)$row['mutual'],
-            'sentAt' => $row['created_at'],
+            'sentAt' => isoUtcTs($row['created_at']),
         ];
     }
     json($out);
