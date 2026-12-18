@@ -559,6 +559,26 @@ function lastActiveIso($ts): ?string
     return gmdate('Y-m-d\TH:i:s\Z', $t);
 }
 
+// Presence for matches (2026-12-17, Syed's order): online status and last
+// seen are visible ONLY to the owner and to mutual matches, and only while
+// the admin toggle (presence_matches_enabled, default ON) is on. Never for
+// seeded profiles — a synthetic account must not perform activity it never
+// had. 'online' = activity inside 5 minutes; the exact instant rides along
+// so each client renders it in the viewer's own timezone.
+function presenceFor(?array $viewer, string $ownerId, $lastActiveAt, bool $ownerSeeded = false): ?array
+{
+    if ($ownerSeeded || !$viewer || empty($viewer['uid']) || $ownerId === '') return null;
+    if (function_exists('siteSettingBool') && !siteSettingBool('presence_matches_enabled', true)) return null;
+    $viewerId = (string)$viewer['uid'];
+    if ($viewerId !== $ownerId && !mutualInterest($viewerId, $ownerId)) return null;
+    if ($lastActiveAt === null || $lastActiveAt === '') return null;
+    $t = strtotime((string)$lastActiveAt);
+    if ($t === false) return null;
+    $age = max(0, time() - $t);
+    $state = $age < 300 ? 'online' : ($age < 86400 ? 'today' : ($age < 7 * 86400 ? 'week' : 'earlier'));
+    return ['state' => $state, 'lastActiveAt' => lastActiveIso($lastActiveAt)];
+}
+
 // Last-active SQL (2026-11-10, fallback): the recorded login/activity
 // timestamp (users.last_active_at) always wins. When it is NULL — every
 // member whose activity predates the tracking column — fall back to the
@@ -663,6 +683,9 @@ function visibleProfile(array $row, ?array $viewer): ?array
     // Mutual interest unlocks private profiles — matches can see each other.
     $isMutual = $viewer !== null && !$isOwner
         && mutualInterest((string)$viewer['uid'], $ownerId);
+    // Matches-only presence (2026-12-17): computed once, used by the detail
+    // payload below; the card payload deliberately never carries it.
+    $presence = presenceFor($viewer, $ownerId, $row['last_active_at'] ?? null, !empty($row['is_seeded']));
     // Photo reveal grant (2026-12-14): the owner's explicit per-person
     // consent. It unlocks the photo (below) and overrides block_unverified
     // for that person, but never a private/paused profile or a block.
@@ -930,7 +953,12 @@ function visibleProfile(array $row, ?array $viewer): ?array
             'prefLocation' => $row['pref_location'] ?? null,
             'prefMustHaves' => $row['pref_must_haves'] ?? null,
             'lastActive' => lastActiveLabel($row['last_active_at'] ?? null),
-            'lastActiveAt' => lastActiveIso($row['last_active_at'] ?? null),
+            // Matches-only since 2026-12-17: the exact instant now travels
+            // only inside 'presence' (owner + mutual matches, toggle-gated).
+            // Before this, any signed-in viewer received it — the apps even
+            // rendered a Last seen row from it for everyone.
+            'lastActiveAt' => $presence !== null ? lastActiveIso($row['last_active_at'] ?? null) : null,
+            'presence' => $presence,
             // MUST be sent: the client renders its "photos are private" state
             // from this. Omitting it left the lock overlay permanently hidden,
             // so a member who hid their photos still looked fully visible.

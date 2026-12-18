@@ -185,6 +185,7 @@ function siteSettingsPayload(): array
         // Matches & interests (2026-11-30): the interest gate and the
         // interest-waiting reminder drip are panel-controlled too.
         'interestRequireVerified' => siteSettingBool('interest_require_verified', false),
+        'presenceMatchesEnabled' => siteSettingBool('presence_matches_enabled', true),
         'interestNudgeEnabled' => siteSettingBool('interest_nudge_enabled', true),
         // Matching batch (2026-12-09): the waiting-interests banner, the
         // active-member suggestions (post-send steering + recommendation
@@ -276,6 +277,7 @@ function adminSiteSettingsUpdate(): void
     $boolField('trustStripEnabled', 'trust_strip_enabled');
     $boolField('verifyBannerEnabled', 'verify_banner_enabled');
     $boolField('interestRequireVerified', 'interest_require_verified');
+    $boolField('presenceMatchesEnabled', 'presence_matches_enabled');
     $boolField('interestNudgeEnabled', 'interest_nudge_enabled');
     $boolField('waitingInterestsBannerEnabled', 'waiting_interests_banner_enabled');
     $boolField('activeSuggestionsEnabled', 'active_suggestions_enabled');

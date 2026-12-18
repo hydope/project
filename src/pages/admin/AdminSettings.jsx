@@ -138,6 +138,8 @@ export default function AdminSettings() {
         // gate), so it loads with === true, not !== false.
         interestRequireVerified: res?.interestRequireVerified === true,
         interestNudgeEnabled: res?.interestNudgeEnabled !== false,
+        // Matches-only presence defaults ON (Syed's 2026-12-17 request).
+        presenceMatchesEnabled: res?.presenceMatchesEnabled !== false,
         // Matching batch (2026-12-09): all three default ON, so they
         // load with !== false like the other on-by-default surfaces.
         waitingInterestsBannerEnabled: res?.waitingInterestsBannerEnabled !== false,
@@ -262,7 +264,7 @@ export default function AdminSettings() {
               icon={Heart}
               title="Matches & interests"
               blurb="The 2026-11-30 zero-mutual fix: interests are the top of the match funnel, so the gate and the reminders live here — not in code."
-              onSave={() => saveCard('matches', ['interestRequireVerified', 'interestNudgeEnabled'])}
+              onSave={() => saveCard('matches', ['interestRequireVerified', 'interestNudgeEnabled', 'presenceMatchesEnabled'])}
               saving={cs('matches').saving}
               msg={cs('matches').msg}
             >
@@ -278,6 +280,12 @@ export default function AdminSettings() {
                   body="The daily recovery run emails members who received an interest from a real member and never responded — naming who is waiting (day 1, day 3, then weekly) until they respond or pass. Respects each member's own email preferences."
                   checked={s.interestNudgeEnabled}
                   onChange={(v) => set('interestNudgeEnabled', v)}
+                />
+                <ToggleField
+                  label="Online status & last seen for matches"
+                  body="ON (Syed's 2026-12-17 rule): a member's online status and last seen show ONLY to their mutual matches — on the profile and in the chat header. Nobody else receives the timestamp at all. OFF hides presence from everyone, matches included."
+                  checked={s.presenceMatchesEnabled}
+                  onChange={(v) => set('presenceMatchesEnabled', v)}
                 />
               </div>
             </Card>

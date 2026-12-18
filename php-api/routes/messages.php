@@ -125,6 +125,26 @@ function messagesList(): void
         } catch (Throwable) { /* columns may not exist yet */ }
     }
 
+    // Matches-only presence per conversation (2026-12-17) for the list and
+    // the chat header. presenceFor re-checks mutual interest per pair, so
+    // an unmatched pair gets null even though the thread still exists.
+    if ($list) {
+        try {
+            $otherIds = array_values(array_unique(array_filter(array_column($list, 'participantId'))));
+            if ($otherIds) {
+                $in2 = implode(',', array_fill(0, count($otherIds), '?'));
+                $astmt = db()->prepare("SELECT u.id, u.last_active_at AS la, p.is_seeded AS seeded FROM users u LEFT JOIN profiles p ON p.user_id = u.id WHERE u.id IN ($in2)");
+                $astmt->execute($otherIds);
+                $activity = [];
+                foreach ($astmt->fetchAll() as $r) $activity[$r['id']] = $r;
+                foreach ($list as $i => $entry) {
+                    $a = $activity[$entry['participantId']] ?? null;
+                    $list[$i]['presence'] = $a ? presenceFor($user, (string)$entry['participantId'], $a['la'] ?? null, !empty($a['seeded'])) : null;
+                }
+            }
+        } catch (Throwable) { /* presence is decorative */ }
+    }
+
     json($list);
 }
 function messageThread(string $id): void
@@ -201,12 +221,23 @@ function messageThread(string $id): void
         ];
     }
 
+    // Matches-only presence for the chat header (2026-12-17): presenceFor
+    // re-checks mutual interest, so an unmatched (closed) thread gets null.
+    $presence = null;
+    try {
+        $pstmt = db()->prepare('SELECT u.last_active_at AS la, p.is_seeded AS seeded FROM users u LEFT JOIN profiles p ON p.user_id = u.id WHERE u.id = ? LIMIT 1');
+        $pstmt->execute([$other]);
+        $prow = $pstmt->fetch();
+        if ($prow) $presence = presenceFor($user, $other, $prow['la'] ?? null, !empty($prow['seeded']));
+    } catch (Throwable) { /* presence is decorative — never fail the thread over it */ }
+
     json([
         'messages' => $out,
         'disappearing_after' => (int)($thread['disappearing_after'] ?? 0),
         'closed' => !empty($thread['closed_at'] ?? null),
         'closed_by_me' => (($thread['closed_by'] ?? null) === (string)$user['uid']),
         'closed_at' => isoUtcTs($thread['closed_at'] ?? null),
+        'presence' => $presence,
     ]);
 }
 

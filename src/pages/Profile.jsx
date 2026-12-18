@@ -6,7 +6,21 @@ import { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../lib/auth/AuthContext';
 import { useDisplaySettings } from '../lib/displaySettings';
 import LoginGate from '../components/LoginGate';
-import { formatCity, formatCountry, formatDateShort, isStaleActivity, SHOW_LAST_SEEN, photoObjectPosition, slugifyLocation } from '../lib/format';
+import { formatCity, formatCountry, photoObjectPosition, slugifyLocation } from '../lib/format';
+
+// Matches-only presence (2026-12-17): the server sends profile.presence
+// only to the owner and mutual matches — everyone else gets null and sees
+// nothing. Rendered in the viewer's own timezone.
+function presenceLine(presence) {
+  if (!presence) return null;
+  if (presence.state === 'online') return 'Online now';
+  const t = presence.lastActiveAt ? new Date(presence.lastActiveAt) : null;
+  if (!t || Number.isNaN(t.getTime())) return null;
+  const time = t.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  if (presence.state === 'today') return `Last seen today at ${time}`;
+  if (presence.state === 'week') return `Last seen ${t.toLocaleDateString([], { weekday: 'short' })} at ${time}`;
+  return `Last seen ${t.toLocaleDateString([], { month: 'short', day: 'numeric' })}`;
+}
 import { enumLabel } from '../lib/onboardingData';
 import ConfirmDialog from '../components/ConfirmDialog';
 import { ShieldCheck, MapPin, Heart, MessageCircle, Bookmark, Lock, Users, Award, Sparkles, ChevronRight, HeartHandshake, Camera } from 'lucide-react';
@@ -544,6 +558,12 @@ export default function Profile() {
                       <span style={{ color: 'var(--color-ink-tertiary)' }}>Location not set</span>
                     )}
                   </p>
+                  {presenceLine(profile.presence) && (
+                    <p className="text-[13px] mt-1 flex items-center gap-1.5" style={{ color: 'var(--color-ink-secondary)' }}>
+                      <span aria-hidden className="inline-block w-2 h-2 rounded-full flex-shrink-0" style={{ background: profile.presence.state === 'online' ? '#2e9e5b' : 'var(--color-ink-faint)' }} />
+                      {presenceLine(profile.presence)}
+                    </p>
+                  )}
                 </div>
                 {/* Action row wraps and stacks full-width on phones (2026-11-09,
                     P0 batch): four ~110px buttons in a 318px column overflowed
@@ -699,7 +719,7 @@ export default function Profile() {
                   { label: 'Build', value: enumLabel(profile.build) },
                   { label: 'Hobbies', value: profile.hobbies },
                   { label: 'Muslim background', value: enumLabel(profile.convertStatus) },
-                  { label: 'Last seen', value: SHOW_LAST_SEEN ? formatDateShort(profile.lastActiveAt) : null, muted: isStaleActivity(profile.lastActiveAt) },
+                  { label: 'Last seen', value: profile.presence && profile.presence.state !== 'online' ? presenceLine(profile.presence) : null, muted: profile.presence?.state === 'earlier' },
                 ].filter(item => item.value).map(item => (
                   <div key={item.label} className="p-3 rounded-xl" style={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)' }}>
                     <p className="text-[11px] uppercase tracking-wider font-bold mb-0.5" style={{ color: 'var(--color-ink-faint)' }}>{item.label}</p>

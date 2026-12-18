@@ -61,6 +61,19 @@ function timeAgo(iso) {
   } catch { return ''; }
 }
 
+// Matches-only presence for the chat header (2026-12-17): the server sends
+// convo.presence only for mutual matches — null for everyone else.
+function chatPresence(presence) {
+  if (!presence) return null;
+  if (presence.state === 'online') return 'Online now';
+  const t = presence.lastActiveAt ? new Date(presence.lastActiveAt) : null;
+  if (!t || Number.isNaN(t.getTime())) return null;
+  const time = t.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  if (presence.state === 'today') return `Last seen today at ${time}`;
+  if (presence.state === 'week') return `Last seen ${t.toLocaleDateString([], { weekday: 'short' })} at ${time}`;
+  return `Last seen ${t.toLocaleDateString([], { month: 'short', day: 'numeric' })}`;
+}
+
 // Thread bubbles show the member's own local clock time (like the apps),
 // not a relative label: "8:21 PM" today, "Yesterday · 8:21 PM", then
 // "Dec 12 · 8:21 PM". Server timestamps arrive as ISO UTC (…Z), so the
@@ -805,6 +818,12 @@ function ChatPane({ convo, messages, onBack, onSend, onSendImage, onBlock, onUnm
             <p className="text-xs text-muted truncate">
               Private conversation{typeof compat === 'number' ? ` · ${compat}% match` : ''}
             </p>
+            {chatPresence(convo.presence) && (
+              <p className="text-[11px] truncate flex items-center gap-1" style={{ color: 'var(--color-ink-tertiary)' }}>
+                <span aria-hidden className="inline-block w-1.5 h-1.5 rounded-full flex-shrink-0" style={{ background: convo.presence.state === 'online' ? '#2e9e5b' : 'var(--color-ink-faint)' }} />
+                {chatPresence(convo.presence)}
+              </p>
+            )}
           </div>
         </Link>
         {/* NOTE: there is deliberately no "invite chaperone" control here.
