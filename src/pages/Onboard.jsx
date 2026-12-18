@@ -394,25 +394,42 @@ export default function Onboard() {
         furthestStepRef.current = resume;
         setRestoredStep(resume);
         setDraftRestored(true);
+        // Item 7: a draft only exists because the member already passed
+        // the "Who is this account for?" chooser — the choice is recorded
+        // in the payload, so a refresh resumes the wizard instead of
+        // re-asking the question.
+        if (draft.roleChosen) setRoleChosen(true);
       };
-      const restoreLocal = () => {
+      const readLocal = () => {
         try {
           const raw = localStorage.getItem(scopedDraftKey());
-          if (raw) applyRestored(JSON.parse(raw));
-        } catch { /* corrupted draft — start fresh */ }
-        if (!cancelled) { setDraftReady(true); setEntryMode('wizard'); }
+          return raw ? JSON.parse(raw) : null;
+        } catch { return null; /* corrupted draft — start fresh */ }
       };
       http.get('/api/users/me/draft').then(res => {
         if (cancelled) return;
-        const d = res?.draft;
-        if (d && d.data) {
-          applyRestored(d);
-          setDraftReady(true);
-          setEntryMode('wizard');
-        } else {
-          restoreLocal();
-        }
-      }).catch(() => { if (!cancelled) restoreLocal(); });
+        const server = res?.draft && res.draft.data ? res.draft : null;
+        const local = readLocal();
+        // Freshest wins (item 7): the server save is debounced 1.5s
+        // while localStorage is written synchronously, so an unconditional
+        // server preference resumed members at an OLDER step than the one
+        // they left — and the restored banner then named that older step
+        // while they stood on a later one. furthestStep is the progress
+        // marker both stores record; ties go to the server (cross-device
+        // truth).
+        const sF = server ? (server.furthestStep || server.step || 0) : -1;
+        const lF = local && local.data ? (local.furthestStep || local.step || 0) : -1;
+        const chosen = lF > sF ? local : server;
+        if (chosen) applyRestored(chosen);
+        setDraftReady(true);
+        setEntryMode('wizard');
+      }).catch(() => {
+        if (cancelled) return;
+        const local = readLocal();
+        if (local && local.data) applyRestored(local);
+        setDraftReady(true);
+        setEntryMode('wizard');
+      });
     };
     (async () => {
       let profile = null;
@@ -506,13 +523,23 @@ export default function Onboard() {
     if (!draftReady) return;
     // The payload records BOTH the current step and the furthest step
     // reached, so a refresh resumes at the furthest point of progress.
-    const payload = { data, step, furthestStep: Math.max(furthestStepRef.current, step) };
+    // roleChosen rides along (item 7): the chooser is a once-per-account
+    // question, and the draft is the record that it was answered.
+    const payload = { data, step, furthestStep: Math.max(furthestStepRef.current, step), roleChosen };
     try { localStorage.setItem(scopedDraftKey(), JSON.stringify(payload)); } catch { /* storage full — non-fatal */ }
     const t = setTimeout(() => {
       http.put('/api/users/me/draft', { draft: payload }).catch(() => { /* offline — local draft survives */ });
     }, 1500);
     return () => clearTimeout(t);
-  }, [data, step, draftReady]);
+  }, [data, step, draftReady, roleChosen]);
+
+  // The "Draft restored" banner names the step the member was restored
+  // TO — once they navigate away from that step it must stop claiming
+  // they are "back at" it (item 7: the banner said Step 1 while the
+  // member stood on Step 2).
+  useEffect(() => {
+    if (draftRestored && restoredStep != null && step !== restoredStep) setDraftRestored(false);
+  }, [step, draftRestored, restoredStep]);
 
   const update = useCallback((field, value) => {
     setData(prev => ({ ...prev, [field]: value }));
@@ -622,6 +649,48 @@ export default function Onboard() {
     return clean;
   };
 
+  // Write-through payload (Dec 18 fix batch, item 1): buildProfilePayload
+  // minus anything the server would reject as a SET, so one half-typed
+  // field can never sink the whole save. The server validates only the
+  // fields present — but it validates ALL of them, so a reversed age
+  // range or a half-typed guardian block in the same PUT as a good city
+  // change used to 400 the entire save and the member's work stayed
+  // trapped in the draft (Settings kept showing the old city and an
+  // empty Bio — the Dec 17 Brooklyn failure in new clothes).
+  const buildWriteThroughPayload = (d) => {
+    const clean = buildProfilePayload(d);
+    // Age: only a plausible adult age writes through mid-wizard.
+    if (clean.age != null && (!Number.isInteger(clean.age) || clean.age < AGE_MIN || clean.age > AGE_MAX)) delete clean.age;
+    // Ranges: a reversed or half-typed range writes NEITHER bound.
+    if (clean.prefAgeMin != null && clean.prefAgeMax != null && clean.prefAgeMin > clean.prefAgeMax) {
+      delete clean.prefAgeMin;
+      delete clean.prefAgeMax;
+    }
+    if (clean.prefHeightMinCm != null && clean.prefHeightMaxCm != null && clean.prefHeightMinCm > clean.prefHeightMaxCm) {
+      delete clean.prefHeightMinCm;
+      delete clean.prefHeightMaxCm;
+    }
+    // Guardian fields validate as a set server-side; an incomplete
+    // guardian step writes nothing guardian-shaped.
+    if (clean.managementMode === 'guardian'
+      && (!clean.guardianName || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean.guardianEmail || ''))) {
+      delete clean.managementMode;
+      delete clean.guardianName;
+      delete clean.guardianEmail;
+    }
+    // The server enforces name sanity when the name CHANGES; a name
+    // being mid-typed into an invalid state must not 400 every save.
+    if (clean.displayName && displayNameError(clean.displayName)) delete clean.displayName;
+    // Publish-gate mirror: while publish is blocked (unverified), never
+    // send `expectations` — it is the field whose arrival can complete
+    // the profile, and the server answers that completing save with a
+    // 403 for the WHOLE PUT, taking city and bio down with it. The
+    // text stays in the draft and publishes after verification; the
+    // gate itself is untouched.
+    if (publishBlocked) delete clean.expectations;
+    return clean;
+  };
+
   // Best-effort save of what the member has filled SO FAR as a real profile
   // row (2026-11-01 stuck-signup fix). Before this, answers lived only in
   // the draft until the full 7-step publish — anyone who quit at step 3 had
@@ -629,12 +698,41 @@ export default function Onboard() {
   // a safe upsert server-side (profiles.php validates only provided fields).
   // Never blocks the wizard: failures are swallowed.
   const saveProgress = () => {
-    const clean = buildProfilePayload(data);
+    const clean = buildWriteThroughPayload(data);
     if (Object.keys(clean).length === 0) return;
     api.updateProfile(user?.uid || 'me', clean)
       .then(() => refreshRecovery())
       .catch(() => {});
   };
+
+  // Continuous write-through (item 1): saveProgress used to fire only on
+  // Continue (after the CURRENT step validated) and on Skip — so edits
+  // on a step that currently fails validation, edits made after jumping
+  // back with goTo(), and the final step's bio for an unverified member
+  // never reached the profile record at all. Settings reads the profile,
+  // so the member's own work was invisible to them until publish — and
+  // publish is exactly what an unverified member cannot do. Now every
+  // wizard edit debounce-saves the sanitized payload to the SAME profile
+  // fields Settings reads (city and bio included); the draft remains the
+  // resume store, the profile becomes the shared truth.
+  const lastWriteThroughRef = useRef('');
+  useEffect(() => {
+    if (!draftReady || entryMode !== 'wizard') return;
+    const clean = buildWriteThroughPayload(data);
+    if (Object.keys(clean).length === 0) return;
+    const key = JSON.stringify(clean);
+    if (key === lastWriteThroughRef.current) return;
+    const t = setTimeout(() => {
+      lastWriteThroughRef.current = key;
+      api.updateProfile(user?.uid || 'me', clean)
+        .then(() => refreshRecovery())
+        .catch(() => { lastWriteThroughRef.current = ''; });
+    }, 1200);
+    return () => clearTimeout(t);
+    // buildWriteThroughPayload/publishBlocked derive from data + the
+    // gates payload; the deps below cover every input they read.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, draftReady, entryMode, publishBlocked]);
 
   // Onboarding step instrumentation (2026-11-15, Batch B #5): each step
   // the member REACHES is logged (kind 'onboarding'), so the funnel in
@@ -737,7 +835,7 @@ export default function Onboard() {
   // (Syed's order 2026-10-24). The draft autosaves, so the member can finish
   // later from the dashboard banner. Their account is fully usable now.
   const skipOnboarding = () => {
-    const payload = { data, step, furthestStep: Math.max(furthestStepRef.current, step) };
+    const payload = { data, step, furthestStep: Math.max(furthestStepRef.current, step), roleChosen };
     try { localStorage.setItem(scopedDraftKey(), JSON.stringify(payload)); } catch { /* ignore */ }
     http.put('/api/users/me/draft', { draft: payload }).catch(() => { /* ignore */ });
     // Save whatever they filled as a real profile too — skipping must not
