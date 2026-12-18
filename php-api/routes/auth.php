@@ -43,6 +43,13 @@ function authRegister(): void
     $email = strtolower((string)$v->get('email'));
     $password = (string)$v->get('password');
     $displayName = $v->get('displayName') ?: explode('@', $email)[0];
+    // Phase 5.2c: placeholder names ("Xyz", "Imran 555") never register.
+    // Only enforced when a name was actually supplied — the email-prefix
+    // fallback above is a starting value the wizard immediately replaces.
+    if ($v->get('displayName')) {
+        $nameErr = ProfileService::displayNameError((string)$displayName);
+        if ($nameErr !== null) je($nameErr, 400);
+    }
     $sect = (string)$v->get('sect');
 
     // 18+ enforcement (2026-11-10, external-audit fixes): the Terms require
@@ -117,7 +124,7 @@ function authRegister(): void
         }
     }
 
-    // Email verification: explicit unverified flag plus a 24h token in the
+    // Email verification: explicit unverified flag plus a 72h token in the
     // email_verifications table (stored HASHED — a DB leak must not yield
     // usable verify links). The legacy users.email_verify_token columns stay
     // readable by GET /verify-email for any links already in flight.
@@ -248,7 +255,7 @@ if (!function_exists('mailEnabled')) {
     }
 }
 
-// Issues (or replaces) the 24h verification token for a user. Returns the RAW
+// Issues (or replaces) the 72h verification token for a user. Returns the RAW
 // token — the only place it ever exists in cleartext; the table holds the hash.
 // POST /api/auth/verify/request — signed-in member asks for a fresh link.
 function authVerifyRequest(): void
@@ -354,7 +361,7 @@ function authVerifyToken(): void
     try {
         $pdo->beginTransaction();
         $pdo->prepare('UPDATE users SET email_verified = 1 WHERE id = ?')->execute([$row['user_id']]);
-        // Keep the token row (do NOT delete): a second tap within the 24h
+        // Keep the token row (do NOT delete): a second tap within the 72h
         // window resolves to the branch above instead of a confusing
         // "expired or already used" error. Expired rows are pruned on issue.
         $pdo->commit();
@@ -408,6 +415,11 @@ function requireVerifiedEmail(string $uid): void
 
 function authVerifyEmail(): void
 {
+    // Phase 5.4 DUAL-ACCEPT: this legacy-column verifier remains ONLY so
+    // links issued before the hashed-table flow became the single issuer
+    // still verify inside their original window. No code path writes
+    // users.email_verify_token any more; when the last legacy window
+    // lapses this handler can be deleted.
     $token = (string)($_GET['token'] ?? '');
     if ($token === '') {
         je('Missing verification token.', 400);
@@ -498,9 +510,8 @@ function authResendVerification(): void
     // Reads the session from the bearer token itself: the only address this
     // endpoint can ever mail is the signed-in account's own.
     $user = requireAuthUser();
-    $token = bin2hex(random_bytes(32));
 
-    // MySQL has no UPDATE...RETURNING: probe first, then update.
+    // MySQL has no UPDATE...RETURNING: probe first, then issue.
     $probe = db()->prepare('SELECT id, email, display_name FROM users WHERE id = ? AND email_verified = 0 LIMIT 1');
     $probe->execute([$user['uid']]);
     $row = $probe->fetch();
@@ -510,13 +521,20 @@ function authResendVerification(): void
         return;
     }
 
-    db()->prepare("UPDATE users SET email_verify_token = ?, email_verify_expires = DATE_ADD(UTC_TIMESTAMP(), INTERVAL 24 HOUR) WHERE id = ?")
-        ->execute([sha256Hex($token), $user['uid']]);
+    // Phase 5.4: legacy column issuance RETIRED. This endpoint used to
+    // write users.email_verify_token with a 24h expiry while its mail
+    // said 72 hours — the second, drifting token system (backend audit
+    // §5.3). It now issues through the ONE hashed-table flow
+    // (issueVerificationToken, 72h), exactly like register/verify-request.
+    // The legacy column stays READABLE by authVerifyEmail() below so a
+    // link issued before this change still verifies inside its window
+    // (dual-accept during transition); nothing new is written there.
+    $token = issueVerificationToken((string)$user['uid']);
 
     mailSend([
         'to' => $row['email'],
         'subject' => 'Verify your Shia Rishta email',
-        'text' => "Assalamu Alaikum {$row['display_name']},\n\nConfirm your email to finish creating your account:\n" . publicBase() . "/verify-email?token={$token}\n\nThis link expires in 72 hours.",
+        'text' => "Assalamu Alaikum {$row['display_name']},\n\nConfirm your email to finish creating your account:\nhttps://shiarishta.com/verify/{$token}\n\nThis link expires in 72 hours.",
     ]);
 
     json(['ok' => true, 'message' => 'Verification email sent — check your inbox.']);

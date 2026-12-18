@@ -603,6 +603,14 @@ function routeAdmin(string $method, array $segments): void
         adminUpdateUser((string)$segments[1]);
         return;
     }
+    // GET /api/admin/junk-profiles — Phase 5.2 junk-data cleanup TOOLING:
+    // lists candidate junk profiles for a human admin to review. Marking
+    // goes through the audited POST /users/:id/test endpoint below —
+    // this tool NEVER deletes and never marks anything itself.
+    if ($method === 'GET' && $action === 'junk-profiles') {
+        adminJunkProfiles();
+        return;
+    }
     // POST /api/admin/users/:id/test — mark/unmark an account as test
     // (P2, 2026-11-23: the flag existed but only code migrations could set
     // it, which is why QA accounts polluted counts for weeks).
@@ -3378,6 +3386,59 @@ function adminMessageUser(string $userId): void
     auditLog('member.messaged', 'user', $userId, ['subject' => $subject, 'body' => $text]);
 
     json(['ok' => true, 'id' => $row['id'], 'email' => $email, 'subject' => $subject]);
+}
+
+/**
+ * GET /api/admin/junk-profiles — Phase 5.2 (2026-12-17) junk-data
+ * cleanup tooling. Lists profiles that LOOK like junk — placeholder
+ * names ("Xyz", "Imran 555"), non-place cities ("Any City") or known
+ * misspellings ("Karchi"), age outliers (99) — each with its reasons,
+ * so an admin can review and mark them test via the audited
+ * POST /api/admin/users/:id/test endpoint (adminSetTestFlag writes the
+ * audit-trail entry). This endpoint is READ-ONLY: it marks nothing,
+ * hides nothing and deletes nothing. Already-test and admin accounts
+ * are excluded (they are not candidates for anything).
+ */
+function adminJunkProfiles(): void
+{
+    requireAdminUser();
+    $rows = db()->query(
+        "SELECT u.id, u.email, u.display_name, u.created_at, p.city, p.country, p.age, p.is_seeded
+           FROM users u LEFT JOIN profiles p ON p.user_id = u.id
+          WHERE u.is_admin = 0 AND u.is_test = 0
+          ORDER BY u.created_at ASC"
+    )->fetchAll();
+    $out = [];
+    foreach ($rows as $r) {
+        $reasons = [];
+        $name = (string)($r['display_name'] ?? '');
+        if (class_exists('ProfileService') && ProfileService::displayNameError($name) !== null) {
+            $reasons[] = 'placeholder_name';
+        }
+        $city = trim((string)($r['city'] ?? ''));
+        if ($city !== '' && class_exists('ProfileService')) {
+            $canon = ProfileService::canonicalCity($city);
+            if ($canon === '') $reasons[] = 'city_not_a_place';
+            elseif ($canon !== null && $canon !== $city) $reasons[] = 'city_misspelled';
+        }
+        $age = $r['age'] !== null ? (int)$r['age'] : null;
+        if ($age !== null && ($age < ProfileService::AGE_MIN || $age > 90)) {
+            $reasons[] = 'age_outlier';
+        }
+        if ($reasons === []) continue;
+        $out[] = [
+            'id' => (string)$r['id'],
+            'email' => (string)$r['email'],
+            'displayName' => $name,
+            'city' => $city,
+            'country' => (string)($r['country'] ?? ''),
+            'age' => $age,
+            'isSeeded' => !empty($r['is_seeded']),
+            'createdAt' => (string)($r['created_at'] ?? ''),
+            'reasons' => $reasons,
+        ];
+    }
+    json(['ok' => true, 'candidates' => $out, 'total' => count($out)]);
 }
 
 // POST /api/admin/users/:id/test — mark or unmark an account as a test

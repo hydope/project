@@ -54,6 +54,7 @@ const AdminSupport = lazy(() => import('./pages/admin/AdminSupport'));
 const AdminQueue = lazy(() => import('./pages/admin/AdminQueue'));
 const AdminMembers = lazy(() => import('./pages/admin/AdminMembers'));
 const AdminDeletedProfiles = lazy(() => import('./pages/admin/AdminDeletedProfiles'));
+const AdminJunkProfiles = lazy(() => import('./pages/admin/AdminJunkProfiles'));
 const AdminLeads = lazy(() => import('./pages/admin/AdminLeads'));
 const AdminAudit = lazy(() => import('./pages/admin/AdminAudit'));
 const AdminEvents = lazy(() => import('./pages/admin/AdminEvents'));
@@ -300,6 +301,7 @@ const router = createBrowserRouter([
           { path: 'verify-accounts', element: <LazyRoute component={AdminVerifyAccounts} dark /> },
           { path: 'members', element: <LazyRoute component={AdminMembers} dark /> },
           { path: 'deleted-profiles', element: <LazyRoute component={AdminDeletedProfiles} dark /> },
+          { path: 'junk-profiles', element: <LazyRoute component={AdminJunkProfiles} dark /> },
           { path: 'leads', element: <LazyRoute component={AdminLeads} dark /> },
           { path: 'audit', element: <LazyRoute component={AdminAudit} dark /> },
           { path: 'events', element: <LazyRoute component={AdminEvents} dark /> },

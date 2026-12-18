@@ -6,6 +6,7 @@ import { useRemote } from '../../lib/api/transport';
 import { Eye, EyeOff, Mail, Lock, User, Sparkles, X } from 'lucide-react';
 import SocialLogin from '../../components/SocialLogin';
 import { daysInMonth, applyDobPart, dobIso, dobPartsFromDraft } from '../../lib/dobParts';
+import { displayNameError } from '../../lib/memberValidation';
 import { logEvent, logSubmit, logValidation } from '../../lib/eventLog';
 
 // ── In-progress signup draft (2026-11-13 fix) ─────────────────────────────
@@ -173,7 +174,10 @@ export default function Register() {
 
   const validate = () => {
     const errs = {};
-    if (!formData.displayName.trim()) errs.displayName = 'Please enter your full name.';
+    // Phase 5.2c: placeholder names ("Xyz", "Imran 555") are rejected
+    // here and again server-side (ProfileService::displayNameError).
+    const nameErr = displayNameError(formData.displayName);
+    if (nameErr) errs.displayName = nameErr;
     if (!formData.email.trim()) errs.email = 'Please enter your email address.';
     else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formData.email.trim())) errs.email = 'That email address does not look valid.';
     if (formData.password.length < 8) errs.password = 'Password must be at least 8 characters.';

@@ -222,19 +222,94 @@ $PROFESSIONS_MALE = [
   'IT Consultant', 'Pharmacist', 'Architect', 'Data Scientist', 'Teacher',
 ];
 
-$BIOS_FEMALE = [
-  'Practicing Shia Muslim looking for a deen-focused partner. I value family, honesty, and a peaceful home. Seeking someone serious about nikah.',
-  'Education-focused and family-oriented. I enjoy reading, cooking, and spending time with family. Looking for a kind and respectful husband.',
-  'Professional woman balancing deen and dunya. I pray regularly and value Islamic principles in daily life. Seeking a compatible match for nikah.',
-  'Simple, caring, and devoted to family. I believe in building a home filled with love and Islamic values. Looking for a serious rishta.',
+// Phase 5.2 (2026-12-17): the old pools held FOUR verbatim bios per
+// gender, so dozens of live seeded profiles shared identical text
+// (Zainab Hassan / Hina Zaidi; Zara / Rabab / Sakina). Bios are now
+// COMBINATORIAL — an opening × a middle × a closing, per gender
+// (8 × 8 × 6 = 384 combinations per gender) — and seedPickBio() below
+// enforces uniqueness against every live seeded bio before insert.
+$BIO_PARTS_FEMALE = [
+  'open' => [
+    'Practicing Shia Muslim looking for a deen-focused partner.',
+    'Family-oriented and serious about nikah.',
+    'A professional woman balancing deen and dunya.',
+    'Simple, caring, and devoted to my family.',
+    'Education-focused, with faith at the centre of my life.',
+    'A quiet, thoughtful person ready for the next chapter.',
+    'Brought up in a practicing home, and grateful for it.',
+    'Working, studying, and hoping to settle down with the right person.',
+  ],
+  'mid' => [
+    'I value honesty, kindness, and a peaceful home.',
+    'I pray regularly and try to live by Islamic principles daily.',
+    'I enjoy reading, cooking, and time with family.',
+    'Family comes first for me, after my deen.',
+    'I believe a home is built on patience and mutual respect.',
+    'I like simple things: good conversation, family gatherings, and learning.',
+    'I am close to my parents and siblings, and family involvement matters to me.',
+    'I try to keep a balance between my career and my faith.',
+  ],
+  'close' => [
+    'Seeking someone serious about nikah.',
+    'Looking for a kind and respectful husband.',
+    'Hoping to find a compatible match for nikah, inshaAllah.',
+    'Looking for a serious rishta with a practicing partner.',
+    'Seeking a partner who values family as much as I do.',
+    'Here for a halal, family-led path to marriage.',
+  ],
+];
+$BIO_PARTS_MALE = [
+  'open' => [
+    'Practicing Shia Muslim, financially stable, and ready for nikah.',
+    'Professional with strong family values.',
+    'God-fearing man looking for a life partner.',
+    'Established in my career, with a simple lifestyle.',
+    'A practicing Muslim from a close-knit family.',
+    'Serious about marriage and building a home on faith.',
+    'Working professional, family-oriented and straightforward.',
+    'Raised in a religious home, and looking to build one of my own.',
+  ],
+  'mid' => [
+    'I value honesty, family, and building a strong Islamic household.',
+    'I pray five times daily and follow my marja.',
+    'I believe in mutual respect, clear communication, and growing together in deen.',
+    'I keep a balance between work, family, and my faith.',
+    'I enjoy time with family, community events, and learning about my deen.',
+    'I try to live simply and treat people with ihsan.',
+    'Family involvement in the process is important to me.',
+    'I am close to my parents and value their guidance.',
+  ],
+  'close' => [
+    'Seeking a pious and caring wife.',
+    'Looking for a compatible Shia woman who values family and faith.',
+    'Hoping for a partner serious about nikah, inshaAllah.',
+    'Looking for a serious rishta, with family involved from the start.',
+    'Seeking someone ready to build a peaceful, faith-filled home.',
+    'Here for a halal, family-led path to marriage.',
+  ],
 ];
 
-$BIOS_MALE = [
-  'Practicing Shia Muslim, financially stable, and ready for nikah. I value honesty, family, and building a strong Islamic household.',
-  'Professional with strong family values. I pray five times daily and follow my marja. Seeking a pious and caring wife.',
-  'God-fearing man looking for a life partner. I believe in mutual respect, clear communication, and growing together in deen.',
-  'Established career, simple lifestyle, serious about marriage. Looking for a compatible Shia woman who values family and faith.',
-];
+/**
+ * Assemble a bio that no live seeded profile already carries.
+ * $usedBios is the flipped set of existing seeded bios (lowercased);
+ * it is updated with the returned bio so one batch cannot repeat
+ * itself either. Retries the combination up to 60 times; returns
+ * null only if the whole combination space is exhausted (it is not,
+ * at 384 per gender against ~5 inserts a day).
+ */
+function seedPickBio(array $parts, array &$usedBios): ?string {
+  for ($t = 0; $t < 60; $t++) {
+    $bio = $parts['open'][array_rand($parts['open'])] . ' '
+      . $parts['mid'][array_rand($parts['mid'])] . ' '
+      . $parts['close'][array_rand($parts['close'])];
+    $key = strtolower($bio);
+    if (!isset($usedBios[$key])) {
+      $usedBios[$key] = true;
+      return $bio;
+    }
+  }
+  return null;
+}
 
 $MARJAS = ['Sistani', 'Khamenei', 'Shirazi', 'Hakim', 'Not following yet'];
 $RELIGIOSITY = ['very-practicing', 'practicing', 'practicing', 'moderately-practicing'];
@@ -298,6 +373,16 @@ try {
   }
   $batchFirstNames = [];
   $batchCities = [];
+
+  // Phase 5.2 bio uniqueness: every bio already carried by a live
+  // seeded profile is off-limits for this run (checked again per
+  // insert by seedPickBio, which also reserves each bio it hands out).
+  $usedBios = [];
+  $bstmt = $db->prepare("SELECT bio FROM profiles WHERE is_seeded = 1 AND bio IS NOT NULL AND bio <> ''");
+  $bstmt->execute();
+  foreach ($bstmt->fetchAll(PDO::FETCH_COLUMN) as $b) {
+    $usedBios[strtolower(trim($b))] = true;
+  }
 
   // Coverage + balance plan (2026-12-05, Syed's order). The old logic
   // picked a RANDOM city from 26, so after months of runs the shelf had
@@ -368,14 +453,20 @@ try {
       $names = $FEMALE_NAMES;
       $surnames = $FEMALE_SURNAMES;
       $profession = pick($PROFESSIONS_FEMALE);
-      $bio = pick($BIOS_FEMALE);
+      $bio = seedPickBio($BIO_PARTS_FEMALE, $usedBios);
       $seeking = 'male';
     } else {
       $names = $MALE_NAMES;
       $surnames = $MALE_SURNAMES;
       $profession = pick($PROFESSIONS_MALE);
-      $bio = pick($BIOS_MALE);
+      $bio = seedPickBio($BIO_PARTS_MALE, $usedBios);
       $seeking = 'female';
+    }
+    if ($bio === null) {
+      // Combination space exhausted — skip this slot rather than ever
+      // inserting a duplicate bio (Phase 5.2 uniqueness rule).
+      echo "  Skipped a {$gender} slot: no unique bio available.\n";
+      continue;
     }
 
     // Up to 50 tries: unique first name within this batch AND unique

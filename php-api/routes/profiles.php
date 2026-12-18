@@ -31,6 +31,8 @@ function routeProfiles(string $method, array $segments): void
     if ($method === 'GET' && $id === 'stats') { profilesStats(); return; }
     // Filter options MUST be matched before the `/:id` branch, same as stats.
     if ($method === 'GET' && $id === 'filter-options') { profilesFilterOptions(); return; }
+    // Phase 5.1: live location counts for /locations (matched before /:id).
+    if ($method === 'GET' && $id === 'locations') { profilesLocations(); return; }
     // First Connections (2026-11-11): literal ids, matched before the
     // `/:id` branch for the same reason as stats/filter-options above.
     if ($method === 'GET' && $id === 'new-this-week') { profilesNewThisWeek(); return; }
@@ -954,7 +956,7 @@ function profilesFilterOptions(): void
     // belong in the options.
     try {
         $rows = db()->query(
-            "SELECT p.country, p.citizenships, p.income_range, p.height_cm, p.residency_status, p.marital_status, p.convert_status, p.hobbies, p.languages FROM profiles p
+            "SELECT p.country, p.city, p.citizenships, p.income_range, p.height_cm, p.residency_status, p.marital_status, p.convert_status, p.hobbies, p.languages FROM profiles p
                LEFT JOIN users u ON u.id = p.user_id
               WHERE (p.is_blocked = 0 OR (p.blocked_until IS NOT NULL AND p.blocked_until <= NOW()))
                 AND (p.is_matchmaker = 1 OR (u.id IS NOT NULL AND u.is_admin = 0 AND u.is_test = 0 AND u.email NOT LIKE 'seeded-%@shiarishta.com'))
@@ -964,7 +966,7 @@ function profilesFilterOptions(): void
                 AND NOT (TRIM(COALESCE(p.city, '')) = '' AND TRIM(COALESCE(p.country, '')) = '' AND TRIM(COALESCE(p.bio, '')) = '' AND TRIM(COALESCE(p.about_family, '')) = '')"
         )->fetchAll();
     } catch (Throwable $e) {
-        json(['citizenships' => [], 'incomeRanges' => [], 'heightRange' => ['min' => null, 'max' => null], 'residencyStatuses' => [], 'maritalStatuses' => [], 'convertStatuses' => [], 'hobbies' => [], 'languages' => [], 'countries' => []]);
+        json(['citizenships' => [], 'incomeRanges' => [], 'heightRange' => ['min' => null, 'max' => null], 'residencyStatuses' => [], 'maritalStatuses' => [], 'convertStatuses' => [], 'hobbies' => [], 'languages' => [], 'countries' => [], 'cities' => []]);
     }
     $cit = [];
     $inc = [];
@@ -974,6 +976,7 @@ function profilesFilterOptions(): void
     $hob = [];
     $lang = [];
     $cty = [];
+    $cit2 = [];
     $minH = null;
     $maxH = null;
     foreach ($rows as $r) {
@@ -982,9 +985,24 @@ function profilesFilterOptions(): void
             if ($tok !== '') $cit[$tok] = ($cit[$tok] ?? 0) + 1;
         }
         $co = trim((string)($r['country'] ?? ''));
-        if ($co !== '') $cty[$co] = ($cty[$co] ?? 0) + 1;
+        if ($co !== '') {
+            $co = ProfileService::canonicalCountry($co) ?? $co;
+            $cty[$co] = ($cty[$co] ?? 0) + 1;
+        }
+        // Phase 5.3: values are canonicalized on the way OUT as well as on
+        // the way in, so pre-migration dirty rows ("Uae", overlapping
+        // income bands, hobby case variants) can never fragment the
+        // filter lists even before the Phase 5.3 migration pass runs.
+        $ci = trim((string)($r['city'] ?? ''));
+        if ($ci !== '') {
+            $ciCanon = ProfileService::canonicalCity($ci);
+            if ($ciCanon !== null && $ciCanon !== '') $cit2[$ciCanon] = ($cit2[$ciCanon] ?? 0) + 1;
+        }
         $ir = trim((string)($r['income_range'] ?? ''));
-        if ($ir !== '' && $ir !== 'Prefer not to say') $inc[$ir] = ($inc[$ir] ?? 0) + 1;
+        if ($ir !== '' && $ir !== 'Prefer not to say') {
+            $ir = ProfileService::canonicalIncomeRange($ir, null) ?? $ir;
+            $inc[$ir] = ($inc[$ir] ?? 0) + 1;
+        }
         $rs = trim((string)($r['residency_status'] ?? ''));
         if ($rs !== '' && $rs !== 'Prefer not to say') $res[$rs] = ($res[$rs] ?? 0) + 1;
         $ms = trim((string)($r['marital_status'] ?? ''));
@@ -993,7 +1011,11 @@ function profilesFilterOptions(): void
         if ($cs !== '' && $cs !== 'Prefer not to say') $con[$cs] = ($con[$cs] ?? 0) + 1;
         foreach (explode(',', (string)($r['hobbies'] ?? '')) as $tok) {
             $tok = trim($tok);
-            if ($tok !== '') $hob[$tok] = ($hob[$tok] ?? 0) + 1;
+            if ($tok !== '') {
+                $canon = ProfileService::canonicalHobbies($tok);
+                $tok = $canon !== null && $canon !== '' ? $canon : $tok;
+                $hob[$tok] = ($hob[$tok] ?? 0) + 1;
+            }
         }
         foreach (explode(',', (string)($r['languages'] ?? '')) as $tok) {
             $tok = trim($tok);
@@ -1013,6 +1035,7 @@ function profilesFilterOptions(): void
     arsort($hob);
     arsort($lang);
     ksort($cty);
+    arsort($cit2);
     $payload = [
         'citizenships' => array_keys($cit),
         'incomeRanges' => array_keys($inc),
@@ -1023,6 +1046,75 @@ function profilesFilterOptions(): void
         'hobbies' => array_keys($hob),
         'languages' => array_keys($lang),
         'countries' => array_keys($cty),
+        // Phase 5.3c: the browse CITY filter's live options (canonical
+        // city names, most-common first) — members search by city first.
+        'cities' => array_keys($cit2),
+    ];
+    if ($guestCache !== null) guestBrowseCacheStore($guestCache, $payload);
+    json($payload);
+}
+
+/**
+ * GET /api/profiles/locations — Phase 5.1 (2026-12-17).
+ *
+ * Live per-city / per-country member counts for the /locations hub,
+ * replacing the static src/data/locationSnapshot.json (dated 2026-10-05)
+ * that the page used to render as if it were live. Counts use the ONE
+ * canonical real-member predicate (Phase 1.1) over publicly visible
+ * profiles only — the same roster discipline as profilesFilterOptions —
+ * so a place with no live, visible members simply does not appear in
+ * the payload and the hub does not render it. Guest-cached exactly like
+ * filter-options (60s file cache, anonymous requests only).
+ */
+function profilesLocations(): void
+{
+    $guestCache = guestBrowseCacheFile('locations', currentUser() === null);
+    if ($guestCache !== null) guestBrowseCacheServe($guestCache);
+    try {
+        $rows = db()->query(
+            'SELECT p.city, p.country, p.display_name, p.bio, p.about_family FROM profiles p
+               JOIN users u ON u.id = p.user_id
+              WHERE (p.is_blocked = 0 OR (p.blocked_until IS NOT NULL AND p.blocked_until <= NOW()))
+                AND ' . realMemberPredicate() . "
+                AND p.visibility <> 'private'
+                AND p.block_unverified = 0
+                AND NOT (TRIM(COALESCE(p.city, '')) = '' AND TRIM(COALESCE(p.country, '')) = '' AND TRIM(COALESCE(p.bio, '')) = '' AND TRIM(COALESCE(p.about_family, '')) = '')"
+        )->fetchAll();
+    } catch (Throwable) {
+        $rows = [];
+    }
+    $cities = [];
+    $countries = [];
+    $cityRows = [];
+    foreach ($rows as $r) {
+        if (isTestShellRow($r)) continue;
+        $city = trim((string)($r['city'] ?? ''));
+        $country = trim((string)($r['country'] ?? ''));
+        if ($city !== '') {
+            $slug = ProfileService::slugify($city);
+            // Hyderabad exists in both Pakistan and India — the curated
+            // list disambiguates by slug suffix; mirror that here.
+            if ($slug === 'hyderabad') {
+                $slug = $country === 'India' ? 'hyderabad-india' : 'hyderabad-pakistan';
+            }
+            $cities[$slug] = ($cities[$slug] ?? 0) + 1;
+            $key = $city . '|' . $country;
+            $cityRows[$key] = ['city' => $city, 'country' => $country, 'slug' => $slug, 'count' => ($cityRows[$key]['count'] ?? 0) + 1];
+        }
+        if ($country !== '') {
+            $cslug = ProfileService::slugify($country);
+            if ($cslug === 'usa') $cslug = 'usa';
+            if ($cslug === 'united-kingdom') $cslug = 'united-kingdom';
+            $countries[$cslug] = ($countries[$cslug] ?? 0) + 1;
+        }
+    }
+    arsort($cities);
+    arsort($countries);
+    $payload = [
+        'cities' => $cities,
+        'countries' => $countries,
+        'rows' => array_values($cityRows),
+        'total' => count($rows),
     ];
     if ($guestCache !== null) guestBrowseCacheStore($guestCache, $payload);
     json($payload);
@@ -2000,6 +2092,18 @@ function profileUpdate(): void
     if ($newName !== null && $newName !== '' && displayNameTaken($newName, (string)$user['uid'])) {
         je('That display name is already in use. Please choose a slightly different name so members are not confused with someone else.', 409);
     }
+    // Phase 5.2c name sanity — enforced only when the name actually
+    // CHANGES, so a legacy placeholder name can never lock its owner out
+    // of unrelated saves; it just can never be newly set again.
+    if ($newName !== null && $newName !== '') {
+        $curStmt = db()->prepare('SELECT display_name FROM users WHERE id = ? LIMIT 1');
+        $curStmt->execute([(string)$user['uid']]);
+        $curName = (string)($curStmt->fetchColumn() ?: '');
+        if (mb_strtolower($newName) !== mb_strtolower($curName)) {
+            $nameErr = ProfileService::displayNameError($newName);
+            if ($nameErr !== null) je($nameErr, 400);
+        }
+    }
 
     // Guardian-managed profiles (2026-11-09): what is already stored, so a
     // partial save can be validated against it and an invite is only sent
@@ -2393,6 +2497,13 @@ function profileUpdate(): void
         if ($key === 'hobbies' && is_string($v)) {
             $v = ProfileService::canonicalHobbies($v);
         }
+        // Phase 5.3 write-time canonicalization: an income value can only
+        // ever be stored as one of its currency's canonical bands, so the
+        // filter list can never fragment into overlapping/case variants.
+        if ($key === 'incomeRange' && is_string($v)) {
+            $v = ProfileService::canonicalIncomeRange($v, is_string($b['incomeCurrency'] ?? null) ? $b['incomeCurrency'] : null);
+        }
+
         if ($col === 'display_name' && ($v === null || trim((string)$v) === '')) continue;
         // One entry per column: $cols carries both spellings of several
         // columns (contact_visibility/contactVisibility,

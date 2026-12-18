@@ -28,6 +28,7 @@ import {
   INCOME_CURRENCIES, incomeBandsFor, defaultIncomeCurrency,
   ONBOARDING_STEPS
 } from '../lib/onboardingData';
+import { displayNameError, AGE_MIN, AGE_MAX } from '../lib/memberValidation';
 
 const DRAFT_KEY = 'shiarishta_onboarding_draft';
 
@@ -170,11 +171,13 @@ function profileToWizardData(p) {
 function validateStep(step, d) {
   const e = {};
   if (step === 1) {
-    if (!d.displayName.trim() || d.displayName.trim().length < 2) e.displayName = 'Please enter your display name (min 2 characters).';
+    // Phase 5.2c: the same placeholder-name guard as registration.
+    const nameErr = displayNameError(d.displayName);
+    if (nameErr) e.displayName = nameErr;
     if (!d.gender) e.gender = 'Please select how you identify.';
     if (!d.seekingGender) e.seekingGender = 'Please select who you are looking for.';
     const age = parseInt(d.age, 10);
-    if (!d.age || Number.isNaN(age) || age < 18 || age > 100) e.age = 'Age must be between 18 and 100.';
+    if (!d.age || Number.isNaN(age) || age < AGE_MIN || age > AGE_MAX) e.age = `Age must be between ${AGE_MIN} and ${AGE_MAX}.`;
     if (!d.city.trim()) e.city = 'City is required.';
     if (!d.country) e.country = 'Country is required.';
     // Height is optional and picked, not typed (2026-11-14) — the chooser
