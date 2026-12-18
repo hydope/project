@@ -191,7 +191,7 @@ function userUpdateMe(): void
             mailSend([
                 'to' => $email,
                 'subject' => 'Verify your new Shia Rishta email',
-                'text' => "Assalamu Alaikum {$displayName},\n\nYou changed your account email. Confirm it to keep your account fully active:\n{$verifyUrl}\n\nThis link expires in 24 hours.",
+                'text' => "Assalamu Alaikum {$displayName},\n\nYou changed your account email. Confirm it to keep your account fully active:\n{$verifyUrl}\n\nThis link expires in 72 hours.",
             ]);
         }
     }
