@@ -222,9 +222,56 @@ function userCompleteness(): void
     $u = $uRow->fetch();
     if (!$u) { json(['error' => 'User not found'], 404); }
 
-    $pRow = db()->prepare('SELECT visibility, is_verified, verified_kind, city, country, bio, about_family, photo_url, education_field, education_institution, employer, residency_status, build, hobbies, convert_status, pref_age_min, pref_age_max, pref_height_min_cm, pref_height_max_cm, pref_education, pref_location, pref_must_haves FROM profiles WHERE user_id = ? LIMIT 1');
+    $pRow = db()->prepare('SELECT visibility, is_verified, verified_kind, city, country, bio, about_family, photo_url, education_field, education_institution, employer, residency_status, build, hobbies, convert_status, pref_age_min, pref_age_max, pref_height_min_cm, pref_height_max_cm, pref_education, pref_location, pref_must_haves, onboarding_draft FROM profiles WHERE user_id = ? LIMIT 1');
     $pRow->execute([$uid]);
     $p = $pRow->fetch() ?: [];
+
+    // Effective state = profile + wizard draft merged (Dec 18 fix batch,
+    // item 2). The dashboard checklist read ONLY the profile row while
+    // the wizard held the member's answers in the draft, so it showed
+    // "Write a short bio ○" and "Add education, work and interests ○"
+    // for work the member had already done — while the % (same endpoint)
+    // happened to agree with the wizard, making the screen contradict
+    // itself. The wizard's own state IS profile+draft merged (its
+    // prefill does exactly this), so completeness now merges the same
+    // way: a draft value fills a field only when the profile field is
+    // empty. (The wizard also writes through to the profile
+    // continuously since this batch — the merge is the guarantee that
+    // the two can never disagree again, whichever store is ahead.)
+    if (!empty($p['onboarding_draft'])) {
+        $draft = json_decode((string)$p['onboarding_draft'], true);
+        $d = is_array($draft) && is_array($draft['data'] ?? null) ? $draft['data'] : [];
+        if ($d) {
+            $fillText = static function (string $profileKey, string $draftKey) use (&$p, $d): void {
+                if (trim((string)($p[$profileKey] ?? '')) === '' && trim((string)($d[$draftKey] ?? '')) !== '') {
+                    $p[$profileKey] = (string)$d[$draftKey];
+                }
+            };
+            $fillText('city', 'city');
+            $fillText('country', 'country');
+            $fillText('bio', 'bio');
+            $fillText('education_field', 'educationField');
+            $fillText('education_institution', 'educationInstitution');
+            $fillText('employer', 'employer');
+            $fillText('residency_status', 'residencyStatus');
+            $fillText('build', 'build');
+            $fillText('convert_status', 'convertStatus');
+            $fillText('pref_education', 'prefEducation');
+            $fillText('pref_location', 'prefLocation');
+            $fillText('pref_must_haves', 'prefMustHaves');
+            if (trim((string)($p['hobbies'] ?? '')) === '') {
+                $hobbies = is_array($d['hobbies'] ?? null) ? array_filter(array_map('strval', $d['hobbies'])) : [];
+                if (trim((string)($d['hobbiesOther'] ?? '')) !== '') $hobbies[] = (string)$d['hobbiesOther'];
+                if ($hobbies) $p['hobbies'] = implode(', ', $hobbies);
+            }
+            foreach (['pref_age_min' => 'prefAgeMin', 'pref_age_max' => 'prefAgeMax'] as $profileKey => $draftKey) {
+                if (($p[$profileKey] ?? null) === null && trim((string)($d[$draftKey] ?? '')) !== '' && is_numeric($d[$draftKey])) {
+                    $p[$profileKey] = (int)$d[$draftKey];
+                }
+            }
+        }
+    }
+    unset($p['onboarding_draft']);
 
     $missing = [];
     if (!(int)$u['email_verified']) $missing[] = 'email';

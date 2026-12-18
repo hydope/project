@@ -1090,7 +1090,16 @@ function profilesLocations(): void
     foreach ($rows as $r) {
         if (isTestShellRow($r)) continue;
         $city = trim((string)($r['city'] ?? ''));
-        $country = trim((string)($r['country'] ?? ''));
+        // Read-time canonicalization (Dec 18 fix batch, item 10): stored
+        // country strings still vary ("UK" vs "United Kingdom", "Usa" vs
+        // "USA") on rows written before the write-time canonicalizer, and
+        // keying the maps by the RAW string split one country into two
+        // keys (united-kingdom 12 + uk 6 in the Dec 18 spot-check) and
+        // leaked un-normalized labels into the rows. canonicalCountry()
+        // is the same function the write path and the Phase 5.3
+        // migration use — one canonical label per country, counts
+        // unchanged, no stored data rewritten here.
+        $country = ProfileService::canonicalCountry((string)($r['country'] ?? '')) ?? '';
         if ($city !== '') {
             $slug = ProfileService::slugify($city);
             // Hyderabad exists in both Pakistan and India — the curated
@@ -1104,8 +1113,6 @@ function profilesLocations(): void
         }
         if ($country !== '') {
             $cslug = ProfileService::slugify($country);
-            if ($cslug === 'usa') $cslug = 'usa';
-            if ($cslug === 'united-kingdom') $cslug = 'united-kingdom';
             $countries[$cslug] = ($countries[$cslug] ?? 0) + 1;
         }
     }
@@ -1421,6 +1428,10 @@ function profilesList(): void
     // sliced from the full filtered roster; without it the response stays a
     // plain array so every existing caller keeps working unchanged.
     $paged = ($_GET['paged'] ?? '') === '1';
+    // ?page=N without paged=1 (item 11): the page parameter must be
+    // honoured in BOTH response shapes, so wherever the paged path drops
+    // the SQL LIMIT and slices in PHP, a page request does the same.
+    $pageRequested = isset($_GET['page']);
     $pageLimit = isset($_GET['limit']) ? max(1, min(100, (int)$_GET['limit'])) : 100;
     // Guest page cap (Phase 4, as above): anonymous paged requests are
     // clamped to 24 rows per page. Signed-in limits are unchanged. The
@@ -1430,6 +1441,17 @@ function profilesList(): void
         $pageLimit = min($pageLimit, 24);
     }
     $pageOffset = isset($_GET['offset']) ? max(0, (int)$_GET['offset']) : 0;
+    // ?page=N (Dec 18 fix batch, item 11): the endpoint never read the
+    // page parameter, so page=2 returned page 1 — the Dec 18 spot-check
+    // re-read the same first page and briefly doubled the junk-profile
+    // set. When page is present and offset was NOT explicitly given,
+    // page selects the slice: offset = (page - 1) * limit. An explicit
+    // offset always wins (the web UI pages by offset). Response shape
+    // unchanged.
+    if (!isset($_GET['offset']) && isset($_GET['page'])) {
+        $pageNo = max(1, (int)$_GET['page']);
+        $pageOffset = ($pageNo - 1) * $pageLimit;
+    }
 
     // Match-score ranking (2026-11-10, Batch 4): ?sort=match orders the
     // roster by the server-side compatibility score for a signed-in viewer
@@ -1449,7 +1471,7 @@ function profilesList(): void
     // only — recommendations, First Connections, stats and analytics keep
     // their real-only definitions (seeded profiles are never suggested as
     // matches and never counted as real members).
-    $sql = 'SELECT p.*, ' . lastActiveSql() . ' AS last_active_at FROM profiles p LEFT JOIN users u ON u.id = p.user_id WHERE ' . implode(' AND ', $where) . ' ORDER BY ' . profileListingOrderBy() . (($paged || $sortMatch) ? '' : ' LIMIT ' . (isset($limit) ? (int)$limit : 100));
+    $sql = 'SELECT p.*, ' . lastActiveSql() . ' AS last_active_at FROM profiles p LEFT JOIN users u ON u.id = p.user_id WHERE ' . implode(' AND ', $where) . ' ORDER BY ' . profileListingOrderBy() . (($paged || $pageRequested || $sortMatch) ? '' : ' LIMIT ' . (isset($limit) ? (int)$limit : 100));
     $stmt = db()->prepare($sql);
     $stmt->execute($params);
     $rows = $stmt->fetchAll();
@@ -1505,7 +1527,7 @@ function profilesList(): void
                 });
                 foreach ($rows as &$r) { unset($r['_sort_idx']); }
                 unset($r);
-                if (!$paged) {
+                if (!$paged && !$pageRequested) {
                     // The unpaged contract is still a 100-row array — the
                     // ranking decides WHICH 100, not how many.
                     $rows = array_slice($rows, 0, 100);
@@ -1519,6 +1541,10 @@ function profilesList(): void
     $pageTotal = null;
     if ($paged) {
         $pageTotal = count($rows);
+        $rows = array_slice($rows, $pageOffset, $pageLimit);
+    } elseif ($pageRequested) {
+        // Plain-array contract kept: same pre-filter slice the paged
+        // path uses, response stays a bare array (item 11).
         $rows = array_slice($rows, $pageOffset, $pageLimit);
     }
 
@@ -1715,19 +1741,36 @@ function profilesFirstConnections(): void
         return;
     }
 
-    $rows = firstConnectionRows($viewer, [
+    // The caller's own row, for the scorer, the seeking filter and the
+    // age-range filter below — fetched BEFORE the pool query so the
+    // pool itself can be filtered (it used to be fetched after, which
+    // is why the age filter never reached this rail).
+    $vStmt = db()->prepare('SELECT * FROM profiles WHERE user_id = ? LIMIT 1');
+    $vStmt->execute([(string)$viewer['uid']]);
+    $viewerRow = $vStmt->fetch();
+
+    $extraWhere = [
         // Already contacted is not a first connection: anyone the caller
         // already sent interest to is out, and so is anyone who declined
         // the caller (a decline sticks — profileInterest() refuses a
         // re-send, so suggesting them would be a dead-end button).
         'NOT EXISTS (SELECT 1 FROM interests i WHERE i.from_user_id = ? AND i.to_user_id = p.user_id)',
         'NOT EXISTS (SELECT 1 FROM interest_declines d WHERE d.decliner_id = p.user_id AND d.sender_id = ?)',
-    ], [(string)$viewer['uid'], (string)$viewer['uid']]);
+    ];
+    $extraParams = [(string)$viewer['uid'], (string)$viewer['uid']];
+    // Preferred age range is a HARD filter here too (Dec 18 fix batch,
+    // item 9): Dashboard Top Matches already fail-closed on it, but
+    // this rail applied only the gender rule and showed a new member
+    // aged 26–34 preferences people aged 59, 21 and 48. Same rule as
+    // plan 2.4: a set bound excludes everything outside it, and a
+    // candidate with no recorded age fails the bound (NULL comparison),
+    // exactly as Top Matches treats a missing age.
+    $prefAgeMin = (int)($viewerRow['pref_age_min'] ?? 0);
+    $prefAgeMax = (int)($viewerRow['pref_age_max'] ?? 0);
+    if ($prefAgeMin > 0) { $extraWhere[] = 'p.age >= ?'; $extraParams[] = $prefAgeMin; }
+    if ($prefAgeMax > 0) { $extraWhere[] = 'p.age <= ?'; $extraParams[] = $prefAgeMax; }
 
-    // The caller's own row, for the scorer and the seeking filter.
-    $vStmt = db()->prepare('SELECT * FROM profiles WHERE user_id = ? LIMIT 1');
-    $vStmt->execute([(string)$viewer['uid']]);
-    $viewerRow = $vStmt->fetch();
+    $rows = firstConnectionRows($viewer, $extraWhere, $extraParams);
 
     // Eligibility, not scoring (Syed's order, 2026-11-11): automatic
     // recommendations show ONLY opposite-gender profiles, fail closed —
@@ -1820,13 +1863,31 @@ function profilesFirstConnections(): void
 function profileMe(): void
 {
     $user = requireAuthUser();
-    $stmt = db()->prepare('SELECT p.*, ' . lastActiveSql() . ' AS last_active_at FROM profiles p LEFT JOIN users u ON u.id = p.user_id WHERE p.user_id = ? LIMIT 1');
+    $stmt = db()->prepare('SELECT p.*, u.date_of_birth AS account_dob, ' . lastActiveSql() . ' AS last_active_at FROM profiles p LEFT JOIN users u ON u.id = p.user_id WHERE p.user_id = ? LIMIT 1');
     $stmt->execute([$user['uid']]);
     $row = $stmt->fetch();
 
     if (!$row) {
         je('Profile not found.', 404);
     }
+
+    // Age from DOB (Dec 18 fix batch, item 6): registration captures the
+    // date of birth on the users table but never derives profiles.age,
+    // so a brand-new member opened the wizard to an EMPTY Age field
+    // despite having just given their DOB. For the OWNER payload only,
+    // derive the age (full years, UTC — DOBs are stored as plain dates)
+    // when the profile carries none; the wizard pre-fills from it and
+    // its write-through then stores it as the profile age. Public
+    // payloads (profileById) are untouched — they keep showing the
+    // member's stored age exactly as before.
+    if (empty($row['age']) && !empty($row['account_dob'])) {
+        $dob = DateTimeImmutable::createFromFormat('Y-m-d', substr((string)$row['account_dob'], 0, 10), new DateTimeZone('UTC'));
+        if ($dob !== false) {
+            $derived = $dob->diff(new DateTimeImmutable('now', new DateTimeZone('UTC')))->y;
+            if ($derived >= 18 && $derived <= 120) $row['age'] = $derived;
+        }
+    }
+    unset($row['account_dob']);
 
     json(visibleProfile($row, $user));
 }
