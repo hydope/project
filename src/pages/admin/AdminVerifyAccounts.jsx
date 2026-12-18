@@ -43,20 +43,22 @@ export default function AdminVerifyAccounts() {
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [q, setQ] = useState('');
+  // Phase 1.2 bulk-review view: oldest (longest-waiting) first.
+  const [sortWait, setSortWait] = useState(false);
   const [flash, setFlash] = useState('');
 
   const load = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
-      setData(await http.get(`/api/admin/verification-queue?status=${status}&segment=${segment}&limit=200`));
+      setData(await http.get(`/api/admin/verification-queue?status=${status}&segment=${segment}&limit=200${sortWait ? '&sort=wait' : ''}`));
       setSelected([]);
     } catch (e) {
       setError(e?.message || 'Could not load the verification queue.');
     } finally {
       setLoading(false);
     }
-  }, [status, segment]);
+  }, [status, segment, sortWait]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -129,7 +131,7 @@ export default function AdminVerifyAccounts() {
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-5">
               {[
                 { key: 'unverified', label: 'Awaiting review' },
-                { key: 'verified', label: 'Verified' },
+                { key: 'verified', label: 'Account-verified' },
                 { key: 'rejected', label: 'Rejected' },
               ].map((c) => (
                 <button key={c.key} onClick={() => setStatus(c.key)}
@@ -142,6 +144,23 @@ export default function AdminVerifyAccounts() {
                 </button>
               ))}
             </div>
+
+            {data.verification && (
+              <p className="text-xs text-muted mb-5" role="status">
+                Verified counts (real members, one source): {data.verification.emailVerified} email-verified
+                · {data.verification.photoVerified} photo-verified · {data.verification.idVerified} ID-verified
+              </p>
+            )}
+
+            {status === 'unverified' && (
+              <div className="flex flex-wrap items-center gap-2 mb-4">
+                <button onClick={() => setSortWait((v) => !v)} aria-pressed={sortWait}
+                  className={`px-3 py-1.5 rounded-full text-xs font-semibold border ${sortWait ? 'bg-primary text-white border-primary' : 'border-line/30 text-muted hover:text-ink'}`}>
+                  Bulk review: oldest first {sortWait ? '(on)' : ''}
+                </button>
+                <span className="text-[11px] text-muted">Oldest-first ordering for working the long-waiting backlog top to bottom.</span>
+              </div>
+            )}
 
             {status === 'unverified' && (
               <div className="flex flex-wrap items-center gap-2 mb-4" role="tablist" aria-label="Queue segment">
@@ -300,10 +319,14 @@ export default function AdminVerifyAccounts() {
 
                       {status !== 'verified' && (
                         <div className="flex items-center gap-2 mt-3 pl-7">
-                          <button onClick={() => decide(r.id, 'approve', r.flags)} disabled={busy}
+                          <button onClick={() => decide(r.id, 'approve', r.flags)} disabled={busy || !!r.verifyBlockReason}
+                            title={r.verifyBlockReason || undefined}
                             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-primary text-white disabled:opacity-50">
                             <Check className="w-3.5 h-3.5" /> Verify
                           </button>
+                          {r.verifyBlockReason && (
+                            <span className="text-[11px] text-muted">{r.verifyBlockReason}</span>
+                          )}
                           <button onClick={() => decide(r.id, 'reject', r.flags)} disabled={busy}
                             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-line/30 text-muted disabled:opacity-50">
                             <X className="w-3.5 h-3.5" /> Reject

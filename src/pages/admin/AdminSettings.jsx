@@ -148,6 +148,12 @@ export default function AdminSettings() {
         // Facts-first defaults ON (the shipped default), so it loads
         // with !== false like the other on-by-default surfaces.
         aiFactsFirstEnabled: res?.aiFactsFirstEnabled !== false,
+        // Phase 1.3/1.4 read-only live values from the same payload:
+        // blog counts from the ONE blogCounts() query, and the published
+        // completeness formula. Display only — never saved back.
+        blogCounts: res?.blogCounts || null,
+        blogDuplicateScheduledTitles: res?.blogDuplicateScheduledTitles || [],
+        completenessFormula: res?.completenessFormula || '',
       });
       setUpdatedAt(res?.updatedAt || null);
     } catch (e) {
@@ -311,6 +317,11 @@ export default function AdminSettings() {
                   checked={s.activeSuggestionsEnabled}
                   onChange={(v) => set('activeSuggestionsEnabled', v)}
                 />
+                {s.completenessFormula && (
+                  <p className="text-xs text-muted rounded-lg border border-line/20 bg-hover/40 p-3">
+                    <strong className="text-ink">Completeness formula (published, Phase 1.4):</strong> {s.completenessFormula}
+                  </p>
+                )}
                 <ToggleField
                   label="Photo nudge before sending"
                   body="Once per session, a member with no photo of their own who is about to send an interest is told profiles with a photo get far more responses — with an Add a photo button and a Send anyway button. It never blocks a send."
@@ -420,6 +431,17 @@ export default function AdminSettings() {
                   hint="Default 90 — about 30 days of posts."
                 />
               </div>
+              {s.blogCounts && (
+                <p className="text-xs text-muted mt-3">
+                  Live now (one count, same as the dashboard and Blog admin): {s.blogCounts.scheduled} scheduled
+                  · {s.blogCounts.published} published · {s.blogCounts.drafts} drafts.
+                </p>
+              )}
+              {(s.blogDuplicateScheduledTitles || []).length > 0 && (
+                <p className="text-xs text-warning mt-2" role="alert">
+                  Duplicate scheduled titles in the queue: {s.blogDuplicateScheduledTitles.map((d) => `“${d.title}” ×${d.count}`).join('; ')} — retitle or unschedule one of each pair in Blog admin.
+                </p>
+              )}
             </Card>
 
             <Card

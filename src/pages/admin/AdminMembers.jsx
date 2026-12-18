@@ -255,10 +255,16 @@ export default function AdminMembers() {
 
   const openEdit = () => {
     const u = detail?.user || {};
-    const p = detail?.profile || {};
+    // Phase 1 addendum (2026-12-17): adminUserDetail returns ONE flat
+    // `user` object (profile fields included) — there is no `profile`
+    // key. Reading detail.profile made EVERY profile field open blank,
+    // and the first save then wiped the member's city/country. Prefill
+    // from the flat record, falling back to the list row.
+    const p = detail?.profile || detail?.user || {};
+    const sel = selected || {};
     setEditForm({
-      display_name: u.display_name || selected?.display_name || '',
-      city: p.city || '', country: p.country || '', age: p.age || '',
+      display_name: u.display_name || sel.display_name || '',
+      city: p.city || sel.city || '', country: p.country || sel.country || '', age: p.age || '',
       bio: p.bio || '', profession: p.profession || '',
       education_level: p.education_level || '', marital_status: p.marital_status || '',
       height_cm: p.height_cm || '', photo_url: p.photo_url || '',

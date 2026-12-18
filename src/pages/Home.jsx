@@ -57,10 +57,14 @@ export default function Home() {
   const reduceMotion = useReducedMotion();
   const display = useDisplaySettings();
   const { isLoggedIn, user } = useAuth();
-  const { data, isLoading: profilesLoading } = useProfiles({});
-  // Homepage members: the latest profiles, seeded included (Syed's order,
-  // 2026-11-23) — the API orders the directory purely by recency, so the
-  // first 6 here are the newest profiles of any kind. Unfinished profiles
+  // Phase 1.5: Featured Profiles is a public rail — test and seeded
+  // profiles are excluded at the QUERY level (server ?publicRail=1),
+  // not filtered here at render.
+  const { data, isLoading: profilesLoading } = useProfiles({ publicRail: 1 });
+  // Homepage members: the latest REAL profiles (Phase 1.5 supersedes the
+  // 2026-11-23 seeded-included note for this public rail) — the API
+  // orders the directory purely by recency, so the first 6 here are the
+  // newest real profiles. Unfinished profiles
   // (no city, no country, no bio) are hidden from browse by the API since
   // 2026-11-04 (Syed's call), so they never reach this list. (2026-10-24:
   // a separate "New members" section was tried and rejected by Syed — one

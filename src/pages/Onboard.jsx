@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from '../lib/motion';
 import {
@@ -26,7 +26,7 @@ import {
   BUILD_OPTIONS, RESIDENCY_OPTIONS, CONVERT_OPTIONS, HOBBIES,
   PREF_EDUCATION_OPTIONS,
   INCOME_CURRENCIES, incomeBandsFor, defaultIncomeCurrency,
-  computeProfileCompleteness, ONBOARDING_STEPS
+  ONBOARDING_STEPS
 } from '../lib/onboardingData';
 
 const DRAFT_KEY = 'shiarishta_onboarding_draft';
@@ -511,12 +511,12 @@ export default function Onboard() {
     setErrors(prev => (prev[field] ? { ...prev, [field]: undefined } : prev));
   }, []);
 
-  // One completeness number (2026-12-16): whenever the server's recovery
-  // percent is available, the wizard's ring shows THAT — the same figure
-  // the Dashboard shows — so the two surfaces can never contradict each
-  // other (the wizard's own 40-field count scored a stale draft at 57%
-  // while the server scored the live profile at 85%). The local count
-  // remains only as the fallback for when the endpoint cannot be reached.
+  // One completeness number (Phase 1.4, 2026-12-17): the SERVER percent
+  // is the only number this page ever shows. The client-side fallback
+  // formula is deleted as a display source — when the endpoint cannot be
+  // reached the ring shows "—", never a locally computed rival number
+  // (the wizard's own 40-field count once scored a stale draft at 57%
+  // while the server scored the live profile at 85%).
   // Refetched after every progress save so the ring tracks the server.
   const refreshRecovery = useCallback(() => {
     http.get('/api/users/me/completeness')
@@ -524,8 +524,7 @@ export default function Onboard() {
       .catch(() => { /* keep the last known number */ });
   }, []);
 
-  const localCompleteness = useMemo(() => computeProfileCompleteness(data), [data]);
-  const completeness = typeof recovery?.percent === 'number' ? recovery.percent : localCompleteness;
+  const completeness = typeof recovery?.percent === 'number' ? recovery.percent : null;
 
   // Build the server profile payload from wizard data, dropping empty fields.
   // The server 400s on an empty update, and omitting a field leaves its
@@ -660,7 +659,9 @@ export default function Onboard() {
         ...data,
         age: parseInt(data.age, 10),
         uid: user?.uid || 'self',
-        completeness,
+        // Phase 1.4: publish never writes a completeness percent into the
+        // local profile copy — the server percent is the only number, and
+        // a stored local copy became a rival source that drifted.
         publishedAt: new Date().toISOString()
       };
       // Write the published profile to the member-scoped key that getMyProfile()
@@ -973,12 +974,15 @@ export default function Onboard() {
 
 // Circular completeness indicator
 function CompletenessRing({ value }) {
+  // value === null means the server percent is unavailable: show "—",
+  // never a locally computed number (Phase 1.4).
+  const known = typeof value === 'number';
   return (
-    <div className="relative w-14 h-14" role="status" aria-label={`Profile ${value}% complete`}>
+    <div className="relative w-14 h-14" role="status" aria-label={known ? `Profile ${value}% complete` : 'Profile completeness unavailable'}>
       <div className="w-full h-full rounded-full"
-        style={{ background: `conic-gradient(var(--primary) ${value * 3.6}deg, var(--border-subtle) 0deg)` }} />
+        style={{ background: `conic-gradient(var(--primary) ${(known ? value : 0) * 3.6}deg, var(--border-subtle) 0deg)` }} />
       <div className="absolute inset-[3px] rounded-full bg-elevated flex items-center justify-center">
-        <span className="text-xs font-bold text-ink">{value}%</span>
+        <span className="text-xs font-bold text-ink">{known ? `${value}%` : '—'}</span>
       </div>
     </div>
   );
@@ -1640,7 +1644,7 @@ function ProfileLiveHome({ data, profile, recovery, completeness, onEdit, onView
           </div>
           {missing.length > 0 && (
             <div className="mt-5 rounded-xl border border-line/20 bg-elevated px-4 py-3">
-              <p className="text-sm text-ink"><strong>{completeness}% complete.</strong> <span className="text-muted">Still to add:</span></p>
+              <p className="text-sm text-ink"><strong>{typeof completeness === 'number' ? `${completeness}% complete.` : 'Still to add:'}</strong> {typeof completeness === 'number' && <span className="text-muted">Still to add:</span>}</p>
               <div className="flex flex-wrap gap-2 mt-2">
                 {missing.map(i => (
                   <span key={i.key} className="text-xs font-semibold px-2.5 py-1 rounded-full bg-primary/10 text-primary">{i.label}</span>

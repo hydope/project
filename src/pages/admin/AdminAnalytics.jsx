@@ -554,7 +554,7 @@ export default function AdminAnalytics() {
                     Photo verified: {(quality.photoVerified ?? 0).toLocaleString()}
                   </span>
                   <span className="text-xs px-2.5 py-1 rounded-full bg-hover text-ink font-semibold">
-                    Any verified badge: {(quality.anyVerified ?? 0).toLocaleString()}
+                    Any ID/photo verified badge: {(quality.anyVerified ?? 0).toLocaleString()}
                   </span>
                 </div>
               </div>

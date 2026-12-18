@@ -6,7 +6,6 @@ import { useDisplaySettings } from '../lib/displaySettings';
 import { api } from '../lib/api/client';
 import { http } from '../lib/api/transport';
 import { useAuthedImage } from '../lib/api/useAuthedImage';
-import { computeProfileCompleteness } from '../lib/onboardingData';
 import { getMyProfile } from '../lib/storage';
 import { computeCompatibility } from '../lib/compatibility';
 import { formatCity, formatCountry } from '../lib/format';
@@ -245,33 +244,14 @@ export default function Dashboard() {
   }, [profiles, user, serverProfile]);
 
   const topMatch = rankedMatches[0];
-  // Completeness: server profile (DB truth) first, then the local published
-  // copy, then null (honest "—", never a fabricated number). The local copy
-  // used to be wiped on logout, which is how 100% silently became 75%.
-  const savedProfile = typeof getMyProfile === 'function' ? getMyProfile() : null;
   // Completeness: ONE number on this page — the server's activation
   // percent (email 20 / location 20 / bio 20 / photo 10 / depth 15 /
-  // preferences 15, 2026-11-10), the same value the banner shows. The old
-  // client field-count (filled/26 fields) measured profile richness, a
-  // different thing, and the two disagreed on one page (banner 40% vs card
-  // 12% for the same profile). The client count survives only as the
-  // fallback when the server value is unavailable, and null stays an
-  // honest "—".
+  // preferences 15), the same value the banner shows.
   const serverPercent = typeof recoveryStatus?.percent === 'number' ? recoveryStatus.percent : null;
-  const completeness = serverPercent ?? (() => {
-    if (serverProfile) {
-      const mapped = {
-        ...serverProfile,
-        height: serverProfile.height || serverProfile.heightCm,
-        photoAccess: serverProfile.photoAccess || serverProfile.photosVisibility,
-        profileVisibility: serverProfile.profileVisibility || serverProfile.visibility,
-        lookingFor: serverProfile.lookingFor || serverProfile.expectations,
-      };
-      return computeProfileCompleteness(mapped);
-    }
-    if (savedProfile) return computeProfileCompleteness(savedProfile);
-    return null;
-  })();
+  // Phase 1.4: the server percent is the ONLY completeness number. The
+  // client fallback formula is deleted as a display source — when the
+  // endpoint fails, completeness stays null and the card shows "—".
+  const completeness = serverPercent;
   // Real counts from the API — never fabricated figures.
   const unreadCount = conversations.reduce((n, c) => n + (c.unread_count || 0), 0);
   const activeConvos = conversations.length;

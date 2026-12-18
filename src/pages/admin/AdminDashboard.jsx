@@ -175,9 +175,25 @@ function HealthBanner({ health }) {
               <dd className="font-bold text-ink">{health.incompleteProfiles}</dd>
             </div>
             <div className="flex gap-1.5">
-              <dt>Verified</dt>
+              <dt>ID/photo verified</dt>
               <dd className="font-bold text-ink">{health.verified}</dd>
             </div>
+            {health.verification && (
+              <>
+                <div className="flex gap-1.5">
+                  <dt>Email-verified</dt>
+                  <dd className="font-bold text-ink">{health.verification.emailVerified}</dd>
+                </div>
+                <div className="flex gap-1.5">
+                  <dt>Photo-verified</dt>
+                  <dd className="font-bold text-ink">{health.verification.photoVerified}</dd>
+                </div>
+                <div className="flex gap-1.5">
+                  <dt>ID-verified</dt>
+                  <dd className="font-bold text-ink">{health.verification.idVerified}</dd>
+                </div>
+              </>
+            )}
           </dl>
         </div>
       </div>
@@ -290,6 +306,22 @@ export default function AdminDashboard() {
             <StatCard key={stat.key} stat={stat} value={stats?.[stat.key] ?? 0} index={i} pending={pending || !stats} />
           ))}
         </div>
+
+        {/* Phase 1.1 reconciliation: real + seeded + test + admin must
+            equal total users. If this line ever stops balancing, a count
+            definition has drifted again — that is the point of showing it. */}
+        {stats?.reconciliation && (
+          <p className={`mb-6 text-xs ${stats.reconciliation.balanced ? 'text-muted' : 'text-danger font-semibold'}`} role="status">
+            Member counts reconcile: {stats.reconciliation.real} real + {stats.reconciliation.seeded} seeded
+            + {stats.reconciliation.test} test + {stats.reconciliation.admin} admin
+            = {stats.reconciliation.total} total users
+            {stats.reconciliation.balanced ? '' : ' — DOES NOT BALANCE, a definition has drifted'}
+            {stats.verification && (
+              <> · Verified (of real members): {stats.verification.emailVerified} email-verified
+              · {stats.verification.photoVerified} photo-verified · {stats.verification.idVerified} ID-verified</>
+            )}
+          </p>
+        )}
 
         {/* Main grid: Activity chart + Activity feed */}
         <div className="grid lg:grid-cols-[1fr_340px] gap-6">

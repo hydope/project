@@ -38,6 +38,8 @@ function ago(iso) {
 export default function AdminVerifications() {
   const [items, setItems] = useState([]);
   const [counts, setCounts] = useState({ pending: 0, approved: 0, rejected: 0 });
+  // Phase 1.2: named member-level sub-counts from the ONE server function.
+  const [verification, setVerification] = useState(null);
   const [purge, setPurge] = useState(null);
   const [purging, setPurging] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -57,6 +59,7 @@ export default function AdminVerifications() {
       setItems(data.rows || []);
       setCounts(data.counts || { pending: 0, approved: 0, rejected: 0 });
       setPurge(data.purge || null);
+      setVerification(data.verification || null);
     } catch (e) {
       addToast(e.message || 'Could not load verifications.', 'error');
     } finally {
@@ -145,6 +148,13 @@ return (
             </button>
           ))}
         </div>
+
+        {verification && (
+          <p className="text-xs text-muted mb-5" role="status">
+            Members verified (real members, one source): {verification.emailVerified} email-verified
+            · {verification.photoVerified} photo-verified · {verification.idVerified} ID-verified
+          </p>
+        )}
 
         {/* Pending-upload purge: unreviewed ID/selfie files expire
             after the TTL; reviewed files already died at review. */}

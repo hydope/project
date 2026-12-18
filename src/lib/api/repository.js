@@ -44,6 +44,8 @@ export const profilesRepo = {
       return http.get(`/api/profiles${qs ? `?${qs}` : ''}`);
     }
     let list = allProfiles();
+    // Phase 1.5: public rails exclude test/seeded in local mode too.
+    if (filters.publicRail) list = list.filter((p) => !p.isSeeded && !p.isTest && !p.is_seeded && !p.is_test);
     if (filters.minAge) list = list.filter((p) => p.age >= +filters.minAge);
     if (filters.maxAge) list = list.filter((p) => p.age <= +filters.maxAge);
     if (filters.verifiedOnly) list = list.filter((p) => (p.verified_kind ? p.verified_kind !== 'none' : p.is_verified));

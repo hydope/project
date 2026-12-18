@@ -11,7 +11,9 @@ import { Sparkles, RefreshCw, Calendar, Send, Trash2, FileText, Eye, Image as Im
  * Generated content is a draft, never a publish. An AI-drafted article about
  * marriage guidance goes live to real readers, so a human reads it, edits it and
  * decides when. The generator saves nothing on its own: it returns a draft into
- * the editor, and only an explicit save writes a row.
+ * the editor, and only an explicit save writes a row. A post the admin then
+ * SCHEDULES publishes automatically at its slot (the publish-due cron) — the
+ * header copy says exactly that, never "nothing goes live without you".
  */
 
 const STATUS_TONE = {
@@ -21,6 +23,10 @@ const STATUS_TONE = {
 };
 export default function AdminContent() {
   const [posts, setPosts] = useState([]);
+  // Phase 1.3: tab counts come from the server's ONE blogCounts() query
+  // (payload.counts), never from counting this page of rows.
+  const [blogCounts, setBlogCounts] = useState(null);
+  const [dupTitles, setDupTitles] = useState([]);
   const [available, setAvailable] = useState(true);
   const [aiReady, setAiReady] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -49,10 +55,16 @@ export default function AdminContent() {
     try {
       const [list, status, sugg] = await Promise.all([
         http.get('/api/ai/posts'),
-        http.get('/api/ai/status').catch(() => ({ available: false })),
+        // Phase 1.3: ONE key-presence check — the same admin ai-settings
+        // endpoint (and the same server aiApiKey()) the settings banner
+        // above reads, so the banner and "Write with AI" can never
+        // disagree about whether a key exists.
+        http.get('/api/admin/ai-settings').catch(() => ({ available: false })),
         http.get('/api/ai/blog-topics').catch(() => ({ topics: [] })),
       ]);
       setPosts(list.rows || []);
+      setBlogCounts(list.counts || null);
+      setDupTitles(list.duplicateScheduledTitles || []);
       setAvailable(list.available !== false);
       setTopics(sugg.topics || []);
       // `available` means a credential is CONFIGURED, not that the model
@@ -240,7 +252,7 @@ export default function AdminContent() {
           <div>
             <h1 className="text-2xl font-bold text-ink">Content</h1>
             <p className="text-sm text-muted mt-1">
-              Draft, schedule and publish articles. Nothing goes live without you.
+              Draft, schedule and publish articles. Drafts never publish on their own — but scheduled posts go live automatically at their slot.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -421,14 +433,22 @@ export default function AdminContent() {
           </section>
         )}
 
+        {dupTitles.length > 0 && (
+          <div className="mb-4 rounded-xl border border-warning/40 bg-warning/5 p-3 text-sm text-ink" role="alert">
+            <strong>Duplicate scheduled titles:</strong>{' '}
+            {dupTitles.map((d) => `“${d.title}” ×${d.count}`).join('; ')}.
+            The queue guard now blocks new duplicates — retitle or unschedule one of each pair to clear this.
+          </div>
+        )}
+
         <section>
           <div className="flex items-center justify-between mb-3">
             <h2 className="text-base font-bold text-ink">Posts</h2>
             <div className="flex rounded-lg border border-line/30 overflow-hidden text-xs font-semibold">
               {[
-                { id: 'scheduled', label: `Scheduled (${posts.filter(p => p.status === 'scheduled').length})` },
-                { id: 'published', label: `Published (${posts.filter(p => p.status === 'published').length})` },
-                { id: 'draft', label: `Drafts (${posts.filter(p => p.status === 'draft').length})` },
+                { id: 'scheduled', label: `Scheduled (${blogCounts ? blogCounts.scheduled : posts.filter(p => p.status === 'scheduled').length})` },
+                { id: 'published', label: `Published (${blogCounts ? blogCounts.published : posts.filter(p => p.status === 'published').length})` },
+                { id: 'draft', label: `Drafts (${blogCounts ? blogCounts.drafts : posts.filter(p => p.status === 'draft').length})` },
               ].map((t) => (
                 <button key={t.id} onClick={() => setPostTab(t.id)}
                   className={`px-3 py-1.5 ${postTab === t.id ? 'bg-primary text-white' : 'text-muted hover:text-ink'}`}>

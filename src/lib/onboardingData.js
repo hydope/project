@@ -287,22 +287,13 @@ export const HEIGHT_OPTIONS = [
   "6'2\" (188cm)", "6'4\" (193cm)"
 ];
 
-// ── Profile completeness scoring (used by wizard, dashboard, and badges) ────
-const SCORED_FIELDS = [
-  'displayName', 'gender', 'seekingGender', 'age', 'city', 'country', 'height',
-  'sect', 'religiosity', 'prayer', 'marja', 'diet',
-  'syedStatus', 'ethnicity', 'languages', 'citizenships',
-  'educationLevel', 'profession',
-  'timeline', 'relocation', 'familyInvolvement',
-  'photoAccess', 'profileVisibility', 'managementMode',
-  'bio', 'lookingFor',
-  // Profile depth (2026-11-10): the new detail fields and partner
-  // preferences count toward completeness alongside the old ones.
-  'educationField', 'educationInstitution', 'employer', 'residencyStatus',
-  'build', 'hobbies', 'convertStatus',
-  'prefAgeMin', 'prefAgeMax', 'prefHeightMinCm', 'prefHeightMaxCm',
-  'prefEducation', 'prefLocation', 'prefMustHaves',
-];
+// ── Profile completeness scoring ── REMOVED (Phase 1.4, 2026-12-17) ─────
+// The client-side completeness formula (computeProfileCompleteness) is
+// deleted: the server percent from GET /api/users/me/completeness is the
+// only completeness number any surface may display. Two formulas once
+// scored the same profile differently on the wizard and the dashboard in
+// the same minute; a locally computed rival number must never come back.
+// The server formula is published in Admin → Settings → Matching.
 
 // Display labels for stored enum slugs (2026-12-14 P1): cards, curated
 // feed and the profile glance rendered raw values ("very-practicing",
@@ -334,14 +325,6 @@ export function enumLabel(value) {
     return words.charAt(0).toUpperCase() + words.slice(1);
   }
   return s;
-}
-
-export function computeProfileCompleteness(data = {}) {
-  const filled = SCORED_FIELDS.filter(f => {
-    const v = data[f];
-    return Array.isArray(v) ? v.length > 0 : Boolean(v);
-  }).length;
-  return Math.round((filled / SCORED_FIELDS.length) * 100);
 }
 
 // Wizard step registry (single source of truth for progress UI + validation)
