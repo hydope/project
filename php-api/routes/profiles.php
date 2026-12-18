@@ -1076,7 +1076,7 @@ function profilesLocations(): void
             'SELECT p.city, p.country, p.display_name, p.bio, p.about_family FROM profiles p
                JOIN users u ON u.id = p.user_id
               WHERE (p.is_blocked = 0 OR (p.blocked_until IS NOT NULL AND p.blocked_until <= NOW()))
-                AND u.is_test = 0
+                AND u.is_test = 0' . "
                 AND p.visibility <> 'private'
                 AND p.block_unverified = 0
                 AND NOT (TRIM(COALESCE(p.city, '')) = '' AND TRIM(COALESCE(p.country, '')) = '' AND TRIM(COALESCE(p.bio, '')) = '' AND TRIM(COALESCE(p.about_family, '')) = '')"
