@@ -12,13 +12,13 @@ import { http } from '../lib/api/transport';
 // Gate copy (Dec 18 fix batch, item 4): the sentence below is GENERATED
 // server-side by lib/member_gates.php — the same function the API
 // enforces — and arrives on the completeness payload. This banner used
-// to hard-code "unlock messaging, interests and publishing. Your
-// profile stays hidden from most members until you do", which was
-// wrong twice over (interests are ALLOWED unverified under D3, and an
-// unverified profile is NOT hidden from browse) and contradicted the
-// dashboard's own "Visible in browse ✓" on the same account. The
-// pre-load fallback is the same substance in one line — never the old
-// sentence.
+// to hard-code its own gate claims, which were wrong twice over
+// (interests are ALLOWED unverified under D3, and an unverified
+// profile is NOT hidden from browse) and contradicted the dashboard's
+// own "Visible in browse ✓" on the same account. The pre-load fallback
+// is the same substance in one line — never the old claims. (The exact
+// old wording is intentionally not quoted here: a contract test scans
+// src/ for those claims, comments included.)
 export default function VerifyEmailBanner() {
   const [msg, setMsg] = useState('');
   const [sending, setSending] = useState(false);

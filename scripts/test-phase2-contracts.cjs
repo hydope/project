@@ -88,5 +88,69 @@ check('wizard banner renders gates.copy.banner', onboard.includes('gates.copy.ba
 check('dashboard banner renders gates.copy.banner', dashboard.includes('gates') && dashboard.includes('copy'));
 check('verify-pending renders gates copy', verifyPending.includes('gates'));
 
+// ── 5. Dec 18 fix batch regressions ──────────────────────────────────
+// Item 4: the global verify banner must render gates copy too, and the
+// two false claims it used to hard-code (interests locked; profile
+// hidden until verified) must exist NOWHERE in src/.
+const verifyBanner = read('src/components/VerifyEmailBanner.jsx');
+check('item 4: global verify banner renders gates.copy.banner',
+  verifyBanner.includes('gates.copy.banner') || verifyBanner.includes('gates?.copy?.banner'));
+const falseClaims = [];
+for (const file of listSrc(path.join(root, 'src'))) {
+  const text = fs.readFileSync(file, 'utf8');
+  if (text.includes('stays hidden from most members') || text.includes('unlock messaging, interests')) {
+    falseClaims.push(path.relative(root, file));
+  }
+}
+check('item 4/3: no src file claims interests are locked or profiles hidden until verified', falseClaims.length === 0);
+for (const f of falseClaims) console.log('   offender: ' + f);
+
+// Item 1: the wizard writes through continuously (not only on Continue).
+check('item 1: wizard has the sanitized write-through builder', onboard.includes('buildWriteThroughPayload'));
+check('item 1: write-through holds expectations back while publish is blocked',
+  onboard.includes("if (publishBlocked) delete clean.expectations"));
+
+// Item 7: the chooser answer is recorded in the draft and honoured on
+// restore; restore picks the freshest draft by furthestStep.
+check('item 7: draft payload records roleChosen', onboard.includes('roleChosen };') || onboard.includes('roleChosen }'));
+check('item 7: restore honours a recorded role choice', onboard.includes('draft.roleChosen'));
+check('item 7: restore compares furthestStep across stores', onboard.includes('lF > sF'));
+
+// Item 6b: the owner profile payload derives age from the stored DOB.
+check('item 6b: profileMe derives age from date_of_birth', profilesPhp.includes('account_dob'));
+
+// Item 8: no file input anywhere in src/ may be display:none — iOS
+// ignores programmatic clicks on those, which is what made every
+// upload button silently dead on phones.
+const deadInputs = [];
+for (const file of listSrc(path.join(root, 'src'))) {
+  const text = fs.readFileSync(file, 'utf8');
+  for (const m of text.matchAll(/<input[^>]*type="file"[^>]*>/gs)) {
+    if (/className="[^"]*\bhidden\b/.test(m[0]) || /display:\s*none/.test(m[0])) {
+      deadInputs.push(path.relative(root, file));
+    }
+  }
+}
+check('item 8: no display:none file inputs in src/', deadInputs.length === 0);
+for (const f of deadInputs) console.log('   offender: ' + f);
+const globalsCss = read('src/styles/globals.css');
+check('item 8: .sr-file-input exists and is not display:none',
+  globalsCss.includes('.sr-file-input') && !/\.sr-file-input\s*\{[^}]*display:\s*none/.test(globalsCss));
+
+// Item 12: QA persona stems are matched at register time.
+const shellPatterns = read('php-api/lib/test_shell_patterns.php');
+check('item 12: qaTestAccountMatches covers qareplay/qacritic stems',
+  shellPatterns.includes("'qareplay'") && shellPatterns.includes("'qacritic'"));
+
+// Item 15 pin: the lazy route factories destructure NAMED exports —
+// the exports they name must exist, so a rename can never again ship
+// as an undefined module member at runtime.
+const routes = read('src/routes.jsx');
+const profilesPage = read('src/pages/Profiles.jsx');
+check('item 15: routes map Profiles -> m.BrowseProfiles and the export exists',
+  routes.includes('default: m.BrowseProfiles') && /export function BrowseProfiles/.test(profilesPage));
+check('item 15: routes map Favourites -> m.Favourites and the export exists',
+  routes.includes('default: m.Favourites') && /export function Favourites/.test(profilesPage));
+
 console.log(failures === 0 ? 'ALL PASS' : `${failures} FAILURE(S)`);
 process.exit(failures === 0 ? 0 : 1);

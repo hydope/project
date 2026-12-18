@@ -641,7 +641,7 @@ export default function AdminMembers() {
                         <Upload className="w-3.5 h-3.5" />
                         {uploadBusy ? 'Uploading…' : 'Upload new photo'}
                         <input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp"
-                          className="hidden" disabled={uploadBusy}
+                          className="sr-file-input" disabled={uploadBusy}
                           onChange={(e) => uploadPhoto(e.target.files?.[0])} />
                       </label>
                       <p className="text-[11px] mt-1.5" style={{ color: '#8b949e' }}>
