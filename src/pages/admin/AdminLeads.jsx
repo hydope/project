@@ -25,6 +25,13 @@ function fmtDate(s) {
   return Number.isNaN(d.getTime()) ? String(s) : d.toLocaleDateString();
 }
 
+// "Last emailed" is a fact, not a placeholder: a lead that has never been
+// emailed says Never, in words.
+function fmtEmailed(s) {
+  if (!s) return 'Never';
+  return fmtDate(s);
+}
+
 function toCsv(rows) {
   const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
   const head = 'email,source,city,subscribed,captured,last_emailed';
@@ -46,6 +53,8 @@ export default function AdminLeads() {
   const [error, setError] = useState('');
   const [exporting, setExporting] = useState(false);
   const [confirmEmail, setConfirmEmail] = useState('');
+  const [digestBusy, setDigestBusy] = useState(false);
+  const [digestMsg, setDigestMsg] = useState('');
 
   const load = useCallback(async (query, offset) => {
     setLoading(true);
@@ -65,6 +74,30 @@ export default function AdminLeads() {
   }, []);
 
   useEffect(() => { load('', 0); }, [load]);
+
+  // Phase 6.3: run the guest-lead digest from here. The endpoint shares
+  // sendGuestLeadAlerts() with the Sunday cron — same honesty gate, so
+  // "nothing sent" answers say exactly why (no new profiles this week,
+  // or no lead matched them).
+  const sendDigest = async () => {
+    setDigestBusy(true);
+    setDigestMsg('');
+    try {
+      const res = await http.post('/api/admin/leads/digest', {});
+      if (res.reason === 'no_new_profiles') {
+        setDigestMsg('Nothing sent: no new real profiles joined in the last 7 days, and an empty alert is never sent.');
+      } else if (res.reason === 'no_matching_leads') {
+        setDigestMsg('Nothing sent: there are no subscribed leads to email.');
+      } else {
+        setDigestMsg(`Digest run complete: ${res.sent || 0} emailed, ${res.skipped || 0} skipped (no matching new profiles for their city), ${res.failed || 0} failed.`);
+      }
+      load(appliedQ, 0);
+    } catch (e) {
+      setDigestMsg(e?.message || 'The digest run failed.');
+    } finally {
+      setDigestBusy(false);
+    }
+  };
 
   const applySearch = () => {
     setAppliedQ(q.trim());
@@ -108,24 +141,37 @@ export default function AdminLeads() {
           <h1 className="text-xl font-bold">Guest Leads</h1>
         </div>
         <p className="text-sm text-muted mb-6">
-          Emails visitors left in the profile-alert boxes. The weekly digest already emails this list when
-          new profiles join — here you can finally see it, search it, export it and clean it.
+          Emails visitors left in the profile-alert boxes. The weekly digest emails this list when new
+          profiles join (Sundays, and only when there are new profiles to announce) — and “Send digest now”
+          below runs that same send on demand. Either way, a lead’s “Last emailed” stamp is written only
+          when its email actually goes out.
         </p>
 
-        <div className="flex gap-6 mb-6">
-          <div>
-            <p className="text-2xl font-bold text-ink">{total}</p>
-            <p className="text-xs text-muted">Total leads</p>
-          </div>
-          <div>
-            <p className="text-2xl font-bold text-ink">{active}</p>
-            <p className="text-xs text-muted">Still subscribed</p>
-          </div>
-          {appliedQ && (
-            <div>
-              <p className="text-2xl font-bold text-ink">{filtered}</p>
-              <p className="text-xs text-muted">Matching “{appliedQ}”</p>
-            </div>
+        {/* Phase 6.1: skeleton stats while the first load is in flight —
+            the counters used to render a literal 0 that read as data. */}
+        <div className="flex gap-6 mb-6" aria-busy={loading && rows.length === 0}>
+          {loading && rows.length === 0 ? (
+            <>
+              <div className="skeleton h-12 w-20 rounded" aria-hidden="true" />
+              <div className="skeleton h-12 w-20 rounded" aria-hidden="true" />
+            </>
+          ) : (
+            <>
+              <div>
+                <p className="text-2xl font-bold text-ink">{total}</p>
+                <p className="text-xs text-muted">Total leads</p>
+              </div>
+              <div>
+                <p className="text-2xl font-bold text-ink">{active}</p>
+                <p className="text-xs text-muted">Still subscribed</p>
+              </div>
+              {appliedQ && (
+                <div>
+                  <p className="text-2xl font-bold text-ink">{filtered}</p>
+                  <p className="text-xs text-muted">Matching “{appliedQ}”</p>
+                </div>
+              )}
+            </>
           )}
         </div>
 
@@ -159,7 +205,19 @@ export default function AdminLeads() {
             {exporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
             Export CSV
           </button>
+          <button
+            onClick={sendDigest}
+            disabled={digestBusy || active === 0}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-semibold bg-primary text-white disabled:opacity-40"
+          >
+            {digestBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <MailPlus className="w-4 h-4" />}
+            Send digest now
+          </button>
         </div>
+
+        {digestMsg && (
+          <p role="status" className="mb-4 rounded-lg px-3 py-2 text-sm bg-primary/10 text-ink">{digestMsg}</p>
+        )}
 
         {error && (
           <div className="mb-4 flex items-center gap-2 rounded-lg px-3 py-2 text-sm bg-danger/10 text-danger">
@@ -192,7 +250,7 @@ export default function AdminLeads() {
                       : <span className="text-success text-xs font-semibold">Subscribed</span>}
                   </td>
                   <td className="px-4 py-2.5 text-muted">{fmtDate(r.created_at)}</td>
-                  <td className="px-4 py-2.5 text-muted">{fmtDate(r.last_sent_at)}</td>
+                  <td className="px-4 py-2.5 text-muted">{fmtEmailed(r.last_sent_at)}</td>
                   <td className="px-4 py-2.5 text-right whitespace-nowrap">
                     {confirmEmail === r.email ? (
                       <>

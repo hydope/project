@@ -3,7 +3,7 @@ import { useEffect, useState, useCallback } from 'react';
 import { useToast } from '@lib/useToast';
 import { http, useRemote } from '@lib/api/transport';
 import {
-  RefreshCw, Search, ShieldAlert, Mail, Archive, Reply, AlertTriangle, CheckCheck,
+  RefreshCw, Search, ShieldAlert, Mail, Archive, Send, AlertTriangle, CheckCheck,
 } from 'lucide-react';
 
 /**
@@ -45,6 +45,9 @@ export default function AdminSupport() {
   const [reports, setReports] = useState([]);
   const [messages, setMessages] = useState([]);
   const [counts, setCounts] = useState({});
+  // Phase 6.1: tab counts render only after the first load lands — before
+  // that they showed "(0)" for every tab, a fake number dressed as data.
+  const [countsLoaded, setCountsLoaded] = useState(false);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState('open');
   const [tab, setTab] = useState('contact'); // contact | reports
@@ -86,6 +89,7 @@ export default function AdminSupport() {
       const data = await http.get(`/api/contact?${params}`);
       setMessages(data.messages || []);
       setCounts(data.counts || {});
+      setCountsLoaded(true);
     } catch (e) {
       setLoadError(e.message || 'Could not load messages.');
       addToast(e.message || 'Could not load messages.', 'error');
@@ -146,21 +150,45 @@ export default function AdminSupport() {
   };
 
   /**
-   * Reply opens the operator's mail client with the original quoted. There is no
-   * outbound transport for admin replies yet — and opening a mail client is not
-   * sending an email: the operator can cancel it, close it, or never press
-   * send. So this deliberately does NOT mark the message replied. Use the
-   * "Mark replied" button after the email is actually sent.
+   * In-admin reply composer (Phase 6.3). The old flow opened the
+   * operator's mail client and then trusted a manual "Mark replied" tap —
+   * a state that could be claimed without any reply existing. Now the
+   * composer posts to POST /api/contact/:id/reply: the server sends via
+   * mailSend() and only then marks the message Replied with the reply
+   * body, timestamp and this admin's identity. A failed send changes
+   * nothing and the error is shown here.
    */
-  const reply = (m) => {
-    const quoted = `\n\n---\nOn ${m.created_at}, ${m.name} <${m.email}> wrote:\n${m.message}`;
-    window.location.href = `mailto:${encodeURIComponent(m.email)}`
-      + `?subject=${encodeURIComponent(`Re: ${m.subject}`)}`
-      + `&body=${encodeURIComponent(quoted)}`;
-  };
+  const [replyDraft, setReplyDraft] = useState('');
+  const [replyBusy, setReplyBusy] = useState(false);
+  const [replyError, setReplyError] = useState('');
 
-  const markReplied = (m) => {
-    setMsgStatus(m.id, { status: 'replied' }, 'Marked as replied.');
+  // A draft written for one message must never follow the operator to
+  // the next — same discipline as the member message composer.
+  useEffect(() => { setReplyDraft(''); setReplyError(''); }, [openId]);
+
+  const sendReply = async () => {
+    if (!active || !replyDraft.trim() || replyBusy) return;
+    setReplyBusy(true);
+    setReplyError('');
+    try {
+      const res = await http.post(`/api/contact/${active.id}/reply`, { body: replyDraft.trim() });
+      const sentBody = replyDraft.trim();
+      setMessages((prev) => prev.map((x) => (x.id === active.id
+        ? { ...x, status: 'replied', reply_body: sentBody, replied_at: res.repliedAt, replied_by: res.repliedBy }
+        : x)));
+      setCounts((c) => ({
+        ...c,
+        replied: (c.replied || 0) + (active.status === 'replied' ? 0 : 1),
+        ...(active.status === 'new' ? { new: Math.max(0, (c.new || 0) - 1) } : {}),
+        ...(active.status === 'read' ? { read: Math.max(0, (c.read || 0) - 1) } : {}),
+      }));
+      setReplyDraft('');
+      addToast('Reply sent and recorded.', 'success');
+    } catch (e) {
+      setReplyError(e.message || 'The reply could not be sent.');
+    } finally {
+      setReplyBusy(false);
+    }
   };
 
   const copyEmail = async (m) => {
@@ -214,7 +242,7 @@ return (
           <button onClick={() => setTab('contact')}
             className={`px-4 py-2 rounded-lg text-sm font-semibold flex items-center gap-2 ${tab === 'contact' ? 'bg-primary text-white' : 'bg-elevated text-muted border border-line/20'}`}>
             <Mail className="w-4 h-4" /> Contact messages
-            {(counts.new || 0) > 0 && (
+            {countsLoaded && (counts.new || 0) > 0 && (
               <span className="bg-white/25 rounded-full px-2 py-0.5 text-xs">{counts.new}</span>
             )}
           </button>
@@ -278,7 +306,7 @@ return (
               {TABS.map((t) => (
                 <button key={t.key} onClick={() => setMsgFilter(t.key)}
                   className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${msgFilter === t.key ? 'bg-primary text-white' : 'text-muted hover:bg-hover'}`}>
-                  {t.label} ({t.key === '' ? (counts.all || 0) : (counts[t.key] || 0)})
+                  {t.label}{countsLoaded ? ` (${t.key === '' ? (counts.all || 0) : (counts[t.key] || 0)})` : ''}
                 </button>
               ))}
             </div>
@@ -293,8 +321,8 @@ return (
                   className="px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-line/30 text-muted">
                   {showSpam ? 'Not spam' : 'Mark spam'}
                 </button>
-                <button onClick={() => setConfirm({ ids: selected, body: { status: 'replied' }, label: 'mark as replied' })}
-                  className="px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-line/30 text-muted">Replied</button>
+                {/* No bulk "Replied" (Phase 6.3): that state is only ever
+                    set by sending a reply from the message pane. */}
                 <button onClick={() => setConfirm({ ids: selected, body: { status: 'archived' }, label: 'archive' })}
                   className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-line/30 text-muted">
                   <Archive className="w-3.5 h-3.5" /> Archive
@@ -369,15 +397,6 @@ return (
                         </p>
                       </div>
                       <div className="flex flex-wrap gap-1.5">
-                        <button onClick={() => reply(active)}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-primary text-white">
-                          <Reply className="w-3.5 h-3.5" /> Reply
-                        </button>
-                        <button onClick={() => markReplied(active)}
-                          title="Only tap this after you have actually sent the reply email"
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-line/30 text-muted">
-                          <CheckCheck className="w-3.5 h-3.5" /> Mark replied
-                        </button>
                         <button
                           onClick={() => setMsgStatus(active.id, { spam: !active.is_spam },
                             active.is_spam ? 'Moved out of spam.' : 'Marked as spam.')}
@@ -397,11 +416,47 @@ return (
                     <div className="rounded-lg bg-hover p-4 text-sm text-ink leading-relaxed whitespace-pre-wrap break-words">
                       {active.message}
                     </div>
-                    <p className="text-[11px] text-muted mt-3">
-                      Reply opens your mail client with this message quoted. It does not
-                      mark anything replied — tap “Mark replied” only after you have
-                      actually sent the email.
-                    </p>
+
+                    {/* The reply on record, when one was sent from here. */}
+                    {active.reply_body && (
+                      <div className="mt-4 rounded-lg border border-success/30 bg-success/5 p-4">
+                        <p className="text-[11px] font-semibold text-success mb-1.5">
+                          Reply sent{active.replied_by ? ` by ${active.replied_by}` : ''}
+                          {active.replied_at ? ` · ${ago(active.replied_at)}` : ''}
+                        </p>
+                        <p className="text-sm text-ink leading-relaxed whitespace-pre-wrap break-words">{active.reply_body}</p>
+                      </div>
+                    )}
+
+                    {/* Reply composer (Phase 6.3): sending is the only way
+                        a message becomes Replied — there is no manual
+                        mark-replied control any more. */}
+                    <div className="mt-4">
+                      <label htmlFor="support-reply" className="text-xs font-semibold text-ink block mb-1.5">
+                        Reply to {active.name}
+                      </label>
+                      <textarea
+                        id="support-reply"
+                        value={replyDraft}
+                        onChange={(e) => setReplyDraft(e.target.value)}
+                        rows={5}
+                        maxLength={5000}
+                        placeholder="Write the reply — it is emailed to the sender from Shia Rishta and recorded here."
+                        className="input w-full resize-y"
+                      />
+                      {replyError && (
+                        <p role="alert" className="text-xs text-danger mt-2">{replyError}</p>
+                      )}
+                      <div className="flex items-center gap-2 mt-2.5">
+                        <button onClick={sendReply} disabled={replyBusy || !replyDraft.trim()}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-primary text-white disabled:opacity-50">
+                          <Send className="w-3.5 h-3.5" /> {replyBusy ? 'Sending…' : 'Send reply'}
+                        </button>
+                        <p className="text-[11px] text-muted">
+                          Sending marks this message Replied with your name and the time — automatically.
+                        </p>
+                      </div>
+                    </div>
                   </>
                 )}
               </div>

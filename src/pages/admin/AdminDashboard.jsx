@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import Layout from '@/layouts/AdminLayout';
 import { http } from '@/lib/api/transport';
+import { parseServerTime } from '@/lib/format';
 
 // Every number below comes from /api/admin/overview and /api/admin/analytics.
 //
@@ -91,6 +92,10 @@ function StatCard({ stat, value, index, pending }) {
   const [display, setDisplay] = useState(0);
   const ref = useRef(null);
   useEffect(() => {
+    // Phase 6.1 skeleton discipline: while pending the card renders a
+    // skeleton block (below), never a number — the count-up only ever
+    // runs on a real loaded value, so "0" can no longer flash as data.
+    if (pending) return undefined;
     const observer = new IntersectionObserver(entries => {
       if (entries[0].isIntersecting) {
         const start = performance.now();
@@ -105,7 +110,7 @@ function StatCard({ stat, value, index, pending }) {
     }, { threshold: 0.3 });
     if (ref.current) observer.observe(ref.current);
     return () => observer.disconnect();
-  }, [value]);
+  }, [value, pending]);
   const Card = stat.link ? Link : 'div';
   const cardProps = stat.link ? { to: stat.link } : {};
   return (
@@ -119,9 +124,11 @@ function StatCard({ stat, value, index, pending }) {
           </span>
           {stat.link && <ArrowRight className="w-4 h-4 text-muted" />}
         </div>
-        <p className="text-2xl font-bold text-ink">
-          {pending ? <span className="text-muted/40">—</span> : display.toLocaleString()}
-        </p>
+        {pending ? (
+          <div className="skeleton h-8 w-16 rounded" aria-hidden="true" />
+        ) : (
+          <p className="text-2xl font-bold text-ink">{display.toLocaleString()}</p>
+        )}
         <p className="text-xs text-muted mt-0.5">{stat.label}</p>
       </Card>
     </motion.div>
@@ -210,6 +217,7 @@ export default function AdminDashboard() {
   const [pending, setPending] = useState(true);
   const [health, setHealth] = useState(null);
   const [activity, setActivity] = useState([]);
+  const [signups, setSignups] = useState([]);
 
   // Live aggregates. /overview gives the six KPIs, /analytics gives the real
   // day series. Both are already admin-guarded server-side.
@@ -218,15 +226,29 @@ export default function AdminDashboard() {
     setLoadError(null);
     try {
       const range = timeRange; // API supports 7d | 30d | 90d (2026-11-09)
-      const [overview, analytics, healthRes] = await Promise.all([
-        http.get('/api/admin/overview'),
+      // Phase 6.1: everything fires in ONE parallel batch — the audit feed
+      // used to wait for the whole first batch to settle before its own
+      // request even started, and the overview ignored the range, so the
+      // 7/30/90d buttons changed nothing but the chart. Overview now
+      // takes ?range= and returns rangeStats for the strip below.
+      const [overview, analytics, healthRes, auditRes, signupsRes] = await Promise.all([
+        http.get(`/api/admin/overview?range=${range}`),
         http.get(`/api/admin/analytics?range=${range}`),
         // Health is advisory: a failure here must not blank the whole dashboard,
         // so it resolves separately rather than joining the Promise.all above.
         http.get('/api/admin/health').catch(() => null),
+        http.get('/api/admin/audit?limit=10').catch(() => null),
+        http.get('/api/admin/recent-signups?limit=15').catch(() => null),
       ]);
       setHealth(healthRes);
       setStats(overview);
+      setSignups(Array.isArray(signupsRes?.rows) ? signupsRes.rows : []);
+      setActivity((Array.isArray(auditRes) ? auditRes : []).map((r) => ({
+        id: r.id,
+        type: activityType(r.action),
+        description: `${r.actor_email || 'system'} — ${activityLabel(r.action)}${r.target_type ? ` · ${activityLabel(r.target_type)}` : ''}`,
+        timestamp: r.created_at,
+      })));
       const members = analytics?.charts?.find((c) => c.key === 'memberGrowth');
       const messages = analytics?.charts?.find((c) => c.key === 'messageVolume');
       setDaily(
@@ -244,20 +266,6 @@ export default function AdminDashboard() {
       setDaily([]);
     } finally {
       setPending(false);
-    }
-    // Recent Activity reads the append-only audit trail (2026-11-09) — the
-    // same source the Audit Trail page shows. Advisory like health: a failure
-    // leaves the panel honestly empty instead of blanking the dashboard.
-    try {
-      const rows = await http.get('/api/admin/audit?limit=10');
-      setActivity((Array.isArray(rows) ? rows : []).map((r) => ({
-        id: r.id,
-        type: activityType(r.action),
-        description: `${r.actor_email || 'system'} — ${activityLabel(r.action)}${r.target_type ? ` · ${activityLabel(r.target_type)}` : ''}`,
-        timestamp: r.created_at,
-      })));
-    } catch {
-      setActivity([]);
     }
   }, [timeRange]);
 
@@ -305,6 +313,38 @@ export default function AdminDashboard() {
           {STAT_CONFIG.map((stat, i) => (
             <StatCard key={stat.key} stat={stat} value={stats?.[stat.key] ?? 0} index={i} pending={pending || !stats} />
           ))}
+        </div>
+
+        {/* Range strip (Phase 6.1): the 7/30/90d buttons re-query the
+            overview with ?range= and these three numbers are computed for
+            exactly that window server-side — the buttons change data,
+            not just the chart. Skeleton while pending, never a 0. */}
+        <div className="mb-8 rounded-2xl border border-line/20 bg-elevated p-5 shadow-sm">
+          <h2 className="text-sm font-bold text-ink mb-3">
+            Last {timeRange === '7d' ? '7' : timeRange === '90d' ? '90' : '30'} days
+          </h2>
+          {pending ? (
+            <div className="grid grid-cols-3 gap-4" aria-hidden="true">
+              {[0, 1, 2].map((i) => <div key={i} className="skeleton h-12 rounded" />)}
+            </div>
+          ) : !stats?.rangeStats ? (
+            <p className="text-xs text-muted">Range stats unavailable on this load — the headline cards above are unaffected.</p>
+          ) : (
+            <div className="grid grid-cols-3 gap-4">
+              <div>
+                <p className="text-xl font-bold text-ink">{stats.rangeStats.newMembers.toLocaleString()}</p>
+                <p className="text-[11px] text-muted">New real members</p>
+              </div>
+              <div>
+                <p className="text-xl font-bold text-ink">{stats.rangeStats.messages.toLocaleString()}</p>
+                <p className="text-[11px] text-muted">Messages between real members</p>
+              </div>
+              <div>
+                <p className="text-xl font-bold text-ink">{stats.rangeStats.interests.toLocaleString()}</p>
+                <p className="text-[11px] text-muted">Interests between real members</p>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Phase 1.1 reconciliation: real + seeded + test + admin must
@@ -356,8 +396,10 @@ export default function AdminDashboard() {
                     <p className="text-lg font-bold text-ink">{stats.avgCompleteness.pct}%</p>
                     <p className="text-[11px] text-muted">across {stats.avgCompleteness.n.toLocaleString()} real members, same weights as the member checklist</p>
                   </>
+                ) : pending ? (
+                  <div className="skeleton h-7 w-20 rounded" aria-hidden="true" />
                 ) : (
-                  <p className="text-lg font-bold text-muted/50">{pending ? '—' : 'No real members yet'}</p>
+                  <p className="text-lg font-bold text-muted/50">No real members yet</p>
                 )}
               </div>
               <div>
@@ -367,11 +409,46 @@ export default function AdminDashboard() {
                     <p className="text-lg font-bold text-ink">{stats.responseRate.pct}%</p>
                     <p className="text-[11px] text-muted">{stats.responseRate.responded.toLocaleString()} of {stats.responseRate.n.toLocaleString()} interests between real members were returned (seeded recipients excluded; declined interests are deleted, so this reads high)</p>
                   </>
+                ) : pending ? (
+                  <div className="skeleton h-7 w-20 rounded" aria-hidden="true" />
                 ) : (
-                  <p className="text-lg font-bold text-muted/50">{pending ? '—' : 'No interests yet'}</p>
+                  <p className="text-lg font-bold text-muted/50">No interests yet</p>
                 )}
               </div>
             </div>
+          </div>
+
+          {/* Recent Signups with anomaly flags (Phase 6.3): age outliers
+              and duplicate-name clusters are badged by the server instead
+              of sitting in the list looking like every other signup. */}
+          <div className="bg-elevated rounded-2xl border border-line/20 shadow-sm p-6">
+            <h2 className="text-base font-bold text-ink mb-4">Recent Signups</h2>
+            {pending && signups.length === 0 ? (
+              <div className="space-y-2" aria-hidden="true">
+                {[0, 1, 2].map((i) => <div key={i} className="skeleton h-10 rounded" />)}
+              </div>
+            ) : signups.length === 0 ? (
+              <p className="text-xs text-muted">No signups to show yet.</p>
+            ) : (
+              <ul className="space-y-2.5">
+                {signups.map((s) => (
+                  <li key={s.id} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                    <span className="font-semibold text-ink">{s.displayName || '(no name yet)'}</span>
+                    {s.age !== null && <span className="text-muted">· {s.age}</span>}
+                    <span className="text-muted">{getTimeAgo(s.createdAt)}</span>
+                    {!s.emailVerified && (
+                      <span className="px-1.5 py-0.5 rounded bg-hover text-muted font-semibold text-[10px]">Email unverified</span>
+                    )}
+                    {(s.flags || []).map((f) => (
+                      <span key={f.kind}
+                        className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-semibold text-[10px] ${f.kind.startsWith('age_') || f.kind === 'duplicate_name' ? 'bg-warning/15 text-warning' : 'bg-hover text-muted'}`}>
+                        <AlertTriangle className="w-3 h-3" aria-hidden="true" /> {f.label}
+                      </span>
+                    ))}
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
 
           {/* Activity Feed */}
@@ -412,7 +489,10 @@ export default function AdminDashboard() {
 }
 
 function getTimeAgo(timestamp) {
-  const seconds = Math.floor((Date.now() - new Date(timestamp).getTime()) / 1000);
+  // parseServerTime (lib/format) — audit rows carry raw MySQL datetimes,
+  // which Safari cannot parse and Chrome misreads as local time (S2-2).
+  const seconds = Math.floor((Date.now() - parseServerTime(timestamp)) / 1000);
+  if (Number.isNaN(seconds)) return '';
   if (seconds < 60) return 'Just now';
   const minutes = Math.floor(seconds / 60);
   if (minutes < 60) return `${minutes}m ago`;
