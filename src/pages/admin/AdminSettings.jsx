@@ -93,13 +93,14 @@ function NumberField({ label, value, onChange, min, max, hint }) {
   );
 }
 
-function ToggleField({ label, body, checked, onChange }) {
+function ToggleField({ label, body, checked, onChange, disabled = false }) {
   return (
-    <label className="flex gap-3 items-start cursor-pointer">
+    <label className={`flex gap-3 items-start ${disabled ? 'opacity-60' : 'cursor-pointer'}`}>
       <input
         type="checkbox"
         checked={checked}
         onChange={(e) => onChange(e.target.checked)}
+        disabled={disabled}
         className="mt-1 shrink-0"
       />
       <span>
@@ -131,6 +132,7 @@ export default function AdminSettings() {
         blogQueueTarget: String(res?.blogQueueTarget ?? 90),
         weeklyDigestEnabled: !!res?.weeklyDigestEnabled,
         communitySeederEnabled: !!res?.communitySeederEnabled,
+        communitySeederStopped: res?.communitySeederStopped === true,
         // !== false: a server that predates these fields must read as ON
         // (the surfaces' shipped default), never as silently off.
         heroSearchEnabled: res?.heroSearchEnabled !== false,
@@ -468,7 +470,7 @@ export default function AdminSettings() {
               icon={Zap}
               title="Automations"
               blurb="Background jobs that run on their own schedule. Switching one off takes effect on its next run."
-              onSave={() => saveCard('automations', ['weeklyDigestEnabled', 'communitySeederEnabled'])}
+              onSave={() => saveCard('automations', s.communitySeederStopped ? ['weeklyDigestEnabled'] : ['weeklyDigestEnabled', 'communitySeederEnabled'])}
               saving={cs('automations').saving}
               msg={cs('automations').msg}
             >
@@ -481,9 +483,12 @@ export default function AdminSettings() {
                 />
                 <ToggleField
                   label="Community seeder"
-                  body="Adds sample community posts daily so the rooms don't look empty."
-                  checked={s.communitySeederEnabled}
+                  body={s.communitySeederStopped
+                    ? 'Stopped in code on 17 Dec 2026 — it was posting as invented members, so the cron hard-refuses to run. This switch no longer controls it; restarting would need a deliberate code change.'
+                    : 'Adds sample community posts daily so the rooms don\'t look empty.'}
+                  checked={s.communitySeederStopped ? false : s.communitySeederEnabled}
                   onChange={(v) => set('communitySeederEnabled', v)}
+                  disabled={s.communitySeederStopped}
                 />
               </div>
             </Card>

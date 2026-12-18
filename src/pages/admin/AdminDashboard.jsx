@@ -174,9 +174,15 @@ function HealthBanner({ health }) {
               <dd className="font-bold text-ink">{health.realProfiles}</dd>
             </div>
             <div className="flex gap-1.5">
-              <dt>Shells hidden</dt>
+              <dt>Shell profiles hidden (flagged + pattern-matched)</dt>
               <dd className="font-bold text-ink">{health.testShellsHidden}</dd>
             </div>
+            {typeof health.testShellsPatternOnly === 'number' && health.testShellsPatternOnly > 0 && (
+              <div className="flex gap-1.5">
+                <dt>…of which pattern-matched but not yet flagged</dt>
+                <dd className="font-bold text-ink">{health.testShellsPatternOnly}</dd>
+              </div>
+            )}
             <div className="flex gap-1.5">
               <dt>Incomplete</dt>
               <dd className="font-bold text-ink">{health.incompleteProfiles}</dd>

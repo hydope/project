@@ -180,6 +180,15 @@ function siteSettingsPayload(): array
         'matchmakerRetentionDays' => siteSettingInt('matchmaker_retention_days', 60, 1, 365),
         'weeklyDigestEnabled' => siteSettingBool('weekly_digest_enabled', true),
         'communitySeederEnabled' => siteSettingBool('community_seeder_enabled', true),
+        // Code truth, not a stored setting (Dec 18 fix batch, item 14):
+        // the community seeder was STOPPED IN CODE on 2026-12-17
+        // (Phase 0.2 — seed-daily-community-cron.php hard-refuses before
+        // the setting is ever read) because it posted as invented
+        // members. The panel used to show its toggle checked and live,
+        // claiming a stopped producer was running. This constant tells
+        // the panel to render the switch disabled with the stop note;
+        // the stored setting is left untouched and controls nothing.
+        'communitySeederStopped' => true,
         // Conversion & growth surfaces (Syed's batch, 2026-11-29): every
         // new visitor-facing behaviour ships with its switch HERE, so it
         // can be changed from this panel instead of a code deploy.
@@ -1098,9 +1107,23 @@ function adminHealth(): void
     // profile matches the shell patterns. This endpoint used to count
     // pattern-shells over ALL profiles (50) while the public stats counted
     // them only over non-test owners (7); both now count the same set.
+    // Dec 18 fix batch (item 13): the count is ALSO split into its two
+    // components, because the dashboard reconciliation line counts flagged
+    // ACCOUNTS (users.is_test = 1) while this panel counts hidden PROFILES
+    // (flagged ∪ pattern-matched) — the two numbers disagreed (52 vs 57)
+    // and read as a contradiction. They are different sets by design; the
+    // message below now says so in plain words and names the gap, which is
+    // exactly the unflagged-QA backlog item 12 closes at the source.
     $shells = 0;
+    $shellsFlagged = 0;
+    $shellsPatternOnly = 0;
     foreach ($rows as $r) {
-        if (!empty($r['owner_test']) || isTestShellRow($r)) $shells++;
+        $flagged = !empty($r['owner_test']);
+        if ($flagged || isTestShellRow($r)) {
+            $shells++;
+            if ($flagged) $shellsFlagged++;
+            else $shellsPatternOnly++;
+        }
     }
 
     // A profile that is browsable but has nothing in it is the other half of
@@ -1124,9 +1147,11 @@ function adminHealth(): void
     if ($shells > 0) {
         $level = 'warn';
         $messages[] = sprintf(
-            '%d test-shell profile%s hidden from the public directory. They are excluded from browse and stats, but still occupy the database.',
+            '%d test-shell profile%s hidden from the public directory: %d on accounts flagged as test, %d matching QA name patterns whose accounts are not flagged yet. (The reconciliation line counts flagged accounts; this panel counts hidden profiles — the difference is the unflagged-pattern group.)',
             $shells,
-            $shells === 1 ? '' : 's'
+            $shells === 1 ? '' : 's',
+            $shellsFlagged,
+            $shellsPatternOnly
         );
     }
     if ($incomplete > 0) {
@@ -1149,6 +1174,11 @@ function adminHealth(): void
         'level' => $level,
         'realProfiles' => count($real),
         'testShellsHidden' => $shells,
+        // Item 13 breakdown: flagged-owner profiles vs pattern-only
+        // profiles, so the panel and the reconciliation line can be
+        // compared without guessing (see the counting note above).
+        'testShellsFlagged' => $shellsFlagged,
+        'testShellsPatternOnly' => $shellsPatternOnly,
         'incompleteProfiles' => $incomplete,
         'verified' => $verified,
         'verification' => $vc,

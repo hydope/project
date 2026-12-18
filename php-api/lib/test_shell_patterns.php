@@ -27,7 +27,7 @@ if (!function_exists('testShellPatterns')) {
     {
         return [
             'TEST PROFILE%', 'Desi Test%', 'Life Test%', 'Data-%',
-            'QA Test%', 'QATest%', 'qatest%', 'QA Tester%', 'QA Verify%',
+            'QA Test%', 'QA Replay%', 'QA Critic%', 'QATest%', 'qatest%', 'QA Tester%', 'QA Verify%',
             'E2E QA%', 'E2E Test%', 'e2e%',
             'Sec Test%', 'Probe L1-%',
             // The probe series appears under several shapes: "Probe L1-1" and
@@ -61,6 +61,17 @@ if (!function_exists('qaTestAccountMatches')) {
         $local = strstr($email, '@', true);
         $local = $local === false ? $email : $local;
         if (str_contains($local, 'qatest') && str_ends_with($email, '@example.com')) return true;
+        // QA persona stems at the START of the local part, on ANY domain
+        // (2026-12-18): the Dec 17/18 audit personas registered on the
+        // real domain — qacritic20261217@ and qareplay20261218@
+        // shiarishta.com — and matched NOTHING in this function (stem
+        // uncovered, domain not example.com), so they sat unflagged
+        // inside the real-member count. The stems are distinctive QA
+        // coinages; bare 'qa' is deliberately NOT a stem (real names
+        // like Qasim exist).
+        foreach (['qatest', 'qareplay', 'qacritic'] as $stem) {
+            if (str_starts_with($local, $stem)) return true;
+        }
         if (str_contains($local, 'qaverify')) return true;
         foreach (['syedmohammedali1512+e2e', 'syedmohammedali1512+critic'] as $prefix) {
             if (str_starts_with($email, $prefix)) return true;

@@ -1499,6 +1499,9 @@ function migrateAddTestFlag(): void
              SET u.is_test = 1
              WHERE u.is_test = 0 AND u.is_admin = 0 AND (
                  u.email LIKE '%qatest%@example.com'
+                 OR u.email LIKE 'qatest%@%'
+                 OR u.email LIKE 'qareplay%@%'
+                 OR u.email LIKE 'qacritic%@%'
                  OR u.email LIKE '%qaverify%@%'
                  OR u.email LIKE 'syedmohammedali1512+e2e%@gmail.com'
                  OR u.email LIKE 'syedmohammedali1512+critic%@gmail.com'
@@ -1507,6 +1510,8 @@ function migrateAddTestFlag(): void
                  OR u.email = 'syedmohammedali1512+retest1111a@gmail.com'
                  OR p.display_name LIKE 'TEST PROFILE%'
                  OR p.display_name LIKE 'QA Test%'
+                 OR p.display_name LIKE 'QA Replay%'
+                 OR p.display_name LIKE 'QA Critic%'
                  OR p.display_name LIKE 'QATest%'
                  OR p.display_name LIKE 'E2E QA%'
                  OR p.display_name LIKE 'E2E Test%'

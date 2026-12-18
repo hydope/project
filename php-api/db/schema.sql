@@ -4,6 +4,11 @@
 -- (case-canonical countries/hobbies, misspelled cities, income values
 -- re-bucketed onto the one non-overlapping band set per currency).
 -- The function is idempotent; no column or table changes in this bump.
+-- Marker bump 2026-12-18 (Dec 18 fix batch, item 12): digest change only —
+-- reopens the migration pass so the extended migrateAddTestFlag() backfill
+-- flags the qareplay*/qacritic* QA personas (and QA Replay/QA Critic name
+-- shells) that the register-path patterns previously missed. Idempotent;
+-- no column or table changes in this bump.
 -- Port of server/schema.sql: UUID -> CHAR(36) app-generated, CITEXT -> TEXT with
 -- lowercased values + unique index, TIMESTAMPTZ -> DATETIME (UTC session set by
 -- db.php), gen_random_uuid() -> uuid() in PHP.
