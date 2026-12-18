@@ -1059,12 +1059,13 @@ function profilesFilterOptions(): void
  *
  * Live per-city / per-country member counts for the /locations hub,
  * replacing the static src/data/locationSnapshot.json (dated 2026-10-05)
- * that the page used to render as if it were live. Counts use the ONE
- * canonical real-member predicate (Phase 1.1) over publicly visible
- * profiles only — the same roster discipline as profilesFilterOptions —
- * so a place with no live, visible members simply does not appear in
- * the payload and the hub does not render it. Guest-cached exactly like
- * filter-options (60s file cache, anonymous requests only).
+ * that the page used to render as if it were live. Counts run over the
+ * full public roster (every profile except test accounts and QA shells,
+ * publicly visible only) — the same roster the homepage counts
+ * (Syed's order, 2026-12-18) — so a place with no live, visible members
+ * simply does not appear in the payload and the hub does not render it.
+ * Guest-cached exactly like filter-options (60s file cache, anonymous
+ * requests only).
  */
 function profilesLocations(): void
 {
@@ -1075,7 +1076,7 @@ function profilesLocations(): void
             'SELECT p.city, p.country, p.display_name, p.bio, p.about_family FROM profiles p
                JOIN users u ON u.id = p.user_id
               WHERE (p.is_blocked = 0 OR (p.blocked_until IS NOT NULL AND p.blocked_until <= NOW()))
-                AND ' . realMemberPredicate() . "
+                AND u.is_test = 0
                 AND p.visibility <> 'private'
                 AND p.block_unverified = 0
                 AND NOT (TRIM(COALESCE(p.city, '')) = '' AND TRIM(COALESCE(p.country, '')) = '' AND TRIM(COALESCE(p.bio, '')) = '' AND TRIM(COALESCE(p.about_family, '')) = '')"
@@ -1213,14 +1214,11 @@ function profilesList(): void
     // QA/test accounts must never appear in the public directory, even when
     // they use a real-looking display name (the critic persona is "Zahra Fatima").
     $where[] = 'p.user_id NOT IN (SELECT id FROM users WHERE is_test = 1)';
-    // Phase 1.5: public rails (homepage Featured Profiles) pass
-    // ?publicRail=1 and get test AND seeded excluded at the QUERY level —
-    // not filtered at render — so a seeded/test profile can never appear
-    // on a public surface even by accident of client code.
-    if (($_GET['publicRail'] ?? '') === '1') {
-        $where[] = 'COALESCE(p.is_seeded, 0) = 0';
-        $where[] = "p.user_id NOT IN (SELECT id FROM users WHERE is_test = 1 OR email LIKE 'seeded-%')";
-    }
+    // Public rails (homepage Featured Profiles) pass ?publicRail=1; they
+    // ride the same roster as the directory — test accounts are already
+    // excluded above, and seeded profiles are full members of the public
+    // roster (Syed's order, 2026-12-18, reverting the Phase 1.5 rail
+    // exclusion). The parameter stays accepted for cache-key stability.
 
     $minAge = $_GET['minAge'] ?? null;
     $maxAge = $_GET['maxAge'] ?? null;

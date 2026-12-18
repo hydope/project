@@ -43,17 +43,16 @@ declare(strict_types=1);
  * prerendered document rather than an error. */
 function profilesSsrSection(): ?string
 {
-    // Roster for the anonymous viewer: not moderation-blocked, and the
-    // canonical real-member predicate (Phase 1.1) — the SSR heading count
-    // ("X members seeking nikah") must be the same real-member number the
-    // homepage stats and the admin panel report, not a browse-roster count
-    // that included seeded/test/admin accounts.
+    // Roster for the anonymous viewer: not moderation-blocked, no test
+    // accounts — the full public roster, matching the homepage stats
+    // (Syed's order, 2026-12-18: the public count is the browse roster;
+    // the real-member predicate governs admin surfaces only).
     // Viewer-specific conditions (blocks, mutes, unverified-viewer rules)
     // do not apply to a public, signed-out render.
     $stmt = db()->prepare(
         'SELECT p.* FROM profiles p LEFT JOIN users u ON u.id = p.user_id
           WHERE (p.is_blocked = 0 OR (p.blocked_until IS NOT NULL AND p.blocked_until <= NOW()))
-            AND ' . realMemberPredicate() . '
+            AND p.user_id NOT IN (SELECT id FROM users WHERE is_test = 1)
           ORDER BY ' . profileListingOrderBy()
     );
     $stmt->execute([]);

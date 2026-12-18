@@ -213,14 +213,18 @@ function profilesStats(): void
     // browse total or the homepage and the directory disagree again
     // (2026-11-09 P0 follow-up: stats said 187, browse said 185 — two
     // lingering is_test accounts with real-looking names).
-    // Phase 1.1: the canonical real-member predicate — seeded, test and
-    // admin accounts no longer count as public "members" (they never did
-    // in the admin panel; the homepage now agrees with it).
+    // Public roster (Syed's order, 2026-12-18 — REVERTS the Phase 1.1
+    // real-member predicate on this PUBLIC surface): the homepage count
+    // is the full member roster a visitor can browse — every profile
+    // except test accounts and QA pattern shells. Seeded and admin
+    // profiles count here, exactly as they did before Phase 1; the
+    // canonical real-member predicate still governs the ADMIN surfaces,
+    // where the panel keeps its own honest real-member numbers.
     $rows = db()->query(
-        'SELECT p.display_name, p.city, p.country, p.bio, p.about_family, p.visibility, p.block_unverified, p.is_blocked
-           FROM profiles p JOIN users u ON u.id = p.user_id
-          WHERE (p.is_blocked = 0 OR (p.blocked_until IS NOT NULL AND p.blocked_until <= NOW()))
-            AND ' . realMemberPredicate()
+        "SELECT display_name, city, country, bio, about_family, visibility, block_unverified, is_blocked
+           FROM profiles
+          WHERE (is_blocked = 0 OR (blocked_until IS NOT NULL AND blocked_until <= NOW()))
+            AND user_id NOT IN (SELECT id FROM users WHERE is_test = 1)"
     )->fetchAll();
     // Negate. array_filter KEEPS rows whose callback returns TRUE, and
     // isTestShellRow() returns true FOR THE SHELLS — so passing it straight
