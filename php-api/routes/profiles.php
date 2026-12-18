@@ -2513,7 +2513,9 @@ function profileUpdate(): void
     if ($finalMode === 'guardian' && $finalEmail !== '' && $finalEmail !== $prevEmail) {
         try {
             $token = randomBase64Url(24);
-            db()->prepare('INSERT INTO wali_links (token, user_id) VALUES (?, ?)')->execute([$token, (string)$user['uid']]);
+            // Phase 3.3: store only the SHA-256 hash (see routes/wali.php);
+            // the raw token leaves solely in the emailed URL below.
+            db()->prepare('INSERT INTO wali_links (token, user_id) VALUES (?, ?)')->execute([sha256Hex($token), (string)$user['uid']]);
             $waliUrl = publicBase() . '/wali/' . $token;
             $memberName = trim((string)($row['display_name'] ?? 'A member'));
             $guardianName = trim((string)($row['guardian_name'] ?? ''));

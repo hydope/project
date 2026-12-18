@@ -329,8 +329,17 @@ function matchmakerSubmit(): void
 
     $id = uuid();
     $consentToken = bin2hex(random_bytes(32));
-    db()->prepare('INSERT INTO matchmaker_profiles (id, submitted_by, payload, status, consent_token, consent_email) VALUES (?, ?, ?, ?, ?, ?)')
-        ->execute([$id, (string)$user['uid'], json_encode($payload, JSON_UNESCAPED_UNICODE), 'pending-consent', $consentToken, $subjectEmail]);
+    // Phase 3.3 (critic §1.5): store only the SHA-256 hash (the auth-token
+    // pattern) — a DB leak must not yield usable consent links. The raw
+    // token exists solely in the confirmation email below.
+    // consent_token_hashed=1 marks the row as hash-format (the raw token
+    // is itself 64-hex, so format alone cannot distinguish them).
+    // The consent_token_hashed column is added by migrateHashCapabilityTokens(),
+    // which migrateSchema() runs before routing on the first request after
+    // this deploy (index.php) — and this change ships with a schema.sql
+    // digest change, so the migration pass is guaranteed to run first.
+    db()->prepare('INSERT INTO matchmaker_profiles (id, submitted_by, payload, status, consent_token, consent_email, consent_token_hashed) VALUES (?, ?, ?, ?, ?, ?, 1)')
+        ->execute([$id, (string)$user['uid'], json_encode($payload, JSON_UNESCAPED_UNICODE), 'pending-consent', sha256Hex($consentToken), $subjectEmail]);
 
     // Email the subject a confirm link. No SMS route exists in the codebase,
     // so email is the only confirmation channel (reported as open).
@@ -358,8 +367,12 @@ function matchmakerSubmit(): void
 // confirming after the retention purge deleted the row, is a 404.
 function matchmakerConfirm(string $token): void
 {
-    $stmt = db()->prepare("SELECT id, payload FROM matchmaker_profiles WHERE consent_token = ? AND status = 'pending-consent' LIMIT 1");
-    $stmt->execute([$token]);
+    // Phase 3.3 dual-read: match the hash (post-migration rows) OR the
+    // raw token (rows written before the migration hashes them in place),
+    // so a consent link already sitting in a subject's inbox keeps
+    // working across the deploy.
+    $stmt = db()->prepare("SELECT id, payload FROM matchmaker_profiles WHERE (consent_token = ? OR consent_token = ?) AND status = 'pending-consent' LIMIT 1");
+    $stmt->execute([sha256Hex($token), $token]);
     $row = $stmt->fetch();
     if (!$row) {
         je('This confirmation link is invalid or already used.', 404);

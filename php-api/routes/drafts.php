@@ -11,6 +11,47 @@ declare(strict_types=1);
 const CLAIM_DAYS = 45;              // generous: people are busy
 const CLAIM_BONUS = 5;              // more slots earned by claimed drafts
 
+// ── Phase 3.2 / 3.3: short codes + hashed claim tokens ─────────────────────
+// Short codes are 10 characters from the Crockford base32 alphabet
+// (32 unambiguous symbols — no I, L, O, U): 32^10 ≈ 1.1e15 combinations,
+// vs the old 6 hex chars (~16.7M). Pre-Phase-3 codes were 6 hex chars;
+// they keep resolving (the lookup is by stored value, format-agnostic)
+// — links and codes already sent must not break.
+// Claim tokens are stored as SHA-256 hashes (the auth-token pattern,
+// lib/util.php issueVerificationToken): a DB leak yields no usable
+// claim links. Lookups try the hash first-class AND the raw value, so
+// rows written before the Phase 3.3 migration (raw tokens) keep working
+// until migrateHashCapabilityTokens() hashes them in place.
+const SHORT_CODE_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+
+function draftShortCodeGenerate(): string
+{
+    $code = '';
+    $max = strlen(SHORT_CODE_ALPHABET) - 1;
+    for ($i = 0; $i < 10; $i++) {
+        $code .= SHORT_CODE_ALPHABET[random_int(0, $max)];
+    }
+    return $code;
+}
+
+/** Is a stored claim_token already a SHA-256 hash (vs a legacy raw token
+ *  or a 'claimed-'/'dead-' marker)? Raw tokens are 43-char base64url, so
+ *  the formats can never collide. */
+function claimTokenIsHashed(?string $stored): bool
+{
+    return is_string($stored) && (bool)preg_match('/^[0-9a-f]{64}$/', $stored);
+}
+
+/** Find a draft by a PRESENTED claim token, whether the row stores the
+ *  token hashed (post-Phase-3.3) or raw (pre-migration rows). */
+function findDraftByClaimToken(string $token): ?array
+{
+    $stmt = db()->prepare('SELECT * FROM profile_drafts WHERE claim_token = ? OR claim_token = ? LIMIT 1');
+    $stmt->execute([sha256Hex($token), $token]);
+    $row = $stmt->fetch();
+    return $row ?: null;
+}
+
 function routeDrafts(string $method, array $segments): void
 {
     $action = $segments[0] ?? null;
@@ -121,7 +162,18 @@ function draftsCreate(): void
 
     $draftId = uuid();
     $claimToken = randomBase64Url(32);
-    $shortCode = strtoupper(substr(bin2hex(random_bytes(3)), 0, 6));
+    // 10-char Crockford code (Phase 3.2); retry on the (astronomically
+    // unlikely) unique-key collision instead of failing the create.
+    $shortCode = null;
+    for ($attempt = 0; $attempt < 6 && $shortCode === null; $attempt++) {
+        $candidate = draftShortCodeGenerate();
+        $chk = db()->prepare('SELECT 1 FROM profile_drafts WHERE short_code = ? LIMIT 1');
+        $chk->execute([$candidate]);
+        if (!$chk->fetch()) $shortCode = $candidate;
+    }
+    if ($shortCode === null) {
+        je('Could not create the introduction. Please try again.', 500);
+    }
     $expires = gmdate('Y-m-d H:i:s', time() + (CLAIM_DAYS * 86400));
     $contactPhone = trim((string)($payload['contactPhone'] ?? '')) ?: null;
 
@@ -132,7 +184,9 @@ function draftsCreate(): void
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, UTC_TIMESTAMP())'
     );
     $stmt->execute([
-        $draftId, $user['uid'], $role, $claimToken, $expires, $shortCode,
+        // Phase 3.3: only the token's SHA-256 is stored; the raw token
+        // exists solely in the share/WhatsApp URLs returned below.
+        $draftId, $user['uid'], $role, sha256Hex($claimToken), $expires, $shortCode,
         $gender, $relationship !== '' ? $relationship : null, $displayName, $age,
         trim((string)($payload['city'] ?? '')) ?: null,
         // Canonical country on save (E-01a): "usa"/"United States" → "USA".
@@ -185,6 +239,14 @@ function draftsMine(): void
         // Node masks the token for resolved drafts: key omitted entirely.
         if (($row['status'] ?? '') !== 'awaiting_claim') {
             unset($item['claim_token']);
+        } elseif (claimTokenIsHashed($row['claim_token'] ?? null)) {
+            // Phase 3.3: the raw token is unrecoverable from its hash —
+            // it was shown once, at creation. The creator can still reach
+            // her via the short code, or Email (which issues a FRESH
+            // link). Legacy rows still storing a raw token (pre-migration)
+            // keep the old behaviour until the migration hashes them.
+            unset($item['claim_token']);
+            $item['linkShownOnce'] = true;
         } else {
             $item['shareUrl'] = $base . '/claim/' . $row['claim_token'];
         }
@@ -208,7 +270,15 @@ function draftsSend(string $draftId): void
     $byStmt = db()->prepare('SELECT display_name FROM users WHERE id = ? LIMIT 1');
     $byStmt->execute([$user['uid']]);
     $by = $byStmt->fetch()['display_name'] ?? 'A verified matchmaker';
-    $link = publicBase() . '/claim/' . $draft['claim_token'];
+    // Phase 3.3: the stored value is a hash, so a resend ROTATES the
+    // token — a fresh raw token is generated, its hash stored, and the
+    // fresh link is what this email carries (the authResendVerification
+    // pattern: a resend supersedes the previous link). The short code in
+    // the email is unchanged and always works.
+    $claimToken = randomBase64Url(32);
+    db()->prepare('UPDATE profile_drafts SET claim_token = ? WHERE id = ?')
+        ->execute([sha256Hex($claimToken), $draft['id']]);
+    $link = publicBase() . '/claim/' . $claimToken;
 
     mailSend([
         'to' => $draft['contact_email'],
@@ -253,15 +323,39 @@ function draftsExtend(string $draftId): void
 // GET /api/drafts/by-short-code/:code — manual entry when the link is lost.
 function draftsByShortCode(string $code): void
 {
-    $stmt = db()->prepare("SELECT claim_token FROM profile_drafts
+    $code = strtoupper(trim($code));
+    // Phase 3.2 (critic §1.4): this public GET exchanges a short code for
+    // a full claim URL, and it used to be completely unrated while the
+    // code space was 24-bit. Now: per-IP and per-code attempt limits on
+    // EVERY call, a tighter failure-only limit, and failed attempts are
+    // logged. (rateCheck counts then 429s past the ceiling.)
+    rateCheck('draft-code:ip', cip(), 30, 900, 'Too many code attempts from your network. Try again in a few minutes.');
+    rateCheck('draft-code:code', $code, 10, 3600, 'Too many attempts for that code. Try again in an hour.');
+
+    $stmt = db()->prepare("SELECT id FROM profile_drafts
         WHERE short_code = ? AND status = 'awaiting_claim' AND claim_token_expires > UTC_TIMESTAMP() LIMIT 1");
-    $stmt->execute([strtoupper(trim($code))]);
+    $stmt->execute([$code]);
     $row = $stmt->fetch();
     if (!$row) {
+        // Failed attempts are logged (prefix only — the code is a
+        // credential) and burn the failure budget for this IP.
+        error_log('[drafts] short-code miss ip=' . cip() . ' code=' . substr($code, 0, 3) . '… len=' . strlen($code));
+        rateCheck('draft-code:fail', cip(), 20, 900, 'Too many incorrect codes. Try again in a few minutes.');
         je('That code is unknown, expired or already used.', 404);
     }
 
-    json(['ok' => true, 'claimUrl' => publicBase() . '/claim/' . $row['claim_token']]);
+    // Phase 3.3: the stored claim token is a hash and cannot be handed
+    // back — so a successful exchange ROTATES the token and returns the
+    // fresh claim URL (the documented semantic of this endpoint: "short
+    // code → fresh claim URL"). The code itself stays valid until the
+    // draft is claimed/declined/expired. Legacy 6-hex codes resolve
+    // through exactly the same path (lookup is by stored value).
+    $claimToken = randomBase64Url(32);
+    db()->prepare('UPDATE profile_drafts SET claim_token = ? WHERE id = ?')
+        ->execute([sha256Hex($claimToken), (string)$row['id']]);
+    logEvent((string)$row['id'], null, 'short_code_exchange', 'fresh claim link issued via short code');
+
+    json(['ok' => true, 'claimUrl' => publicBase() . '/claim/' . $claimToken]);
 }
 
 // GET /api/drafts/claim/:token — public review preview. The token is the only
@@ -269,11 +363,13 @@ function draftsByShortCode(string $code): void
 // never yield her email or phone.
 function draftsClaimPreview(string $token): void
 {
-    $stmt = db()->prepare('SELECT d.*, u.display_name AS creator_name
-        FROM profile_drafts d JOIN users u ON u.id = d.created_by
-        WHERE d.claim_token = ? LIMIT 1');
-    $stmt->execute([$token]);
-    $draft = $stmt->fetch();
+    // Phase 3.3: dual-read lookup (hash, or raw for pre-migration rows).
+    $draft = findDraftByClaimToken($token);
+    if ($draft) {
+        $cu = db()->prepare('SELECT display_name FROM users WHERE id = ? LIMIT 1');
+        $cu->execute([$draft['created_by']]);
+        $draft['creator_name'] = $cu->fetch()['display_name'] ?? null;
+    }
 
     if (!$draft) {
         je('This link is unknown. Ask for a fresh one or enter the short code.', 404);
@@ -313,9 +409,7 @@ function draftsClaimPreview(string $token): void
 // erase: every personal field is scrubbed and the token dies.
 function draftsClaimDecline(string $token): void
 {
-    $stmt = db()->prepare('SELECT * FROM profile_drafts WHERE claim_token = ? LIMIT 1');
-    $stmt->execute([$token]);
-    $draft = $stmt->fetch();
+    $draft = findDraftByClaimToken($token);
 
     if (!$draft || ($draft['status'] ?? '') !== 'awaiting_claim') {
         je('Unknown or already resolved.', 404);
@@ -337,9 +431,7 @@ function draftsClaimDecline(string $token): void
 function draftsClaim(string $token): void
 {
     $payload = requestJson();
-    $stmt = db()->prepare('SELECT * FROM profile_drafts WHERE claim_token = ? LIMIT 1');
-    $stmt->execute([$token]);
-    $draft = $stmt->fetch();
+    $draft = findDraftByClaimToken($token);
 
     if (!$draft || ($draft['status'] ?? '') !== 'awaiting_claim') {
         je('Unknown or already resolved.', 404);

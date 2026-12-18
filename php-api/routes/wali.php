@@ -20,6 +20,30 @@ function routeWali(string $method, array $segments): void
     json(['error' => 'Wali endpoint not found'], 404);
 }
 
+// ── Phase 3.3: wali tokens are stored as SHA-256 hashes ────────────────────
+// The raw token exists only in the URL handed to the member at creation
+// (the auth-token pattern). Lookups are dual-read — hash first-class, raw
+// accepted — so links issued before migrateHashCapabilityTokens() hashes
+// the stored values in place keep working across the deploy. Raw tokens
+// are 32-char base64url and hashes are 64-hex, so the formats can never
+// collide; claimTokenIsHashed-style sniffing is safe here (a local copy
+// of the check keeps this file self-contained).
+function waliTokenIsHashed(?string $stored): bool
+{
+    return is_string($stored) && (bool)preg_match('/^[0-9a-f]{64}$/', $stored);
+}
+
+/** Resolve a member-presented identifier (the raw token from a saved
+ *  URL, or the 12-char ref the link list returns) to the STORED token
+ *  value for one of the member's own links. */
+function waliResolveStoredToken(string $userId, string $presented): ?string
+{
+    $stmt = db()->prepare('SELECT token FROM wali_links WHERE user_id = ? AND (token = ? OR token = ? OR LEFT(token, 12) = ?) LIMIT 1');
+    $stmt->execute([$userId, sha256Hex($presented), $presented, $presented]);
+    $row = $stmt->fetch();
+    return $row ? (string)$row['token'] : null;
+}
+
 function createWaliLink(): void
 {
     $user = requireAuthUser();
@@ -34,7 +58,9 @@ function createWaliLink(): void
         je('Family viewing is turned off in your privacy settings.', 403);
     }
     $token = randomBase64Url(24);
-    db()->prepare('INSERT INTO wali_links (token, user_id, expires_at) VALUES (?, ?, DATE_ADD(UTC_TIMESTAMP(), INTERVAL 90 DAY))')->execute([$token, $user['uid']]);
+    // Phase 3.3: only the hash is stored; the raw token leaves in this
+    // response's URL and nowhere else.
+    db()->prepare('INSERT INTO wali_links (token, user_id, expires_at) VALUES (?, ?, DATE_ADD(UTC_TIMESTAMP(), INTERVAL 90 DAY))')->execute([sha256Hex($token), $user['uid']]);
 
     json(['ok' => true, 'url' => publicBase() . '/wali/' . $token], 201);
 }
@@ -54,9 +80,16 @@ function listWaliLinks(): void
         $revokedAt = $row['revoked_at'] ?? null;
         $restorable = $revoked && $revokedAt !== null
             && strtotime((string)$revokedAt) > time() - 24 * 3600;
+        // Phase 3.3: the list identifies a link by a non-secret REF (the
+        // first 12 chars of the stored value — the same ref shape the
+        // admin wali list uses), never by the token. The share URL is
+        // included only for legacy rows still storing a raw token
+        // (pre-migration); for hashed rows the raw token is
+        // unrecoverable — it was shown once, at creation.
+        $stored = (string)$row['token'];
         $links[] = [
-            'token' => $row['token'],
-            'url' => publicBase() . '/wali/' . $row['token'],
+            'ref' => substr($stored, 0, 12),
+            'url' => waliTokenIsHashed($stored) ? null : publicBase() . '/wali/' . $stored,
             'createdAt' => $row['created_at'],
             'revoked' => $revoked,
             'revokedAt' => $revokedAt,
@@ -70,14 +103,16 @@ function listWaliLinks(): void
 
 function publicWaliView(string $token): void
 {
+    // Phase 3.3 dual-read: the presented token matches its stored hash
+    // (post-migration) or the raw stored value (pre-migration rows).
     $stmt = db()->prepare(
         'SELECT u.id, p.display_name, p.age, p.city, p.country, p.sect, p.profession, p.bio, p.is_verified, p.verified_kind, p.allow_family_view, l.revoked, l.expires_at
            FROM wali_links l
            JOIN users u ON u.id = l.user_id
            LEFT JOIN profiles p ON p.user_id = u.id
-          WHERE l.token = ? LIMIT 1'
+          WHERE l.token = ? OR l.token = ? LIMIT 1'
     );
-    $stmt->execute([$token]);
+    $stmt->execute([sha256Hex($token), $token]);
     $row = $stmt->fetch();
 
     // A member who turned family viewing off revokes every wali link by
@@ -114,8 +149,15 @@ function publicWaliView(string $token): void
 function revokeWaliLink(string $token): void
 {
     $user = requireAuthUser();
+    // Phase 3.3: the path value may be the raw token (a saved URL) or the
+    // list's ref — resolve it to the stored value first, scoped to the
+    // member's own links either way.
+    $stored = waliResolveStoredToken((string)$user['uid'], $token);
+    if ($stored === null) {
+        je('Link not found.', 404);
+    }
     // revoked_at stamps the start of the 24h restore window (2026-11-10).
-    db()->prepare('UPDATE wali_links SET revoked = 1, revoked_at = UTC_TIMESTAMP() WHERE token = ? AND user_id = ?')->execute([$token, $user['uid']]);
+    db()->prepare('UPDATE wali_links SET revoked = 1, revoked_at = UTC_TIMESTAMP() WHERE token = ? AND user_id = ?')->execute([$stored, $user['uid']]);
     json(['ok' => true]);
 }
 
@@ -126,8 +168,14 @@ function revokeWaliLink(string $token): void
 function restoreWaliLink(string $token): void
 {
     $user = requireAuthUser();
+    // Phase 3.3: resolve raw-token-or-ref to the stored value (see
+    // revokeWaliLink).
+    $stored = waliResolveStoredToken((string)$user['uid'], $token);
+    if ($stored === null) {
+        je('Link not found.', 404);
+    }
     $stmt = db()->prepare('SELECT revoked, revoked_at FROM wali_links WHERE token = ? AND user_id = ? LIMIT 1');
-    $stmt->execute([$token, $user['uid']]);
+    $stmt->execute([$stored, $user['uid']]);
     $row = $stmt->fetch();
     if (!$row) {
         je('Link not found.', 404);
@@ -139,6 +187,6 @@ function restoreWaliLink(string $token): void
     if ($revokedAt === null || strtotime((string)$revokedAt) <= time() - 24 * 3600) {
         je('This link was revoked more than 24 hours ago and cannot be restored. Create a new link instead.', 410);
     }
-    db()->prepare('UPDATE wali_links SET revoked = 0, revoked_at = NULL WHERE token = ? AND user_id = ?')->execute([$token, $user['uid']]);
+    db()->prepare('UPDATE wali_links SET revoked = 0, revoked_at = NULL WHERE token = ? AND user_id = ?')->execute([$stored, $user['uid']]);
     json(['ok' => true]);
 }

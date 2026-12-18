@@ -75,8 +75,12 @@ export default function Drafts() {
   };
 
 
+  // Phase 3.3: claim tokens are hashed at rest server-side, so a draft's
+  // share link is only available when the API returns shareUrl (shown
+  // once, at creation). The WhatsApp text is built from that URL — never
+  // from a stored token.
   const whatsapp = (d) => `https://wa.me/?text=${encodeURIComponent(
-    `Assalamu Alaikum — I have set up a private profile for you on Shia Rishta (nikah-first matchmaking). Review it and make it yours here: ${window.location.origin}/claim/${d.claim_token}\n\nShort code if the link expires: ${d.short_code}`,
+    `Assalamu Alaikum — I have set up a private profile for you on Shia Rishta (nikah-first matchmaking). Review it and make it yours here: ${d.shareUrl}\n\nShort code if the link expires: ${d.short_code}`,
   )}`;
 
   const quota = caps?.quota || { open: 0, limit: 0, claimed: 0 };
@@ -269,7 +273,11 @@ function DraftsList({ drafts, copied, copy, whatsapp, act }) {
     <div className="settings-list">
       {drafts.map((d) => {
         const pill = statusPill(d.status);
-        const shareUrl = d.shareUrl || `${window.location.origin}/claim/${d.claim_token || ''}`;
+        // Phase 3.3: no shareUrl means the link was shown once at
+        // creation and cannot be re-displayed (only its hash is stored).
+        // The short code and the Email button (which sends a FRESH link)
+        // remain the ways to reach her.
+        const shareUrl = d.shareUrl || null;
         const live = d.status === 'awaiting_claim';
         return (
           <div key={d.id} className="toggle-row" style={{ alignItems: 'flex-start' }}>
@@ -286,19 +294,28 @@ function DraftsList({ drafts, copied, copy, whatsapp, act }) {
                 {d.declined_at ? ` · declined ${new Date(d.declined_at).toLocaleDateString()}` : ''}
                 {live ? ` · expires ${d.claim_token_expires ? new Date(d.claim_token_expires).toLocaleDateString() : '—'}` : ''}
               </small>
-              {live && (
+              {live && shareUrl && (
                 <code style={{ display: 'block', marginTop: 8, fontSize: '0.72rem', wordBreak: 'break-all', color: 'var(--color-ink-faint)' }}>{shareUrl}</code>
+              )}
+              {live && !shareUrl && (
+                <small style={{ display: 'block', marginTop: 8, color: 'var(--color-ink-faint)' }}>
+                  Her link was shown once when you created this draft (only a secure hash is kept). Lost it? She can enter the short code <strong>{d.short_code}</strong> on the claim page, or use Email below to send her a fresh link.
+                </small>
               )}
             </div>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
               {live && (
                 <>
-                  <button onClick={() => copy(shareUrl, d.short_code)} className="button px-3 py-1.5 text-xs font-semibold" style={{ background: 'var(--color-elevated)', border: '1px solid var(--color-border)' }}>
-                    {copied === d.short_code ? <Check className="w-3.5 h-3.5" style={{ display: 'inline' }} /> : <Copy className="w-3.5 h-3.5" style={{ display: 'inline' }} />} {copied === d.short_code ? 'Copied' : 'Copy link'}
-                  </button>
-                  <a href={whatsapp(d)} target="_blank" rel="noreferrer" className="button primary px-3 py-1.5 text-xs font-semibold" style={{ textDecoration: 'none' }}>
-                    <MessageCircle className="w-3.5 h-3.5" style={{ display: 'inline', verticalAlign: '-3px' }} /> WhatsApp
-                  </a>
+                  {shareUrl && (
+                    <button onClick={() => copy(shareUrl, d.short_code)} className="button px-3 py-1.5 text-xs font-semibold" style={{ background: 'var(--color-elevated)', border: '1px solid var(--color-border)' }}>
+                      {copied === d.short_code ? <Check className="w-3.5 h-3.5" style={{ display: 'inline' }} /> : <Copy className="w-3.5 h-3.5" style={{ display: 'inline' }} />} {copied === d.short_code ? 'Copied' : 'Copy link'}
+                    </button>
+                  )}
+                  {shareUrl && (
+                    <a href={whatsapp(d)} target="_blank" rel="noreferrer" className="button primary px-3 py-1.5 text-xs font-semibold" style={{ textDecoration: 'none' }}>
+                      <MessageCircle className="w-3.5 h-3.5" style={{ display: 'inline', verticalAlign: '-3px' }} /> WhatsApp
+                    </a>
+                  )}
                   <button onClick={() => act(() => introductions.sendInvite(d.id), `Invitation emailed to ${d.contact_email}.`)} className="button px-3 py-1.5 text-xs font-semibold" style={{ background: 'var(--color-elevated)', border: '1px solid var(--color-border)' }}>
                     <Send className="w-3.5 h-3.5" style={{ display: 'inline', verticalAlign: '-3px' }} /> Email
                   </button>

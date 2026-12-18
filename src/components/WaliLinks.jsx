@@ -11,9 +11,10 @@ export default function WaliLinks() {
   const [creating, setCreating] = useState(false);
   const [copied, setCopied] = useState('');
   const [error, setError] = useState('');
-  const [revoking, setRevoking] = useState(null); // token awaiting confirmation
+  const [revoking, setRevoking] = useState(null); // link ref awaiting confirmation
   const [revokeBusy, setRevokeBusy] = useState(false);
-  const [restoring, setRestoring] = useState(null); // token being restored
+  const [restoring, setRestoring] = useState(null); // link ref being restored
+  const [freshUrl, setFreshUrl] = useState(''); // a just-created link, shown ONCE (Phase 3.3: only its hash is stored)
 
   const load = async () => {
     setLoading(true);
@@ -34,7 +35,10 @@ export default function WaliLinks() {
     setCreating(true);
     setError('');
     try {
-      await http.post('/api/wali/link', {});
+      const res = await http.post('/api/wali/link', {});
+      // Phase 3.3: the raw link is returned ONLY here, at creation —
+      // the server stores a hash, so this URL cannot be shown again.
+      setFreshUrl(res?.url || '');
       await load();
     } catch (e) {
       setError(e.message || 'Could not create link.');
@@ -60,12 +64,13 @@ export default function WaliLinks() {
 
   // Restore a revoked link within 24h of revocation (2026-11-10,
   // external-audit fixes). After 24h the link is gone for good and the
-  // member generates a fresh one instead.
-  const restore = async (token) => {
-    setRestoring(token);
+  // member generates a fresh one instead. Identified by the link's ref
+  // (Phase 3.3) — the token itself is never listed.
+  const restore = async (ref) => {
+    setRestoring(ref);
     setError('');
     try {
-      await http.post(`/api/wali/link/${encodeURIComponent(token)}/restore`, {});
+      await http.post(`/api/wali/link/${encodeURIComponent(ref)}/restore`, {});
       await load();
     } catch (e) {
       setError(e.message || 'Could not restore link.');
@@ -98,6 +103,22 @@ export default function WaliLinks() {
 
       {error && <p className="text-sm text-danger mb-3">{error}</p>}
 
+      {freshUrl && (
+        <div className="p-3 rounded-lg border mb-4" style={{ borderColor: 'var(--color-primary)', background: 'var(--color-elevated)' }}>
+          <p className="text-xs font-semibold text-ink mb-1">Your new guardian link — copy it now, it is shown only once:</p>
+          <div className="flex items-center gap-2">
+            <p className="text-xs font-mono truncate text-muted flex-1">{freshUrl}</p>
+            <button
+              onClick={() => copy(freshUrl)}
+              className="p-2 rounded-lg hover:bg-black/5"
+              title="Copy link"
+            >
+              {copied === freshUrl ? <Check className="w-4 h-4 text-success" /> : <Copy className="w-4 h-4" />}
+            </button>
+          </div>
+        </div>
+      )}
+
       {loading ? (
         <p className="text-sm text-muted">Loading…</p>
       ) : links.length === 0 ? (
@@ -106,12 +127,14 @@ export default function WaliLinks() {
         <div className="space-y-2 mb-4">
           {links.map((l) => (
             <div
-              key={l.token}
+              key={l.ref}
               className={`flex items-center gap-2 p-3 rounded-lg border ${l.revoked ? 'opacity-50' : ''}`}
               style={{ borderColor: 'var(--color-border)', background: 'var(--color-elevated)' }}
             >
               <div className="flex-1 min-w-0">
-                <p className="text-xs font-mono truncate text-muted">{l.url}</p>
+                {l.url
+                  ? <p className="text-xs font-mono truncate text-muted">{l.url}</p>
+                  : <p className="text-xs text-muted">Link shown once at creation — if you lost it, revoke this one and generate a new link.</p>}
                 <p className="text-[11px] text-muted">
                   Created {new Date(l.createdAt).toLocaleDateString()}
                   {l.revoked && (
@@ -124,25 +147,27 @@ export default function WaliLinks() {
               {l.revoked ? (
                 l.restorable && (
                   <button
-                    onClick={() => restore(l.token)}
-                    disabled={restoring === l.token}
+                    onClick={() => restore(l.ref)}
+                    disabled={restoring === l.ref}
                     className="px-3 py-1.5 rounded-lg text-xs font-semibold disabled:opacity-50"
                     style={{ background: 'var(--color-primary)', color: '#fff' }}
                   >
-                    {restoring === l.token ? 'Restoring…' : 'Restore access'}
+                    {restoring === l.ref ? 'Restoring…' : 'Restore access'}
                   </button>
                 )
               ) : (
                 <>
+                  {l.url && (
+                    <button
+                      onClick={() => copy(l.url)}
+                      className="p-2 rounded-lg hover:bg-black/5"
+                      title="Copy link"
+                    >
+                      {copied === l.url ? <Check className="w-4 h-4 text-success" /> : <Copy className="w-4 h-4" />}
+                    </button>
+                  )}
                   <button
-                    onClick={() => copy(l.url)}
-                    className="p-2 rounded-lg hover:bg-black/5"
-                    title="Copy link"
-                  >
-                    {copied === l.url ? <Check className="w-4 h-4 text-success" /> : <Copy className="w-4 h-4" />}
-                  </button>
-                  <button
-                    onClick={() => setRevoking(l.token)}
+                    onClick={() => setRevoking(l.ref)}
                     className="p-2 rounded-lg hover:bg-black/5 text-danger"
                     title="Revoke link"
                     aria-label="Revoke guardian link"

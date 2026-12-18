@@ -303,9 +303,15 @@ CREATE TABLE IF NOT EXISTS matchmaker_profiles (
   -- Subject consent (2026-11-10): a submission stays 'pending-consent'
   -- until the subject confirms by email (consent_token link). Admin
   -- approve is blocked until consent_confirmed_at is set.
+  -- Phase 3.3 (2026-12-17): consent_token stores the SHA-256 HASH of the
+  -- emailed token, never the token itself; consent_token_hashed flags
+  -- the format (the raw token is itself 64-hex, so format alone cannot
+  -- distinguish them). migrateHashCapabilityTokens() hashes legacy rows
+  -- in place; lookups dual-read during the transition.
   consent_token       VARCHAR(64)  DEFAULT NULL,
   consent_email       VARCHAR(320) DEFAULT NULL,
   consent_confirmed_at DATETIME   DEFAULT NULL,
+  consent_token_hashed TINYINT(1) NOT NULL DEFAULT 0,
   created_at   DATETIME   NOT NULL DEFAULT CURRENT_TIMESTAMP,
   reviewed_at  DATETIME   DEFAULT NULL,
   reviewed_by  CHAR(36)   DEFAULT NULL,
@@ -436,6 +442,10 @@ CREATE TABLE IF NOT EXISTS favourites (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS wali_links (
+  -- Phase 3.3 (2026-12-17): token stores the SHA-256 HASH of the issued
+  -- link token (64 hex chars), never the token itself. Legacy raw tokens
+  -- are hashed in place by migrateHashCapabilityTokens(); the public
+  -- view dual-reads (hash, then raw) so issued links keep working.
   token      VARCHAR(64) NOT NULL PRIMARY KEY,
   user_id    CHAR(36)    NOT NULL,
   revoked    TINYINT(1)  NOT NULL DEFAULT 0,
@@ -454,9 +464,14 @@ CREATE TABLE IF NOT EXISTS profile_drafts (
   id                  CHAR(36)     NOT NULL PRIMARY KEY,
   created_by          CHAR(36)     NOT NULL,
   creator_role        VARCHAR(16)  NOT NULL,
+  -- Phase 3.3 (2026-12-17): claim_token stores the SHA-256 HASH of the
+  -- issued claim token, never the token itself (legacy rows hashed in
+  -- place by migrateHashCapabilityTokens(); lookups dual-read).
   claim_token         VARCHAR(64)  NOT NULL,
   claim_token_expires DATETIME     NOT NULL,
-  short_code          CHAR(6)      NOT NULL,
+  -- Phase 3.2 (2026-12-17): 10 chars from a 32-symbol Crockford alphabet
+  -- (~1.1e15 space). Legacy codes are 6 hex chars and keep resolving.
+  short_code          CHAR(10)     NOT NULL,
   gender              VARCHAR(8)   NOT NULL,
   relationship        VARCHAR(80)  DEFAULT NULL,
   display_name        VARCHAR(255) NOT NULL,

@@ -95,6 +95,7 @@ function migrateSchema(): void
     migrateAddAdminOpsTables();
     migrateAddSignatureMvpTables();
     migrateAddConversationClosedColumns();
+    migrateHashCapabilityTokens();
 
     // Cheap "already migrated" probe. Must check a LATE table too: probing only
     // users.* would skip migration forever after a partial run (a lesson learned
@@ -1710,6 +1711,10 @@ function migrateAddMatchmakerConsentColumns(): void
         'consent_token'       => 'VARCHAR(64) DEFAULT NULL',
         'consent_email'       => 'VARCHAR(320) DEFAULT NULL',
         'consent_confirmed_at' => 'DATETIME DEFAULT NULL',
+        // Phase 3.3: 1 = consent_token holds a SHA-256 hash, not the raw
+        // token (the raw token is itself 64-hex, so a flag — not format
+        // sniffing — records which form a row is in).
+        'consent_token_hashed' => 'TINYINT(1) NOT NULL DEFAULT 0',
     ];
 
     try {
@@ -1728,6 +1733,82 @@ function migrateAddMatchmakerConsentColumns(): void
         }
     } catch (Throwable $e) {
         error_log('[api] migration (matchmaker consent columns) issue: ' . substr($e->getMessage(), 0, 120));
+    }
+}
+
+/**
+ * Phase 3.3 — hash capability tokens at rest, IN PLACE (critic §1.5).
+ *
+ * Three bearer-capability tokens were stored in plaintext, so a DB or
+ * backup leak yielded directly usable links: matchmaker consent tokens,
+ * draft claim tokens, wali link tokens. This migration replaces each
+ * stored raw token with its SHA-256 — the LINKS ALREADY SENT KEEP
+ * WORKING, because every lookup now hashes the presented token (and the
+ * code dual-reads raw values during the transition window).
+ *
+ * GUARDED + IDEMPOTENT — safe to run on every digest pass:
+ *  - matchmaker_profiles: raw consent tokens are bin2hex (64 hex chars),
+ *    the SAME shape as their hash, so a flag column decides: rows with
+ *    consent_token_hashed = 0 are hashed and flagged; flagged rows are
+ *    never touched again.
+ *  - profile_drafts / wali_links: raw tokens are base64url (43 / 32
+ *    chars), hashes are 64-hex — the formats are disjoint, so rows NOT
+ *    matching ^[0-9a-f]{64}$ are hashed and hashed rows are skipped.
+ *    Draft 'claimed-'/'dead-' tombstone markers are excluded explicitly.
+ *  - profile_drafts.short_code widens CHAR(6) → CHAR(10) for the Phase
+ *    3.2 code format; existing 6-char codes are untouched values.
+ *
+ * Declared in db/schema.sql too (this commit changes the digest, which
+ * is what makes this pass run — the marker trap rule).
+ */
+function migrateHashCapabilityTokens(): void
+{
+    // Each block is independently guarded: a table that does not exist
+    // yet (fresh install — schema.sql creates it with the new shape in
+    // the same pass) must not block the other tables' updates.
+    try {
+        // matchmaker_profiles.consent_token — flag-guarded.
+        $flagCols = db()->query("SHOW COLUMNS FROM matchmaker_profiles LIKE 'consent_token_hashed'")->fetchAll();
+        if (!$flagCols) {
+            db()->exec("ALTER TABLE matchmaker_profiles ADD COLUMN consent_token_hashed TINYINT(1) NOT NULL DEFAULT 0");
+        }
+        $n = db()->exec("UPDATE matchmaker_profiles
+            SET consent_token = SHA2(consent_token, 256), consent_token_hashed = 1
+            WHERE consent_token IS NOT NULL AND consent_token <> '' AND consent_token_hashed = 0");
+        if ($n) error_log("[api] migration: hashed {$n} matchmaker consent token(s) in place");
+    } catch (Throwable $e) {
+        error_log('[api] migration (hash matchmaker consent tokens) issue: ' . substr($e->getMessage(), 0, 160));
+    }
+
+    try {
+        // profile_drafts.claim_token — format-guarded.
+        $n = db()->exec("UPDATE profile_drafts
+            SET claim_token = SHA2(claim_token, 256)
+            WHERE claim_token NOT REGEXP '^[0-9a-f]{64}$'
+              AND claim_token NOT LIKE 'claimed-%' AND claim_token NOT LIKE 'dead-%'");
+        if ($n) error_log("[api] migration: hashed {$n} draft claim token(s) in place");
+
+        // profile_drafts.short_code — widen for the 10-char format.
+        $scCols = db()->query("SHOW COLUMNS FROM profile_drafts LIKE 'short_code'")->fetchAll();
+        $scType = strtolower((string)($scCols[0]['Type'] ?? ''));
+        if ($scType !== '' && !str_contains($scType, '(10)')) {
+            db()->exec("ALTER TABLE profile_drafts MODIFY COLUMN short_code CHAR(10) NOT NULL");
+            error_log('[api] migration: widened profile_drafts.short_code to CHAR(10)');
+        }
+    } catch (Throwable $e) {
+        error_log('[api] migration (hash draft claim tokens) issue: ' . substr($e->getMessage(), 0, 160));
+    }
+
+    try {
+        // wali_links.token — format-guarded (token is the PRIMARY KEY;
+        // updating it in place keeps every issued link valid via the
+        // hash lookup in routes/wali.php).
+        $n = db()->exec("UPDATE wali_links
+            SET token = SHA2(token, 256)
+            WHERE token NOT REGEXP '^[0-9a-f]{64}$'");
+        if ($n) error_log("[api] migration: hashed {$n} wali link token(s) in place");
+    } catch (Throwable $e) {
+        error_log('[api] migration (hash wali tokens) issue: ' . substr($e->getMessage(), 0, 160));
     }
 }
 
