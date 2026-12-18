@@ -1,4 +1,5 @@
 import { usePageTitle } from '../lib/usePageTitle';
+import { PHOTO_PRIVACY_SENTENCE } from '../lib/photoPrivacy';
 import { useState, useEffect, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { readIsDark, writeIsDark, applyIsDark } from '../lib/theme';
@@ -879,7 +880,7 @@ export default function Settings() {
             {activeTab === 'privacy' && (
               <div className="space-y-6">
                 <h2 className="text-xl font-semibold text-ink">Privacy & Safety</h2>
-                <p className="text-sm text-muted">Enforced by the server on Save — not just hidden in your browser. A photo set to Private is only ever sent as a heavy blur; the clear photo opens solely for people you approve or match with.</p>
+                <p className="text-sm text-muted">Enforced by the server on Save — not just hidden in your browser. {PHOTO_PRIVACY_SENTENCE}</p>
                 {[
                   { key: 'profileVisibility', label: 'Who can see my profile', hint: 'Your profile is visible to everyone — guests and signed-in members alike. Only Private hides it. Your photos are controlled separately below.', type: 'select', options: [{ v: 'public', l: 'Public — anyone' }, { v: 'private', l: 'Private — only me' }] },
                   { key: 'photoVisibility', label: 'Who can see my photos', hint: 'Profiles with photos get more matches.', type: 'select', options: [{ v: 'public', l: 'Public — anyone' }, { v: 'members', l: 'Members only' }, { v: 'private', l: 'Private — blurred until you approve or match' }] },

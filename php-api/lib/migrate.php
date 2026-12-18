@@ -97,6 +97,7 @@ function migrateSchema(): void
     migrateAddSignatureMvpTables();
     migrateAddConversationClosedColumns();
     migrateHashCapabilityTokens();
+    migrateNormalizeProfileValuesPhase5();
 
     // Cheap "already migrated" probe. Must check a LATE table too: probing only
     // users.* would skip migration forever after a partial run (a lesson learned
@@ -1771,6 +1772,50 @@ function migrateAddMatchmakerConsentColumns(): void
  * Declared in db/schema.sql too (this commit changes the digest, which
  * is what makes this pass run — the marker trap rule).
  */
+/**
+ * Phase 5.3 (2026-12-17): one-time normalization of stored profile
+ * values, GUARDED + IDEMPOTENT. Case-canonical countries ("Uae" → "UAE")
+ * and hobbies, known-misspelling cities ("Karchi" → "Karachi", "Any
+ * City" → no city), and income values re-bucketed onto the ONE
+ * non-overlapping band set for their currency — all through the same
+ * ProfileService canonicalizers the write paths now use, so the
+ * migration and the writers can never disagree. A row is only UPDATEd
+ * when a value actually changes, so re-running is a no-op (rollback =
+ * nothing to roll back; the transform is value-canonicalizing, and the
+ * pre-migration state remains readable by every reader because readers
+ * canonicalize on the way out too — see profilesFilterOptions).
+ * Declared alongside a schema.sql digest bump in the same commit (the
+ * marker trap rule). Post-deploy verification (PENDING-DEPLOY): filter
+ * options contain no case-duplicates and a DB read shows no stored
+ * country/hobby/income value outside its canonical set.
+ */
+function migrateNormalizeProfileValuesPhase5(): void
+{
+    try {
+        if (!class_exists('ProfileService')) return;
+        $rows = db()->query('SELECT user_id, city, country, hobbies, income_range, income_currency FROM profiles')->fetchAll();
+        $upd = db()->prepare('UPDATE profiles SET city = ?, country = ?, hobbies = ?, income_range = ? WHERE user_id = ?');
+        $changed = 0;
+        foreach ($rows as $r) {
+            $city = ProfileService::canonicalCity($r['city'] !== null ? (string)$r['city'] : null);
+            $country = ProfileService::canonicalCountry($r['country'] !== null ? (string)$r['country'] : null);
+            $hobbies = ProfileService::canonicalHobbies($r['hobbies'] !== null ? (string)$r['hobbies'] : null);
+            $income = ProfileService::canonicalIncomeRange(
+                $r['income_range'] !== null ? (string)$r['income_range'] : null,
+                $r['income_currency'] !== null ? (string)$r['income_currency'] : null
+            );
+            if ($city !== ($r['city'] ?? null) || $country !== ($r['country'] ?? null)
+                || $hobbies !== ($r['hobbies'] ?? null) || $income !== ($r['income_range'] ?? null)) {
+                $upd->execute([$city, $country, $hobbies, $income, $r['user_id']]);
+                $changed++;
+            }
+        }
+        if ($changed) error_log("[api] migration: Phase 5.3 normalized {$changed} profile row(s)");
+    } catch (Throwable $e) {
+        error_log('[api] migration (phase5 normalize profile values) issue: ' . substr($e->getMessage(), 0, 160));
+    }
+}
+
 function migrateHashCapabilityTokens(): void
 {
     // Each block is independently guarded: a table that does not exist

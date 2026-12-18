@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { http } from '../lib/api/transport';
+import { PHOTO_PRIVACY_SENTENCE } from '../lib/photoPrivacy';
 import { Eye, EyeOff, Lock, ShieldCheck } from 'lucide-react';
 
 // Photo Control Centre (2026-12-14): current tier + who can see the photo,
@@ -123,7 +124,7 @@ export default function PhotoControlCentre({ onChange }) {
           {state.paused ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
           {state.paused ? 'Unhide my profile' : 'Hide my profile now'}
         </button>
-        <p className="text-xs text-muted basis-full">Profiles with photos get more matches.</p>
+        <p className="text-xs text-muted basis-full">Profiles with photos get more matches. {PHOTO_PRIVACY_SENTENCE}</p>
       </div>
 
       {/* Per-person reveal */}

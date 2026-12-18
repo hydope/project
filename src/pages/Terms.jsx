@@ -1,6 +1,7 @@
 import { motion } from '../lib/motion';
 import Layout from '../layouts/LandingLayout';
 import { FileText, Shield, AlertTriangle, Scale, Users, Heart, CheckCircle, XCircle, Clock } from 'lucide-react';
+import { PHOTO_PRIVACY_SENTENCE } from '../lib/photoPrivacy';
 
 const sections = [
   {
@@ -43,7 +44,7 @@ const sections = [
     id: 'photos-licence',
     title: '7. Photos & Content Licence',
     icon: FileText,
-    content: 'By uploading a photo or profile content, you grant Shia Rishta a non-exclusive, royalty-free licence to display it on the platform in line with your visibility settings, and in biodata documents you choose to generate and share. Your profile is visible to everyone — guests and signed-in members alike — unless you set it to Private (only you). Your photos are controlled separately, with three tiers to choose from: Public (anyone), Members only (signed-in members), or Private (only you). The licence ends when you delete the photo or your account. You keep full ownership of your photos and content. We will never sell or license your photos to anyone, and we will never use them in advertising without your separate written consent. You confirm you own the photos you upload, or have the right to share them.'
+    content: 'By uploading a photo or profile content, you grant Shia Rishta a non-exclusive, royalty-free licence to display it on the platform in line with your visibility settings, and in biodata documents you choose to generate and share. Your profile is visible to everyone — guests and signed-in members alike — unless you set it to Private (only you). Your photos are controlled separately, with three tiers to choose from: Public (anyone), Members only (signed-in members), or Private. ' + PHOTO_PRIVACY_SENTENCE + ' The licence ends when you delete the photo or your account. You keep full ownership of your photos and content. We will never sell or license your photos to anyone, and we will never use them in advertising without your separate written consent. You confirm you own the photos you upload, or have the right to share them.'
   },
   {
     id: 'payments',

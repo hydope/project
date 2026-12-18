@@ -1,4 +1,9 @@
 -- Shia Rishta PHP API -  MariaDB schema (utf8mb4). Idempotent: safe to re-run.
+-- Marker bump 2026-12-17 (Phase 5.3): digest change only — reopens the
+-- migration pass so migrateNormalizeProfileValuesPhase5() runs once
+-- (case-canonical countries/hobbies, misspelled cities, income values
+-- re-bucketed onto the one non-overlapping band set per currency).
+-- The function is idempotent; no column or table changes in this bump.
 -- Port of server/schema.sql: UUID -> CHAR(36) app-generated, CITEXT -> TEXT with
 -- lowercased values + unique index, TIMESTAMPTZ -> DATETIME (UTC session set by
 -- db.php), gen_random_uuid() -> uuid() in PHP.

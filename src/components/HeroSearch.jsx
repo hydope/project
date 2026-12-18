@@ -12,8 +12,10 @@ import { logEvent } from '../lib/eventLog';
 // shareable and the back button keeps the search. Shown on the homepage
 // hero and the landing pages; Admin → Settings can switch it off
 // (hero_search_enabled) with no deploy.
+// Phase 5.4: the hero search uses the ONE age range (18–100) — it used
+// to stop at 65 while registration/browse allowed 100.
 const AGE_OPTIONS = [];
-for (let a = 18; a <= 65; a++) AGE_OPTIONS.push(a);
+for (let a = 18; a <= 100; a++) AGE_OPTIONS.push(a);
 
 const selectStyle = {
   backgroundColor: 'var(--color-surface)',

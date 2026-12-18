@@ -30,8 +30,13 @@ function handleUiConfig(): void
         'marja' => [
             'enabled' => false,
         ],
-        'age' => ['enabled' => true, 'min' => 18, 'max' => 60],
+        // Phase 5.4: ONE age range everywhere — ProfileService::AGE_MIN /
+        // AGE_MAX (18–100, the registration rule). This endpoint used to
+        // hard-code 18–60 while registration, the wizard and browse all
+        // used 18–100; the apps now receive the same single value.
+        'age' => ['enabled' => true, 'min' => ProfileService::AGE_MIN, 'max' => ProfileService::AGE_MAX],
         'city' => ['enabled' => true],
+        'country' => ['enabled' => true],
     ];
 
     // Feature flags the apps can honor without a code push.
@@ -70,8 +75,16 @@ function handleUiConfig(): void
             'searchFilters' => $searchFilters,
             'features' => $features,
             'display' => $display,
+            // Phase 5.4: the shared values every client renders from —
+            // the age range and the ONE photo-privacy sentence
+            // (ProfileService::PHOTO_PRIVACY_SENTENCE, mirrored in
+            // src/lib/photoPrivacy.js). Clients must not re-word these.
+            'ageRange' => ['min' => ProfileService::AGE_MIN, 'max' => ProfileService::AGE_MAX],
+            'photoPrivacySentence' => ProfileService::PHOTO_PRIVACY_SENTENCE,
+            'matchmakerRetentionDays' => siteSettingInt('matchmaker_retention_days', 60, 1, 365),
+            'verificationTokenHours' => 72,
         ],
         // Bump when the shape changes so apps can invalidate caches.
-        'version' => 4,
+        'version' => 5,
     ]);
 }

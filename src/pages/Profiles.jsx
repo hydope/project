@@ -753,6 +753,16 @@ export function BrowseProfiles() {
                     </select>
                   </div>
                   <div>
+                    {/* Phase 5.3c: CITY filter — members search by city
+                        first in practice. Options are the live canonical
+                        cities from filter-options (never a static list). */}
+                    <label className="block mb-1.5 text-xs font-medium" style={{ color: 'var(--color-ink-secondary)' }}>City</label>
+                    <select value={filters.city} onChange={e => setFilter('city', e.target.value)} className="input" style={{ background: 'var(--color-surface)' }}>
+                      <option value="">Any city</option>
+                      {(filterOptions?.cities || []).map(c => <option key={c} value={c}>{c}</option>)}
+                    </select>
+                  </div>
+                  <div>
                     <label className="block mb-1.5 text-xs font-medium" style={{ color: 'var(--color-ink-secondary)' }}>Sect</label>
                     <select value={filters.sect} onChange={e => setFilter('sect', e.target.value)} className="input" style={{ background: 'var(--color-surface)' }}>
                       {SECT_FILTERS.map(s => <option key={s} value={s}>{s}</option>)}
