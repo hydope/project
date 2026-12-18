@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { http } from '../lib/api/transport';
 
@@ -8,10 +8,30 @@ import { http } from '../lib/api/transport';
 // MainLayout renders this on every member page except the ones that
 // carry their own richer version (Dashboard, Onboard) or are the verify
 // flow itself. One-tap resend posts to the same endpoint Dashboard uses.
+//
+// Gate copy (Dec 18 fix batch, item 4): the sentence below is GENERATED
+// server-side by lib/member_gates.php — the same function the API
+// enforces — and arrives on the completeness payload. This banner used
+// to hard-code "unlock messaging, interests and publishing. Your
+// profile stays hidden from most members until you do", which was
+// wrong twice over (interests are ALLOWED unverified under D3, and an
+// unverified profile is NOT hidden from browse) and contradicted the
+// dashboard's own "Visible in browse ✓" on the same account. The
+// pre-load fallback is the same substance in one line — never the old
+// sentence.
 export default function VerifyEmailBanner() {
   const [msg, setMsg] = useState('');
   const [sending, setSending] = useState(false);
   const [verifyUrl, setVerifyUrl] = useState('');
+  const [bannerCopy, setBannerCopy] = useState('Verify your email to unlock messaging and publishing.');
+
+  useEffect(() => {
+    let cancelled = false;
+    http.get('/api/users/me/completeness')
+      .then(r => { if (!cancelled && r?.gates?.copy?.banner) setBannerCopy(r.gates.copy.banner); })
+      .catch(() => { /* fallback copy above — same substance */ });
+    return () => { cancelled = true; };
+  }, []);
 
   const resend = async () => {
     setSending(true);
@@ -38,7 +58,7 @@ export default function VerifyEmailBanner() {
     <div className="mx-auto max-w-6xl px-4 sm:px-6 pt-4">
       <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 flex flex-col sm:flex-row sm:items-center gap-3">
         <p className="text-sm flex-1" style={{ color: 'var(--color-ink)' }}>
-          <strong>Verify your email</strong> to unlock messaging, interests and publishing. Your profile stays hidden from most members until you do.
+          {bannerCopy}
           {msg && <span className="block mt-1 text-xs opacity-80">{msg}</span>}
           {verifyUrl && (
             <a href={verifyUrl} className="block mt-1 text-xs font-semibold underline break-all" style={{ color: 'var(--color-primary)' }}>
