@@ -226,6 +226,16 @@ function userCompleteness(): void
     $pRow->execute([$uid]);
     $p = $pRow->fetch() ?: [];
 
+    // Round-2 fix (item 3): snapshot the RAW profile row before the
+    // draft merge below. Browse reads the profile row ONLY — a value
+    // that exists solely in the wizard draft is not in browse — so the
+    // `visible` verdict further down is computed from this snapshot,
+    // never from the merged row. (Percent and checklist keep using the
+    // merged row: they measure the member's progress, draft included;
+    // `visible` states a fact about the live site, where only the
+    // saved row exists.)
+    $rawProfile = $p;
+
     // Effective state = profile + wizard draft merged (Dec 18 fix batch,
     // item 2). The dashboard checklist read ONLY the profile row while
     // the wizard held the member's answers in the draft, so it showed
@@ -333,13 +343,17 @@ function userCompleteness(): void
     // routes/profiles.php). The old completeness rule additionally
     // required location AND bio separately, so a member with a city but
     // no bio was told "not visible" while browse was showing them.
-    $visibility = (string)($p['visibility'] ?? 'members');
-    $visible = $visibility !== 'private' && !profileIsUnfinished($p);
+    $visibility = (string)($rawProfile['visibility'] ?? 'members');
+    $visible = $visibility !== 'private' && !profileIsUnfinished($rawProfile);
     // The hint is generated from the ACTUAL missing fields under that
-    // rule — never a canned guess.
+    // rule — never a canned guess. Round-2 fix (item 3): read from the
+    // RAW row ($rawProfile), not the draft-merged $p — the merged row
+    // claimed "visible in browse" for a profile whose saved row was
+    // still empty (everything sat in the wizard draft), while browse
+    // itself showed nothing.
     $missingForVisibility = [];
     foreach (['city' => 'a city', 'country' => 'a country', 'bio' => 'a short bio', 'about_family' => 'a line about your family'] as $f => $label) {
-        if (trim((string)($p[$f] ?? '')) === '') $missingForVisibility[] = $label;
+        if (trim((string)($rawProfile[$f] ?? '')) === '') $missingForVisibility[] = $label;
     }
     $visibleReason = $visible
         ? 'Your profile is visible in browse.'
