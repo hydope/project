@@ -2586,11 +2586,30 @@ function profileInterest(string $id): void
     // notification addressed to nobody — and tell a real member that someone
     // chose them. Refuse server-side; the client hides the button, but the client
     // is not the thing that has to be right here.
-    $demo = db()->prepare('SELECT is_demo FROM profiles WHERE user_id = ? LIMIT 1');
-    $demo->execute([$id]);
-    $demoRow = $demo->fetch();
-    if ($demoRow && (int)($demoRow['is_demo'] ?? 0) === 1) {
+    //
+    // Phase 3.7 (critic §1.9): the demo refusal is now one row of a full
+    // TARGET check. Interest is also refused — with a clean 4xx reason —
+    // when the target is seeded, a test account, an admin account, or a
+    // private (non-visible) profile: none of them is a real, reachable
+    // member, and accepting the interest only polluted the data
+    // (notifications + email mirrors addressed to nobody) and told the
+    // sender something false. This is about TARGETS only — the SENDER
+    // gate above is unchanged (D3: unverified senders may send interest).
+    $target = db()->prepare('SELECT u.is_admin AS t_admin, u.is_test AS t_test,
+            p.is_seeded AS t_seeded, p.is_demo AS t_demo, p.visibility AS t_visibility
+        FROM users u LEFT JOIN profiles p ON p.user_id = u.id WHERE u.id = ? LIMIT 1');
+    $target->execute([$id]);
+    $targetRow = $target->fetch() ?: [];
+    if ((int)($targetRow['t_demo'] ?? 0) === 1) {
         je('This is a sample profile, not a real member. It cannot receive interest or messages.', 409);
+    }
+    if ((int)($targetRow['t_seeded'] ?? 0) === 1
+        || (int)($targetRow['t_test'] ?? 0) === 1
+        || (int)($targetRow['t_admin'] ?? 0) === 1) {
+        je('This member is not available.', 403);
+    }
+    if ((string)($targetRow['t_visibility'] ?? '') === 'private') {
+        je('This profile is private, so it cannot receive interest.', 403);
     }
 
     // A decline sticks: if this member declined my interest, I cannot re-send.
