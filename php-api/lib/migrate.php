@@ -77,6 +77,7 @@ function migrateSchema(): void
     migrateAddMatchmakerConsentColumns();
     migrateAddReportAppealColumns();
     migrateAddMessageSenderIndex();
+    migrateAddConformanceIndexes();
     migrateRepairSeededPhotoPaths();
     migrateUnifyBioField();
     migrateAddProfileDepthColumns();
@@ -173,7 +174,12 @@ function migrateAddProfileColumns(): void
         'height_cm'        => "INT DEFAULT NULL",
         'timeline'         => "VARCHAR(80) DEFAULT NULL",
         'photo_url'        => "VARCHAR(500) DEFAULT NULL",
-        'contact_visibility' => "VARCHAR(20) DEFAULT 'members'",
+        // Converged definition (Phase 7.1, 2026-12-17): this array once
+        // said VARCHAR(20) while migrateAddContactColumns() and
+        // db/schema.sql both said VARCHAR(16) NOT NULL — first migration
+        // to run won on old DBs. schema.sql is authoritative; the values
+        // in use ('public' | 'members' | 'private') fit VARCHAR(16).
+        'contact_visibility' => "VARCHAR(16) NOT NULL DEFAULT 'members'",
         'syed_status'        => "VARCHAR(40) DEFAULT NULL",
         // Public handle chosen by the member, distinct from display_name, so
         // they can be addressed without publishing a full name or an email.
@@ -831,6 +837,10 @@ function migrateAddBlogPostsTable(): void
 
 function migrateAddBlogImageColumn(): void
 {
+    // Declared in db/schema.sql too (Phase 7.1, 2026-12-17 — it lived
+    // only here, breaking the declared-in-both invariant the conformance
+    // test now enforces). schema.sql declares the converged TEXT type;
+    // this function brings pre-existing databases to the same shape.
     try {
         $cols = db()->query("SHOW COLUMNS FROM blog_posts LIKE 'image_url'")->fetchAll();
         if (!$cols) {
@@ -861,7 +871,7 @@ function migrateAddAdminAuditTable(): void
           action      VARCHAR(64)  NOT NULL,
           target_type VARCHAR(32)  NOT NULL,
           target_id   VARCHAR(255) DEFAULT NULL,
-          meta        TEXT         DEFAULT NULL,
+          meta        MEDIUMTEXT   DEFAULT NULL,
           created_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
           KEY idx_audit_created (created_at),
           KEY idx_audit_target (target_type, target_id),
@@ -1864,6 +1874,38 @@ function migrateAddMessageSenderIndex(): void
         }
     } catch (Throwable $e) {
         error_log('[api] migration (message sender index) issue: ' . substr($e->getMessage(), 0, 120));
+    }
+}
+
+/**
+ * Phase 7.1 (2026-12-17): the two indexes that existed ONLY in
+ * db/schema.sql. On a mature database the schema loop never runs, so a
+ * database whose contact_messages / pageviews tables were created by
+ * the migrate CREATE bodies (which lacked these keys) never got them.
+ * Idempotent: each key is probed with SHOW INDEX and added only when
+ * missing — a no-op on production, where the schema-created tables
+ * already carry both. The reverse drift (migrate-only indexes
+ * idx_profiles_seeded / idx_wali_user) is fixed by declaring them in
+ * schema.sql; the two-way conformance test in
+ * tests/admin-routing-test.php guards both directions.
+ */
+function migrateAddConformanceIndexes(): void
+{
+    $wanted = [
+        'contact_messages' => ['idx_contact_spam' => 'is_spam'],
+        'pageviews'        => ['idx_pv_channel' => 'channel, created_at'],
+    ];
+    foreach ($wanted as $table => $indexes) {
+        foreach ($indexes as $name => $cols) {
+            try {
+                $found = db()->query("SHOW INDEX FROM `$table` WHERE Key_name = '$name'")->fetchAll();
+                if ($found) continue;
+                db()->exec("ALTER TABLE `$table` ADD KEY `$name` ($cols)");
+                error_log("[api] migration: added $table.$name");
+            } catch (Throwable $e) {
+                error_log("[api] migration: $table.$name — " . substr($e->getMessage(), 0, 120));
+            }
+        }
     }
 }
 

@@ -25,6 +25,12 @@ jobs:
           done < <(find php-api -name '*.php')
           if [ "$fail" = "1" ]; then echo "Failing CI: PHP syntax errors present."; exit 1; fi
           echo "PHP lint clean"
+      # Phase 7.1 (2026-12-17): the offline routing + schema-conformance
+      # suite, including the two-way migrate.php ⇄ schema.sql check for
+      # columns, indexes and types. deploy.yml runs it too; running it
+      # here fails the PR before a deploy is ever attempted.
+      - name: PHP routing + schema conformance tests
+        run: php php-api/tests/admin-routing-test.php
   php-root-guard:
     # Phase 0 guard (2026-12-17, critic report Finding 1): every
     # root-level php-api/*.php file is web-reachable on production

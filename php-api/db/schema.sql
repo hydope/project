@@ -50,6 +50,32 @@
 -- migrateUnifyBioField() fills profiles.bio from about_family where
 -- bio is empty (one bio field, one column). Comment-only digest change
 -- so the migration pass actually runs in production.
+--
+-- Marker bump 2026-12-17 (Phase 7.1): blog_posts.image_url declared
+-- here (it lived only in migrate.php), idx_profiles_seeded and
+-- idx_wali_user declared here (they lived only in migrate.php),
+-- profiles.contact_visibility converged on the definition below, and
+-- migrateAddConformanceIndexes() added for the two schema-only indexes
+-- (contact_messages.idx_contact_spam, pageviews.idx_pv_channel).
+-- Production already has every one of these, so the pass this digest
+-- change reopens is a no-op there; it exists so fresh and mature
+-- databases converge on the same shape.
+--
+-- ── STRUCTURAL RULE (Phase 7, 2026-12-17) ─────────────────────────────
+-- migrateSchema() short-circuits on any database that already has
+-- users.email_verified + profile_drafts: the CREATE TABLE loop in this
+-- file NEVER RUNS on a mature database. Therefore every column, index
+-- or type change to the 15 core tables — users, profiles, interests,
+-- conversations, messages, communities, posts, replies, reports,
+-- blocks, verifications, profile_drafts, draft_events, client_events,
+-- guest_leads — MUST also exist as a migrateAdd*() call in
+-- lib/migrate.php, or it will silently never reach production. The
+-- reverse holds too: nothing may exist only in migrate.php (the
+-- blog_posts.image_url lesson). The two-way conformance test in
+-- php-api/tests/admin-routing-test.php enforces both directions for
+-- columns, indexes and types; the core tables' initial-port columns
+-- and indexes are frozen in that test's baseline and must NOT be added
+-- to — new entries go through migrateAdd*() instead.
 
 SET NAMES utf8mb4;
 
@@ -236,7 +262,8 @@ CREATE TABLE IF NOT EXISTS profiles (
   username           VARCHAR(32)  DEFAULT NULL,
   created_at         DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at         DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  UNIQUE KEY uq_profiles_username (username)
+  UNIQUE KEY uq_profiles_username (username),
+  KEY idx_profiles_seeded (is_seeded, created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS interests (
@@ -454,7 +481,8 @@ CREATE TABLE IF NOT EXISTS wali_links (
   revoked_at DATETIME    DEFAULT NULL,
   -- Expiry (2026-12-14): new links expire after 90 days; NULL = legacy link.
   expires_at DATETIME    DEFAULT NULL,
-  created_at DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP
+  created_at DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  KEY idx_wali_user (user_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Introductions: verified matchmakers + guardians create a PRIVATE draft,
@@ -583,6 +611,11 @@ CREATE TABLE IF NOT EXISTS blog_posts (
   slug         VARCHAR(160) NOT NULL,
   title        VARCHAR(160) NOT NULL,
   excerpt      VARCHAR(300) DEFAULT NULL,
+  -- Cover image: admin uploads are stored as data URLs, which exceed
+  -- VARCHAR(500) — hence TEXT. Added by migrateAddBlogImageColumn() on
+  -- existing databases (Phase 7, 2026-12-17: this column lived ONLY in
+  -- migrate.php until now, breaking the declared-in-both invariant).
+  image_url    TEXT         DEFAULT NULL,
   category     VARCHAR(40)  NOT NULL DEFAULT 'Guidance',
   read_time    VARCHAR(16)  NOT NULL DEFAULT '5 min',
   body         MEDIUMTEXT   NOT NULL,

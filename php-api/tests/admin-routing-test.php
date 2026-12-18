@@ -673,6 +673,303 @@ foreach ($mm as $set) {
 }
 check('migration tables match schema.sql', $mismatch === [], implode('; ', $mismatch));
 
+
+// ── Phase 7.1 (2026-12-17): TWO-WAY schema conformance ──────────────────
+// The check above only ever looked one way (migration CREATE bodies →
+// schema.sql, columns only). It could not see the drift it exists to
+// catch: blog_posts.image_url lived only in migrate.php, two indexes
+// lived only in migrate.php and two only in schema.sql, and
+// profiles.contact_visibility was defined three different ways.
+//
+// This extension checks BOTH directions for columns, indexes and types:
+//   A. migrate → schema: every column/index a migrateAdd*() declares
+//      must exist in schema.sql with the same type.
+//   B. schema → migrate: every column/index in schema.sql must be
+//      reachable on a mature database, i.e. declared by a migrateAdd*()
+//      — because migrateSchema() short-circuits before the schema loop
+//      on any DB that already has users + profile_drafts (see the
+//      structural rule in db/schema.sql's header). The 15 core tables'
+//      initial-port columns/indexes predate migrateAdd*() coverage;
+//      they are frozen in the baseline below and must never be added to.
+//   C. migrate-internal: the same table.column declared twice in
+//      migrate.php must agree (a MODIFY is the final word over an
+//      ADD/CREATE — the image_url VARCHAR(500)→TEXT convergence).
+
+/** Parse CREATE TABLE bodies into table => [cols => [name => def], idx => [name => cols]]. */
+function schemaTablesFull(string $sql): array
+{
+    $out = [];
+    if (!preg_match_all('/CREATE TABLE IF NOT EXISTS\s+(\w+)\s*\((.*?)\)\s*ENGINE/is', $sql, $m, PREG_SET_ORDER)) {
+        return $out;
+    }
+    foreach ($m as $set) {
+        $inner = implode("\n", array_filter(
+            explode("\n", $set[2]),
+            fn($l) => !preg_match('/^\s*--/', $l)
+        ));
+        $cols = [];
+        $idx = [];
+        foreach (preg_split('/,\s*\n/', $inner) as $line) {
+            $line = trim($line);
+            if ($line === '') continue;
+            if (preg_match('/^(?:UNIQUE\s+)?(?:KEY|INDEX)\s+(\w+)\s*\(([^)]*)\)/i', $line, $km)) {
+                $idx[strtolower($km[1])] = preg_replace('/[`\s]+/', '', strtolower($km[2]));
+                continue;
+            }
+            if (preg_match('/^(PRIMARY|CONSTRAINT|FOREIGN|CHECK)/i', $line)) continue;
+            if (preg_match('/^`?(\w+)`?\s+(.+)$/s', $line, $cm)) {
+                $cols[strtolower($cm[1])] = preg_replace('/\s+/', ' ', trim($cm[2]));
+            }
+        }
+        $out[strtolower($set[1])] = ['cols' => $cols, 'idx' => $idx];
+    }
+    return $out;
+}
+
+/** Normalise a column definition to [base-type(+size), not-null?] for comparison. */
+function conformanceNormType(string $def): array
+{
+    $d = strtoupper(preg_replace('/\s+/', ' ', trim($def)));
+    $base = preg_match('/^([A-Z]+)/', $d, $bm) ? $bm[1] : '';
+    $size = '';
+    if (preg_match('/^(?:VARCHAR|CHAR|INT|TINYINT|BIGINT|SMALLINT|MEDIUMINT|DECIMAL|FLOAT|DOUBLE)\s*\(\s*(\d+(?:\s*,\s*\d+)?)\s*\)/', $d, $sm)) {
+        $size = '(' . preg_replace('/\s+/', '', $sm[1]) . ')';
+    }
+    return [$base . $size, str_contains($d, 'NOT NULL')];
+}
+
+$schemaFull = schemaTablesFull($schema);
+
+// Collect every declaration migrate.php makes: CREATE bodies, literal
+// ALTER … ADD COLUMN / MODIFY / ADD KEY, CREATE INDEX, $addCol() calls,
+// per-function additions arrays, and migrateAddConformanceIndexes().
+$migCols = [];   // table => col => ['add' => def, 'modify' => def]
+$migIdx = [];    // table => name => cols
+$migAddCol = function (string $table, string $col, string $def, string $kind = 'add') use (&$migCols): void {
+    $table = strtolower($table);
+    $col = strtolower($col);
+    if ($kind === 'modify' || !isset($migCols[$table][$col][$kind])) {
+        $migCols[$table][$col][$kind] = preg_replace('/\s+/', ' ', trim($def));
+    }
+};
+$migAddIdx = function (string $table, string $name, string $cols) use (&$migIdx): void {
+    $migIdx[strtolower($table)][strtolower($name)] = preg_replace('/[`\s]+/', '', strtolower($cols));
+};
+
+foreach (schemaTablesFull($migrateSrc) as $table => $decl) {
+    foreach ($decl['cols'] as $col => $def) $migAddCol($table, $col, $def);
+    foreach ($decl['idx'] as $name => $cols) $migAddIdx($table, $name, $cols);
+}
+
+foreach (preg_split('/\n/', $migrateSrc) as $line) {
+    if (preg_match('/ALTER TABLE\s+`?(\w+)`?\s+ADD COLUMN\s+`(\w+)`\s+([^\'"]+?)(?:\'|")/', $line, $mm) && !str_contains($mm[3], '$')) {
+        $migAddCol($mm[1], $mm[2], preg_split('/\s+AFTER\s+/i', $mm[3])[0]);
+        continue;
+    }
+    if (preg_match('/ALTER TABLE\s+`?(\w+)`?\s+ADD COLUMN\s+(\w+)\s+([A-Za-z][^;"]*?)(?="|\'|;|\s+AFTER\s|$)/', $line, $mm) && !str_contains(substr(strstr($line, 'ADD COLUMN') ?: '', 0, 40), '$')) {
+        $migAddCol($mm[1], $mm[2], $mm[3]);
+    }
+    if (preg_match('/ALTER TABLE\s+`?(\w+)`?\s+MODIFY\s+(?:COLUMN\s+)?`?(\w+)`?\s+([A-Za-z][^;"]*?)(?="|\'|;|$)/', $line, $mm) && !str_contains($mm[3], '$')) {
+        $migAddCol($mm[1], $mm[2], $mm[3], 'modify');
+    }
+    if (preg_match('/ALTER TABLE\s+`?(\w+)`?\s+ADD\s+(?:UNIQUE\s+)?(?:KEY|INDEX)\s+`?(\w+)`?\s*\(([^)]*)\)/', $line, $mm)) {
+        $migAddIdx($mm[1], $mm[2], $mm[3]);
+    }
+    if (preg_match('/CREATE\s+(?:UNIQUE\s+)?INDEX\s+`?(\w+)`?\s+ON\s+`?(\w+)`?\s*\(([^)]*)\)/i', $line, $mm)) {
+        $migAddIdx($mm[2], $mm[1], $mm[3]);
+    }
+    if (preg_match('/\$addCol\(\s*\'(\w+)\'\s*,\s*\'(\w+)\'\s*,\s*(?:"([^"]+)"|\'([^\']+)\')/', $line, $mm)) {
+        $migAddCol($mm[1], $mm[2], $mm[3] !== '' ? $mm[3] : $mm[4]);
+    }
+}
+
+// Per-function additions arrays: attribute 'col' => 'DEF' entries to the
+// single table the function's dynamic ADD COLUMN loop targets.
+$typeStart = '/^(VARCHAR|CHAR|TEXT|MEDIUMTEXT|LONGTEXT|INT|TINYINT|BIGINT|SMALLINT|MEDIUMINT|DATETIME|TIMESTAMP|DATE|DECIMAL|ENUM|BOOLEAN)\b/';
+foreach (preg_split('/\nfunction\s+/', $migrateSrc) as $body) {
+    // Nested ensures arrays: 'table' => [ 'col' => 'DEF', … ]
+    if (preg_match_all('/\'(\w+)\'\s*=>\s*\[\s*((?:\'\w+\'\s*=>\s*(?:"[^"]*"|\'[^\']*\')\s*,?\s*)+)\]/', $body, $nested, PREG_SET_ORDER)) {
+        foreach ($nested as $nest) {
+            preg_match_all('/\'(\w+)\'\s*=>\s*(?:"([^"]*)"|\'([^\']*)\')/', $nest[2], $entries, PREG_SET_ORDER);
+            foreach ($entries as $e) {
+                $def = $e[2] !== '' ? $e[2] : $e[3];
+                if (preg_match($typeStart, $def)) {
+                    $migAddCol($nest[1], $e[1], $def);
+                } elseif (preg_match('/^[a-z0-9_]+(\s*,\s*[a-z0-9_]+)*$/i', $def) && str_contains($body, 'ADD KEY')) {
+                    // migrateAddConformanceIndexes(): 'table' => ['idx' => 'cols']
+                    $migAddIdx($nest[1], $e[1], $def);
+                }
+            }
+        }
+    }
+    $targets = [];
+    if (preg_match_all('/ALTER TABLE\s+`?(\w+)`?\s+ADD COLUMN\s+`?\$(?:col|name)`?/', $body, $tm)) $targets = $tm[1];
+    if (preg_match_all('/ALTER TABLE\s+`?(\w+)`?\s+ADD COLUMN\s+\{\$col\}/', $body, $tm2)) $targets = array_merge($targets, $tm2[1]);
+    $targets = array_values(array_unique($targets));
+    if (count($targets) === 1) {
+        preg_match_all('/\'(\w+)\'\s*=>\s*(?:"([^"]*)"|\'([^\']*)\')/', $body, $entries, PREG_SET_ORDER);
+        foreach ($entries as $e) {
+            $def = $e[2] !== '' ? $e[2] : $e[3];
+            if (preg_match($typeStart, $def)) $migAddCol($targets[0], $e[1], $def);
+        }
+    }
+    // foreach (['a', 'b'] as $col) + ALTER … ADD COLUMN $col DEF
+    if (preg_match('/foreach\s*\(\s*\[([^\]]+)\]\s+as\s+\$col\)/', $body, $fm)
+        && preg_match('/ALTER TABLE\s+`?(\w+)`?\s+ADD COLUMN\s+\$col\s+([A-Za-z][^;"]*?)(?="|\'|;|$)/', $body, $am)) {
+        preg_match_all('/\'(\w+)\'/', $fm[1], $names);
+        foreach ($names[1] as $colName) $migAddCol($am[1], $colName, $am[2]);
+    }
+}
+
+// Effective migrate definition per column: a MODIFY is the final word.
+$migEffective = [];
+$migConflicts = [];
+foreach ($migCols as $table => $cols) {
+    foreach ($cols as $col => $kinds) {
+        $migEffective[$table][$col] = $kinds['modify'] ?? $kinds['add'];
+        if (isset($kinds['add'], $kinds['modify'])
+            && conformanceNormType($kinds['add']) !== conformanceNormType($kinds['modify'])
+            && !($table === 'blog_posts' && $col === 'image_url')) {
+            // image_url is the documented exception: ADD VARCHAR(500) then
+            // MODIFY to TEXT inside one function is the convergence path,
+            // and the effective (modify) type is what schema.sql declares.
+            $migConflicts[] = "$table.$col declared as [{$kinds['add']}] then modified to [{$kinds['modify']}]";
+        }
+    }
+}
+
+// A. migrate → schema (columns + types)
+$driftA = [];
+foreach ($migEffective as $table => $cols) {
+    foreach ($cols as $col => $def) {
+        if (!isset($schemaFull[$table])) {
+            $driftA[] = "$table.$col declared by migration but table absent from schema.sql";
+            continue;
+        }
+        if (!isset($schemaFull[$table]['cols'][$col])) {
+            $driftA[] = "$table.$col declared by migration but not in schema.sql";
+            continue;
+        }
+        if (conformanceNormType($def) !== conformanceNormType($schemaFull[$table]['cols'][$col])) {
+            $driftA[] = "$table.$col type drift: migrate [$def] vs schema [{$schemaFull[$table]['cols'][$col]}]";
+        }
+    }
+}
+check('conformance A: every migrate-declared column exists in schema.sql with the same type', $driftA === [], implode('; ', array_slice($driftA, 0, 12)));
+
+// A2. migrate → schema (indexes)
+$driftA2 = [];
+foreach ($migIdx as $table => $indexes) {
+    foreach ($indexes as $name => $cols) {
+        if (!isset($schemaFull[$table]['idx'][$name])) {
+            $driftA2[] = "$table.$name declared by migration but not in schema.sql";
+        } elseif ($schemaFull[$table]['idx'][$name] !== $cols) {
+            $driftA2[] = "$table.$name column drift: migrate ($cols) vs schema ({$schemaFull[$table]['idx'][$name]})";
+        }
+    }
+}
+check('conformance A2: every migrate-declared index exists in schema.sql', $driftA2 === [], implode('; ', array_slice($driftA2, 0, 12)));
+
+    // Frozen initial-port baseline for the 15 core tables (Phase 7.1):
+    // columns/indexes created by the original schema.sql port, before
+    // migrateAdd*() coverage existed. DO NOT ADD ENTRIES — a new column
+    // or index on a core table goes through migrateAdd*() instead (see
+    // the structural rule in db/schema.sql's header). Entries may only
+    // ever be REMOVED when a migrateAdd*() call takes over coverage.
+    $coreBaseline = [
+        'users' => [
+            'cols' => ['id', 'email', 'password_hash', 'display_name', 'is_admin', 'role', 'email_verified', 'email_verify_token', 'email_verify_expires', 'password_reset_token', 'password_reset_expires', 'created_at'],
+            'idx'  => ['uq_users_email', 'idx_users_role', 'idx_users_verif'],
+        ],
+        'profiles' => [
+            'cols' => ['user_id', 'display_name', 'age', 'gender', 'city', 'country', 'sect', 'profession', 'bio', 'expectations', 'about_family', 'visibility', 'photos_visibility', 'is_verified', 'is_blocked', 'introduced_by', 'introduced_at', 'education_field', 'education_institution', 'employer', 'residency_status', 'build', 'hobbies', 'convert_status', 'pref_age_min', 'pref_age_max', 'pref_height_min_cm', 'pref_height_max_cm', 'pref_education', 'pref_location', 'pref_must_haves', 'video_url', 'created_at', 'updated_at'],
+            'idx'  => ['uq_profiles_username'],
+        ],
+        'interests' => [
+            'cols' => ['from_user_id', 'to_user_id', 'created_at'],
+            'idx'  => ['idx_interests_to'],
+        ],
+        'conversations' => [
+            'cols' => ['id', 'user_a', 'user_b', 'created_at', 'last_read_a', 'last_read_b'],
+            'idx'  => ['uq_conversation', 'idx_conv_user_a', 'idx_conv_user_b'],
+        ],
+        'messages' => [
+            'cols' => ['id', 'conversation_id', 'sender_id', 'body', 'created_at', 'attachment_path', 'attachment_type'],
+            'idx'  => ['idx_messages_conv'],
+        ],
+        'communities' => [
+            'cols' => ['id', 'name', 'icon', 'created_by', 'created_at'],
+            'idx'  => [],
+        ],
+        'posts' => [
+            'cols' => ['id', 'community_id', 'author_id', 'author_name', 'title', 'body', 'likes', 'is_hidden', 'created_at'],
+            'idx'  => ['idx_posts_community'],
+        ],
+        'replies' => [
+            'cols' => ['id', 'post_id', 'author_id', 'author_name', 'body', 'is_hidden', 'created_at'],
+            'idx'  => ['idx_replies_post'],
+        ],
+        'reports' => [
+            'cols' => ['id', 'reporter_id', 'target_type', 'target_id', 'reason', 'status', 'created_at'],
+            'idx'  => ['idx_reports_status'],
+        ],
+        'blocks' => [
+            'cols' => ['blocker_id', 'blocked_id', 'created_at'],
+            'idx'  => [],
+        ],
+        'verifications' => [
+            'cols' => ['id', 'user_id', 'kind', 'storage_path', 'status', 'review_note', 'reviewed_by', 'created_at', 'reviewed_at'],
+            'idx'  => ['idx_verifications_status'],
+        ],
+        'profile_drafts' => [
+            'cols' => ['id', 'created_by', 'creator_role', 'claim_token', 'claim_token_expires', 'short_code', 'gender', 'relationship', 'display_name', 'age', 'city', 'country', 'sect', 'profession', 'bio', 'expectations', 'about_family', 'contact_email', 'contact_phone', 'consent_attested', 'consent_attested_at', 'status', 'claimed_by', 'claimed_at', 'declined_at', 'scrubbed_at', 'last_sent_at', 'send_count', 'created_at'],
+            'idx'  => ['uq_draft_claim_token', 'uq_draft_short_code', 'idx_drafts_creator', 'idx_drafts_status'],
+        ],
+        'draft_events' => [
+            'cols' => ['id', 'draft_id', 'actor_id', 'event', 'detail', 'created_at'],
+            'idx'  => ['idx_draft_events_draft'],
+        ],
+        'client_events' => [
+            'cols' => ['id', 'kind', 'name', 'page', 'detail', 'user_id', 'visitor_hash', 'created_at'],
+            'idx'  => ['idx_ce_created', 'idx_ce_kind'],
+        ],
+        'guest_leads' => [
+            'cols' => ['id', 'email', 'source', 'city', 'unsub_token', 'unsubscribed', 'created_at', 'last_sent_at'],
+            'idx'  => ['uq_guest_leads_email'],
+        ],
+    ];
+
+// B. schema → migrate (columns + indexes), core tables via the baseline
+$driftB = [];
+foreach ($schemaFull as $table => $decl) {
+    $isCore = isset($coreBaseline[$table]);
+    foreach ($decl['cols'] as $col => $def) {
+        if (isset($migEffective[$table][$col])) continue;
+        if ($isCore && in_array($col, $coreBaseline[$table]['cols'], true)) continue;
+        $driftB[] = "$table.$col in schema.sql but no migrateAdd*() declares it (schema loop never runs on a mature DB)";
+    }
+    foreach ($decl['idx'] as $name => $cols) {
+        if (isset($migIdx[$table][$name])) continue;
+        if ($isCore && in_array($name, $coreBaseline[$table]['idx'], true)) continue;
+        $driftB[] = "$table.$name index in schema.sql but no migrateAdd*() declares it";
+    }
+}
+check('conformance B: every schema.sql column/index is reachable via migrateAdd*() (or the frozen core baseline)', $driftB === [], implode('; ', array_slice($driftB, 0, 12)));
+
+// C. migrate-internal definition conflicts
+check('conformance C: no column is defined two different ways inside migrate.php', $migConflicts === [], implode('; ', $migConflicts));
+
+// The three-way definition that motivated C, asserted by name so the
+// regression is unmistakable: profiles.contact_visibility must be the
+// schema.sql definition at every declaration site.
+check(
+    'profiles.contact_visibility converged on VARCHAR(16) NOT NULL',
+    ($migEffective['profiles']['contact_visibility'] ?? null) !== null
+        && conformanceNormType($migEffective['profiles']['contact_visibility']) === ['VARCHAR(16)', true]
+        && !str_contains($migrateSrc, "'contact_visibility' => \"VARCHAR(20)"),
+    'a divergent contact_visibility definition is back in migrate.php'
+);
+
 $waliExpected = ['token', 'user_id', 'revoked', 'created_at'];
 $missingWali = array_values(array_diff($waliExpected, $canonical['wali_links'] ?? []));
 check(
