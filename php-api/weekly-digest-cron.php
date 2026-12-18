@@ -113,65 +113,13 @@ try {
     // email when new REAL profiles joined that week (city-matched when
     // the lead gave a city). Same honesty gate as the member digest: no
     // new profiles → no email. Failures here never break the digest.
+    // Phase 6.3: the loop itself lives in lib/lead_digest.php, shared
+    // with the Admin → Guest Leads "Send digest now" action, so the two
+    // send paths can never drift.
     $leadStats = ['sent' => 0, 'skipped' => 0, 'failed' => 0];
     try {
-        $newProfiles = db()->query(
-            "SELECT p.display_name, p.city, p.country
-               FROM profiles p
-               JOIN users u ON u.id = p.user_id
-              WHERE u.created_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)
-                AND u.email_verified = 1
-                AND u.is_admin = 0 AND u.is_test = 0
-                AND p.is_seeded = 0
-                AND p.visibility <> 'private'
-                AND p.display_name <> ''
-              ORDER BY u.created_at DESC
-              LIMIT 25"
-        )->fetchAll();
-        if ($newProfiles) {
-            $leads = db()->query(
-                'SELECT email, city, unsub_token FROM guest_leads WHERE unsubscribed = 0'
-            )->fetchAll();
-            foreach ($leads as $lead) {
-                $leadEmail = (string)($lead['email'] ?? '');
-                if (!filter_var($leadEmail, FILTER_VALIDATE_EMAIL)) { $leadStats['skipped']++; continue; }
-                $leadCity = trim((string)($lead['city'] ?? ''));
-                $matches = $newProfiles;
-                if ($leadCity !== '') {
-                    $matches = array_values(array_filter($newProfiles, static function ($p) use ($leadCity) {
-                        return strcasecmp(trim((string)($p['city'] ?? '')), $leadCity) === 0;
-                    }));
-                }
-                if (!$matches) { $leadStats['skipped']++; continue; }
-                $lines = [];
-                foreach (array_slice($matches, 0, 6) as $p) {
-                    $place = trim((string)($p['city'] ?? '') . ', ' . (string)($p['country'] ?? ''), ', ');
-                    $lines[] = '- ' . (string)$p['display_name'] . ($place !== '' ? " ({$place})" : '');
-                }
-                $n = count($matches);
-                $subject = $n === 1 ? 'A new member joined Shia Rishta this week' : "{$n} new members joined Shia Rishta this week";
-                $unsub = 'https://shiarishta.com/api/leads/unsubscribe?e=' . urlencode($leadEmail) . '&t=' . urlencode((string)$lead['unsub_token']);
-                $body = "Assalamu alaikum,\n\n"
-                    . "New Shia Rishta members joined this week:\n\n"
-                    . implode("\n", $lines)
-                    . "\n\nBrowse all profiles: https://shiarishta.com/profiles/?utm_source=email&utm_medium=digest\n"
-                    . "Create your free profile: https://shiarishta.com/auth/register?utm_source=email&utm_medium=digest\n\n"
-                    . "You asked for new-profile alerts on shiarishta.com. Unsubscribe any time: {$unsub}\n\n"
-                    . "— Shia Rishta";
-                try {
-                    $result = mailSend(['to' => $leadEmail, 'subject' => $subject, 'text' => $body]);
-                    if (!empty($result['sent'])) {
-                        db()->prepare('UPDATE guest_leads SET last_sent_at = NOW() WHERE email = ?')->execute([$leadEmail]);
-                        $leadStats['sent']++;
-                    } else {
-                        $leadStats['failed']++;
-                        error_log('[weekly-digest] lead send failed: ' . (string)($result['error'] ?? 'unknown'));
-                    }
-                } catch (Throwable) {
-                    $leadStats['failed']++;
-                }
-            }
-        }
+        require_once __DIR__ . '/lib/lead_digest.php';
+        $leadStats = sendGuestLeadAlerts();
     } catch (Throwable $e) {
         error_log('[weekly-digest] lead alerts failed: ' . $e->getMessage());
     }

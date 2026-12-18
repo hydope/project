@@ -638,6 +638,15 @@ function aiListPosts(): void
     // decides, not the stale isAdmin JWT claim (A-03 sweep).
     $aiViewer = currentUser();
     $includeAll = $aiViewer !== null && userIsAdmin((string)$aiViewer['uid']);
+    // Phase 6.1: /blog's first paint waits on this list, and the guest
+    // variant is one deterministic payload (published-only, newest 100).
+    // It joins the guest browse cache (60s, anonymous only — the helper
+    // keys on the query string, so ?limit= variants stay distinct).
+    // Admins and signed-in members always bypass: their payload differs.
+    $guestCache = (!$includeAll && $aiViewer === null && function_exists('guestBrowseCacheFile'))
+        ? guestBrowseCacheFile('blog-posts', true)
+        : null;
+    if ($guestCache !== null) guestBrowseCacheServe($guestCache);
     // image_url was added by a later migration; if it hasn't run yet in
     // production, selecting it kills the whole query. Detect the column first.
     $hasImageUrl = false;
@@ -675,8 +684,10 @@ function aiListPosts(): void
 
     // Phase 1.3: tab counts on the Blog admin come from the ONE
     // blogCounts() query, not from counting this (LIMITed) page of rows.
-    json(['rows' => $rows, 'available' => true, 'counts' => blogCounts(),
-        'duplicateScheduledTitles' => blogScheduledDuplicateTitles()]);
+    $payload = ['rows' => $rows, 'available' => true, 'counts' => blogCounts(),
+        'duplicateScheduledTitles' => blogScheduledDuplicateTitles()];
+    if ($guestCache !== null) guestBrowseCacheStore($guestCache, $payload);
+    json($payload);
 }
 
 /** GET /api/ai/posts/:slug — a single published post with its body. */

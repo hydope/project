@@ -556,6 +556,12 @@ CREATE TABLE IF NOT EXISTS contact_messages (
   -- Set by an admin. Separates marketing mail from member enquiries so the
   -- inbox is triagable; the default view hides flagged rows.
   is_spam    TINYINT(1)   NOT NULL DEFAULT 0,
+  -- In-admin reply (Phase 6.3): written ONLY by the reply endpoint after
+  -- the mail send succeeds — status 'replied' can no longer be claimed
+  -- without a stored reply body, a timestamp and the replying admin.
+  reply_body TEXT         NULL,
+  replied_at DATETIME     NULL,
+  replied_by VARCHAR(320) NULL,
   created_at DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
   KEY idx_contact_status (status, created_at),
   KEY idx_contact_spam (is_spam)

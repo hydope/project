@@ -54,6 +54,7 @@ function migrateSchema(): void
     migrateAddBlogPostsTable();
     migrateAddBlogImageColumn();
     migrateAddContactSpamColumn();
+    migrateAddContactReplyColumns();
     migrateAddFavouritesTable();
     migrateAddAppSettingsTable();
     migrateAddDisappearingAndMatchmaker();
@@ -802,6 +803,36 @@ function migrateAddContactSpamColumn(): void
         error_log('[api] migration: added contact_messages.is_spam');
     } catch (Throwable $e) {
         error_log('[api] migration: contact_messages.is_spam — ' . substr($e->getMessage(), 0, 120));
+    }
+}
+
+/**
+ * In-admin support replies (Phase 6.3).
+ *
+ * The Support inbox could mark a message "replied" without any reply
+ * existing. These columns are written only by the reply endpoint after a
+ * successful mail send: the reply text, when it went, and which admin
+ * sent it. Declared in schema.sql too (conformance pair).
+ */
+function migrateAddContactReplyColumns(): void
+{
+    try {
+        $existing = [];
+        foreach (db()->query('SHOW COLUMNS FROM contact_messages')->fetchAll() as $c) {
+            $existing[strtolower((string)$c['Field'])] = true;
+        }
+        $adds = [
+            'reply_body' => 'TEXT NULL',
+            'replied_at' => 'DATETIME NULL',
+            'replied_by' => 'VARCHAR(320) NULL',
+        ];
+        foreach ($adds as $col => $def) {
+            if (isset($existing[$col])) continue;
+            db()->exec("ALTER TABLE contact_messages ADD COLUMN {$col} {$def}");
+            error_log("[api] migration: added contact_messages.{$col}");
+        }
+    } catch (Throwable $e) {
+        error_log('[api] migration: contact reply columns — ' . substr($e->getMessage(), 0, 120));
     }
 }
 

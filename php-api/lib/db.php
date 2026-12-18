@@ -199,6 +199,15 @@ function mutualInterest(string $a, string $b): bool
  */
 function profilesStats(): void
 {
+    // Phase 6.1: the homepage's first paint waits on this endpoint, and it
+    // ran the full roster scan on every hit. It joins the guest browse
+    // cache (routes/profiles.php, 60s file cache, anonymous only) — the
+    // payload is pure aggregates, identical for every guest. Signed-in
+    // requests bypass it, as with every other guest-cached endpoint.
+    $guestCache = function_exists('guestBrowseCacheFile')
+        ? guestBrowseCacheFile('stats', currentUser() === null)
+        : null;
+    if ($guestCache !== null) guestBrowseCacheServe($guestCache);
     // Same roster as the browse list: test accounts (is_test = 1) never
     // count — the browse SQL excludes them, and browsable must equal the
     // browse total or the homepage and the directory disagree again
@@ -268,7 +277,7 @@ function profilesStats(): void
         if (!empty($r['owner_test']) || isTestShellRow($r)) $shellsHidden++;
     }
 
-    json([
+    $payload = [
         'members' => count($real),
         'browsable' => $browsable,
         'cities' => count($cities),
@@ -279,7 +288,9 @@ function profilesStats(): void
         // Names only — a city label a member published themselves.
         'topCities' => array_slice(array_keys($cities), 0, 6),
         'testShellsHidden' => $shellsHidden,
-    ]);
+    ];
+    if ($guestCache !== null) guestBrowseCacheStore($guestCache, $payload);
+    json($payload);
 }
 
 // A moderation block is active when is_blocked is set AND (it is permanent —

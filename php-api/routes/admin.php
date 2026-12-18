@@ -517,6 +517,7 @@ function routeAdmin(string $method, array $segments): void
         if ($verb === 'reject')  { adminRejectVerification((string)$segments[1]); return; }
     }
     if ($method === 'GET' && $action === 'overview') { adminOverview(); return; }
+    if ($method === 'GET' && $action === 'recent-signups') { adminRecentSignups(); return; }
     if ($method === 'GET' && $action === 'health') { adminHealth(); return; }
     if ($method === 'GET' && $action === 'analytics') { adminAnalytics(); return; }
     if ($method === 'GET' && $action === 'engagement') { adminEngagement(); return; }
@@ -626,6 +627,11 @@ function routeAdmin(string $method, array $segments): void
     // POST /api/admin/leads/delete — remove one guest lead.
     if ($method === 'POST' && $action === 'leads' && ($segments[1] ?? null) === 'delete') {
         adminLeadDelete();
+        return;
+    }
+    // POST /api/admin/leads/digest — send the guest-lead digest now (Phase 6.3).
+    if ($method === 'POST' && $action === 'leads' && ($segments[1] ?? null) === 'digest') {
+        adminLeadsDigest();
         return;
     }
 
@@ -933,8 +939,36 @@ function adminOverview(): void
         $recon['balanced'] = ($recon['real'] + $recon['seeded'] + $recon['test'] + $recon['admin']) === $recon['total'];
     } catch (Throwable) { /* advisory line only */ }
 
+    // Phase 6.1: the dashboard's 7/30/90-day range buttons must change real
+    // numbers, not just redraw the chart. The KPI cards above are
+    // fixed-window by their labels (24h / 7d), so the range drives its own
+    // honestly-labelled strip: new real members, messages and interests
+    // inside the selected window, both-sides-real like every other count.
+    $rangeParam = (string)($_GET['range'] ?? '30d');
+    $rangeDays = ['7d' => 7, '30d' => 30, '90d' => 90][$rangeParam] ?? 30;
+    $rangeStats = null;
+    try {
+        $rangeStats = [
+            'days' => $rangeDays,
+            'newMembers' => (int)db()->query(
+                "SELECT COUNT(*) AS n FROM users u {$joinP} WHERE {$real} AND u.created_at > DATE_SUB(UTC_TIMESTAMP(), INTERVAL {$rangeDays} DAY)"
+            )->fetch()['n'],
+            'messages' => (int)db()->query(
+                "SELECT COUNT(*) AS n FROM messages m JOIN conversations c ON c.id = m.conversation_id
+                  WHERE m.created_at > DATE_SUB(UTC_TIMESTAMP(), INTERVAL {$rangeDays} DAY)
+                    AND " . $realSide('c.user_a') . ' AND ' . $realSide('c.user_b')
+            )->fetch()['n'],
+            'interests' => (int)db()->query(
+                "SELECT COUNT(*) AS n FROM interests i
+                  WHERE i.created_at > DATE_SUB(UTC_TIMESTAMP(), INTERVAL {$rangeDays} DAY)
+                    AND " . $realSide('i.from_user_id') . ' AND ' . $realSide('i.to_user_id')
+            )->fetch()['n'],
+        ];
+    } catch (Throwable) { /* advisory strip only */ }
+
     // COUNT(*) comes back as a string from MySQL — cast for numeric parity.
     json([
+        'rangeStats' => $rangeStats,
         'avgCompleteness' => $compN > 0 ? ['pct' => (int)round((float)$compRow['avg_score']), 'n' => $compN] : null,
         'responseRate' => $respN > 0 ? ['pct' => (int)round($responded * 100 / $respN), 'responded' => $responded, 'n' => $respN] : null,
         'totalMembers' => $recon['real'],
@@ -953,6 +987,77 @@ function adminOverview(): void
         'verification' => verificationCounts(),
         'reconciliation' => $recon,
     ]);
+}
+
+/**
+ * GET /api/admin/recent-signups — the newest accounts, WITH anomaly flags
+ * (Phase 6.3). The dashboard used to have no signup list at all, and the
+ * members list shows rows raw: a 99-year-old "member" or the fifth
+ * account with the same name looked like every other row. Flags are
+ * computed here, once: age outliers (under 18 or over 80, from DOB when
+ * present, else the profile's stated age) and duplicate-name clusters
+ * (the same normalised display name on 2+ accounts site-wide). Nothing
+ * is hidden or removed — the flag is a prompt to look, not a verdict.
+ */
+function adminRecentSignups(): void
+{
+    requireAdminUser();
+    $limit = max(1, min(50, (int)($_GET['limit'] ?? 15)));
+    try {
+        $rows = db()->query(
+            "SELECT u.id, u.email, u.display_name, u.created_at, u.date_of_birth,
+                    u.is_test, u.email_verified, p.age AS profile_age, p.is_seeded AS profile_seeded
+               FROM users u
+               LEFT JOIN profiles p ON p.user_id = u.id
+              WHERE u.is_admin = 0
+              ORDER BY u.created_at DESC
+              LIMIT {$limit}"
+        )->fetchAll();
+        // Duplicate-name clusters are site-wide, not just within this page:
+        // a name is a cluster when 2+ accounts carry it at all.
+        $dupes = [];
+        foreach (db()->query(
+            "SELECT LOWER(TRIM(display_name)) AS k, COUNT(*) AS n FROM users
+              WHERE is_admin = 0 AND TRIM(COALESCE(display_name, '')) <> ''
+              GROUP BY k HAVING n >= 2"
+        )->fetchAll() as $d) {
+            $dupes[(string)$d['k']] = (int)$d['n'];
+        }
+    } catch (Throwable $e) {
+        error_log('[admin] recent signups failed: ' . substr($e->getMessage(), 0, 120));
+        json(['rows' => [], 'error' => 'recent signups unavailable']);
+    }
+    $out = [];
+    foreach ($rows as $r) {
+        $age = null;
+        $dob = (string)($r['date_of_birth'] ?? '');
+        if ($dob !== '' && $dob !== '0000-00-00') {
+            $ts = strtotime($dob);
+            if ($ts !== false) $age = (int)floor((time() - $ts) / 31557600);
+        }
+        if ($age === null && ($r['profile_age'] ?? null) !== null) {
+            $age = (int)$r['profile_age'];
+        }
+        $flags = [];
+        if ($age !== null && $age < 18) $flags[] = ['kind' => 'age_under_18', 'label' => "Age {$age} — under 18"];
+        if ($age !== null && $age > 80) $flags[] = ['kind' => 'age_over_80', 'label' => "Age {$age} — over 80"];
+        $nameKey = strtolower(trim((string)($r['display_name'] ?? '')));
+        if ($nameKey !== '' && isset($dupes[$nameKey])) {
+            $flags[] = ['kind' => 'duplicate_name', 'label' => "Name on {$dupes[$nameKey]} accounts"];
+        }
+        if (!empty($r['is_test'])) $flags[] = ['kind' => 'test', 'label' => 'Test account'];
+        if (!empty($r['profile_seeded'])) $flags[] = ['kind' => 'seeded', 'label' => 'Seeded profile'];
+        $out[] = [
+            'id' => (string)$r['id'],
+            'displayName' => (string)($r['display_name'] ?? ''),
+            'email' => (string)($r['email'] ?? ''),
+            'createdAt' => (string)($r['created_at'] ?? ''),
+            'age' => $age,
+            'emailVerified' => !empty($r['email_verified']),
+            'flags' => $flags,
+        ];
+    }
+    json(['rows' => $out]);
 }
 
 /**
@@ -3524,6 +3629,28 @@ function adminDeleteUser(string $userId): void
         'displayName' => (string)$row['display_name'],
     ]);
     json(['ok' => true, 'id' => $row['id'], 'email' => $row['email']]);
+}
+
+/**
+ * POST /api/admin/leads/digest — run the guest-lead alert send on demand
+ * (Phase 6.3). Uses the SAME sendGuestLeadAlerts() the Sunday cron uses
+ * (lib/lead_digest.php): same honesty gate (no new real profiles in 7
+ * days → nothing sent, and the response says why), same city matching,
+ * and last_sent_at is stamped per lead on accepted sends — which is
+ * what fills the page's "Last emailed" column truthfully.
+ */
+function adminLeadsDigest(): void
+{
+    requireAdminUser();
+    require_once __DIR__ . '/../lib/lead_digest.php';
+    try {
+        $stats = sendGuestLeadAlerts();
+    } catch (Throwable $e) {
+        error_log('[admin] lead digest failed: ' . substr($e->getMessage(), 0, 140));
+        je('The digest run failed — see the server log. No “Last emailed” stamps were written for failed sends.', 500);
+    }
+    auditLog('lead.digest_sent', 'guest_lead', 'all', $stats);
+    json(['ok' => true] + $stats);
 }
 
 // POST /api/admin/leads/delete — remove one guest lead by email (P2).
