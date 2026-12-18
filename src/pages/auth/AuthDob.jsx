@@ -129,10 +129,10 @@ export default function AuthDob() {
           <span id="authdob-label" className="block mb-1.5 text-sm font-medium" style={{ color: 'var(--color-ink-secondary)' }}>
             Date of Birth
           </span>
-          <div className="grid grid-cols-[0.85fr_1.35fr_1fr] gap-2" role="group" aria-labelledby="authdob-label">
+          <div className="grid grid-cols-[1fr_1.35fr_1fr] gap-2" role="group" aria-labelledby="authdob-label">
             <div>
               <label htmlFor="authDobDay" className="sr-only">Day of birth</label>
-              <select id="authDobDay" value={parts.day} onChange={handleChange('day')} required className="input w-full" style={{ background: 'var(--color-surface)', borderColor: 'var(--color-border)' }}>
+              <select id="authDobDay" value={parts.day} onChange={handleChange('day')} required className="input dob-select w-full" style={{ background: 'var(--color-surface)', borderColor: 'var(--color-border)' }}>
                 <option value="">Day</option>
                 {Array.from({ length: maxDay }, (_, i) => String(i + 1).padStart(2, '0')).map((d) => (
                   <option key={d} value={d}>{Number(d)}</option>
@@ -141,7 +141,7 @@ export default function AuthDob() {
             </div>
             <div>
               <label htmlFor="authDobMonth" className="sr-only">Month of birth</label>
-              <select id="authDobMonth" value={parts.month} onChange={handleChange('month')} required className="input w-full" style={{ background: 'var(--color-surface)', borderColor: 'var(--color-border)' }}>
+              <select id="authDobMonth" value={parts.month} onChange={handleChange('month')} required className="input dob-select w-full" style={{ background: 'var(--color-surface)', borderColor: 'var(--color-border)' }}>
                 <option value="">Month</option>
                 {MONTH_OPTIONS.map((m) => (
                   <option key={m.value} value={m.value}>{m.label}</option>
@@ -150,7 +150,7 @@ export default function AuthDob() {
             </div>
             <div>
               <label htmlFor="authDobYear" className="sr-only">Year of birth</label>
-              <select id="authDobYear" value={parts.year} onChange={handleChange('year')} required className="input w-full" style={{ background: 'var(--color-surface)', borderColor: 'var(--color-border)' }}>
+              <select id="authDobYear" value={parts.year} onChange={handleChange('year')} required className="input dob-select w-full" style={{ background: 'var(--color-surface)', borderColor: 'var(--color-border)' }}>
                 <option value="">Year</option>
                 {YEAR_OPTIONS.map((y) => (
                   <option key={y} value={y}>{y}</option>

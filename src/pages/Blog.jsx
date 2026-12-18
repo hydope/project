@@ -68,8 +68,12 @@ export default function Blog() {
           <p style={{ color: 'var(--color-ink-secondary)', fontSize: '1.0625rem' }}>Thoughtful articles on intentional matchmaking.</p>
         </section>
         <section style={{ maxWidth: '1200px', margin: '0 auto', padding: '0 1.5rem 4rem' }}>
-          <div className="flex gap-2 mb-6 overflow-x-auto pb-2 no-scrollbar">
+          {/* Phase 6.2: the scroll row needs end padding INSIDE the
+              scroller — without it the last pill ("Guardians") sat flush
+              against the section edge and read as cut off at phone width. */}
+          <div className="flex gap-2 mb-6 overflow-x-auto pb-2 pr-4 no-scrollbar" style={{ scrollPaddingRight: '1rem' }}>
             {categories.map(cat => (<button key={cat} onClick={() => setActiveCategory(cat)} className={'flex-none px-4 py-2 rounded-xl text-sm font-medium whitespace-nowrap transition-all ' + (activeCategory === cat ? 'button primary' : 'button ghost')} style={activeCategory === cat ? {} : { border: '1px solid var(--color-border)', color: 'var(--color-ink-secondary)' }}>{cat}</button>))}
+            <span aria-hidden="true" className="flex-none w-1" />
           </div>
           {filtered.length === 0 ? (
             <div className="empty-state text-center py-12">

@@ -483,7 +483,7 @@ export default function MainLayout({ children }) {
               animate={{ x: 0 }}
               exit={{ x: -280 }}
               transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-              className="fixed inset-y-0 left-0 z-50 w-[280px] p-4 lg:hidden flex flex-col"
+              className="fixed inset-y-0 left-0 z-50 w-[280px] p-4 lg:hidden flex flex-col overflow-hidden"
               style={{
                 backgroundColor: 'var(--color-surface)',
                 borderRight: '1px solid var(--color-border)',
@@ -496,7 +496,14 @@ export default function MainLayout({ children }) {
                   <X className="w-5 h-5" />
                 </button>
               </div>
-              <Nav isLoggedIn={isLoggedIn} isAdmin={isAdmin} isMatchmaker={isMatchmaker} pendingSubmissions={pendingSubmissions} isActive={isActive} onNavigate={() => setMobileNavOpen(false)} inAdmin={inAdmin} />
+              {/* Phase 6.2: the nav scrolls inside the drawer. It used to
+                  render in the drawer's flex column with no overflow, so on
+                  phone-height viewports the middle sections (Connect →
+                  Messages) were pushed past the visible area and read as
+                  hidden behind the drawer footer. */}
+              <div className="flex-1 min-h-0 overflow-y-auto">
+                <Nav isLoggedIn={isLoggedIn} isAdmin={isAdmin} isMatchmaker={isMatchmaker} pendingSubmissions={pendingSubmissions} isActive={isActive} onNavigate={() => setMobileNavOpen(false)} inAdmin={inAdmin} />
+              </div>
               <div className="sidebar-footer">
                 <button onClick={() => { setCmdOpen(true); setMobileNavOpen(false); }} className="sidebar-nav-btn">
                   <Search className="w-4 h-4" /> Search

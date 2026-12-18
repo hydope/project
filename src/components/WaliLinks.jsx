@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link2, Copy, Check, Trash2, Plus } from 'lucide-react';
 import { http } from '../lib/api/transport';
+import { formatDateShort, formatDateTime, parseServerTime } from '../lib/format';
 import ConfirmDialog from './ConfirmDialog';
 
 // Wali (guardian) invite links — the member generates a read-only link for a
@@ -136,10 +137,10 @@ export default function WaliLinks() {
                   ? <p className="text-xs font-mono truncate text-muted">{l.url}</p>
                   : <p className="text-xs text-muted">Link shown once at creation — if you lost it, revoke this one and generate a new link.</p>}
                 <p className="text-[11px] text-muted">
-                  Created {new Date(l.createdAt).toLocaleDateString()}
+                  Created {formatDateShort(l.createdAt) || ''}
                   {l.revoked && (
                     l.restorable
-                      ? ` — revoked. Restore available until ${new Date(new Date(l.revokedAt).getTime() + 24 * 3600 * 1000).toLocaleString()}`
+                      ? ` — revoked. Restore available until ${formatDateTime(new Date(parseServerTime(l.revokedAt) + 24 * 3600 * 1000).toISOString()) || ''}`
                       : ' — revoked. Restore window has passed; generate a new link instead.'
                   )}
                 </p>

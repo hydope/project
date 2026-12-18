@@ -46,28 +46,19 @@ function initials(name) {
   return ((parts[0]?.[0] || 'M') + (parts[1]?.[0] || '')).toUpperCase();
 }
 
-function timeAgo(iso) {
-  try {
-    const t = new Date(iso).getTime();
-    if (Number.isNaN(t)) return '';
-    const mins = Math.max(0, Math.round((Date.now() - t) / 60000));
-    if (mins < 1) return 'Just now';
-    if (mins < 60) return `${mins}m ago`;
-    const hrs = Math.round(mins / 60);
-    if (hrs < 24) return `${hrs}h ago`;
-    const days = Math.round(hrs / 24);
-    if (days < 7) return `${days}d ago`;
-    return new Date(iso).toLocaleDateString();
-  } catch { return ''; }
-}
+// Phase 6 (S2-2): the local timeAgo/clockTime duplicates that lived here
+// parsed raw timestamps with bare `new Date(iso)`; both now come from
+// lib/format, where parseServerTime normalises MySQL datetimes first.
+import { timeAgo, clockTime, parseServerTime, formatDateShort } from '../lib/format';
 
 // Matches-only presence for the chat header (2026-12-17): the server sends
 // convo.presence only for mutual matches — null for everyone else.
 function chatPresence(presence) {
   if (!presence) return null;
   if (presence.state === 'online') return 'Online now';
-  const t = presence.lastActiveAt ? new Date(presence.lastActiveAt) : null;
-  if (!t || Number.isNaN(t.getTime())) return null;
+  const pt = presence.lastActiveAt ? parseServerTime(presence.lastActiveAt) : NaN;
+  const t = Number.isNaN(pt) ? null : new Date(pt);
+  if (!t) return null;
   const time = t.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   if (presence.state === 'today') return `Last seen today at ${time}`;
   if (presence.state === 'week') return `Last seen ${t.toLocaleDateString([], { weekday: 'short' })} at ${time}`;
@@ -76,20 +67,7 @@ function chatPresence(presence) {
 
 // Thread bubbles show the member's own local clock time (like the apps),
 // not a relative label: "8:21 PM" today, "Yesterday · 8:21 PM", then
-// "Dec 12 · 8:21 PM". Server timestamps arrive as ISO UTC (…Z), so the
-// parse is the true instant and the render is viewer-local.
-function clockTime(iso) {
-  try {
-    const d = new Date(iso);
-    if (Number.isNaN(d.getTime())) return '';
-    const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-    const startOf = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
-    const days = Math.round((startOf(new Date()) - startOf(d)) / 86400000);
-    if (days <= 0) return time;
-    if (days === 1) return `Yesterday · ${time}`;
-    return `${d.toLocaleDateString([], { month: 'short', day: 'numeric' })} · ${time}`;
-  } catch { return ''; }
-}
+// "Dec 12 · 8:21 PM" — clockTime in lib/format (imported above).
 
 function Avatar({ name, size = 'w-10 h-10' }) {
   return (
@@ -951,7 +929,7 @@ function ChatPane({ convo, messages, onBack, onSend, onSendImage, onBlock, onUnm
         <div className="px-4 py-4 flex-shrink-0 text-center" style={{ borderTop: '1px solid var(--color-border)', background: 'var(--color-surface)' }} role="status">
           <p className="text-sm font-semibold" style={{ color: 'var(--color-ink)' }}>
             {closedInfo.byMe ? 'You ended this conversation politely' : 'This conversation has ended'}
-            {closedInfo.at ? ` · ${new Date(closedInfo.at).toLocaleDateString([], { month: 'short', day: 'numeric' })}` : ''}
+            {closedInfo.at ? ` · ${formatDateShort(closedInfo.at) || ''}` : ''}
           </p>
           <p className="text-xs mt-1" style={{ color: 'var(--color-ink-tertiary)' }}>
             The match was removed for both of you. You can still read everything above.

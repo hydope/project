@@ -788,6 +788,19 @@ select.input {
   cursor: pointer;
 }
 
+/* Segmented DOB selects (Phase 6.2): in the three-column Day/Month/Year
+   grid the Day column is ~80px wide, and select.input's 0.875rem left
+   padding + 2.25rem chevron reserve left ~46px for text — the "Day"
+   placeholder clipped to "Da" at phone width (critic Finding 26).
+   The compact variant halves both paddings and moves the chevron in,
+   and the grids give Day a full 1fr with a 4.5rem floor. */
+select.input.dob-select {
+  padding-left: 0.55rem;
+  padding-right: 1.55rem;
+  background-position: right 0.45rem center;
+  min-width: 4.5rem;
+}
+
 /* Inputs with a leading icon / prefix or a trailing icon button
    ------------------------------------------------------------
    `.input` is an unlayered component rule and `input.input` (0,1,1) beats
@@ -977,6 +990,16 @@ body.nav-open [data-feedback-widget] {
    profile card's corner (Syed's live audit, 2026-11-29). MainLayout
    tags <body> with route-profiles there; the FAB lifts clear of the
    grid (the page's own bottom padding does the rest). */
+/* Phase 6.2 floating-button slots: feedback owns bottom-LEFT, the AI
+   assistant owns bottom-RIGHT, and neither may sit under the homepage's
+   sticky mobile join bar (z-60, ~56px tall at bottom:12px) — on the home
+   route both lift above it, exactly as the browse route already did. */
+body.route-home .ai-fab {
+  bottom: 5.5rem;
+}
+body.route-home [data-feedback-widget] {
+  bottom: 5.5rem !important;
+}
 body.route-profiles .ai-fab {
   bottom: 5.5rem;
 }
@@ -1303,6 +1326,10 @@ body.route-profiles .ai-fab {
   z-index: 50;
   display: flex;
   flex-direction: column;
+  /* Phase 6.2: the admin nav is long — without a scroll region its lower
+     sections were clipped off-screen with no way to reach them. */
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 1.1rem 0.9rem;
   background: color-mix(in srgb, var(--color-surface) 85%, transparent);
   backdrop-filter: blur(18px) saturate(150%);

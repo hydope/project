@@ -135,6 +135,32 @@ export function isStaleActivity(iso) {
   return Date.now() - t > 7 * 24 * 3600 * 1000;
 }
 
+/** "29 Nov 2026, 14:05" — full local date-time of a server timestamp.
+ * Null for missing/invalid input. Added Phase 6 (2026-12-17) so admin
+ * surfaces stop hand-rolling `new Date(rawMysqlString)` (S2-2 class). */
+export function formatDateTime(value) {
+  if (!value) return null;
+  const t = parseServerTime(value);
+  if (Number.isNaN(t)) return null;
+  const d = new Date(t);
+  return `${d.getDate()} ${SHORT_MONTHS[d.getMonth()]} ${d.getFullYear()}, ${d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}`;
+}
+
+/** Thread clock label: "8:21 PM" today, "Yesterday · 8:21 PM", then
+ * "Dec 12 · 8:21 PM". Moved here from Messages.jsx (Phase 6, S2-2) so
+ * the one implementation parses through parseServerTime. */
+export function clockTime(value) {
+  const t = parseServerTime(value);
+  if (Number.isNaN(t)) return '';
+  const d = new Date(t);
+  const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const startOf = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const days = Math.round((startOf(new Date()) - startOf(d)) / 86400000);
+  if (days <= 0) return time;
+  if (days === 1) return `Yesterday · ${time}`;
+  return `${d.toLocaleDateString([], { month: 'short', day: 'numeric' })} · ${time}`;
+}
+
 /** Relative time ("2h ago", "3d ago") — falls back to a short date for old items. */
 export function timeAgo(iso) {
   const t = parseServerTime(iso);

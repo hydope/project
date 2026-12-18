@@ -362,10 +362,10 @@ export default function Register() {
 
             <div>
               <span id="dob-label" className="block mb-1.5 text-sm font-medium" style={{ color: 'var(--color-ink-secondary)' }}>Date of Birth</span>
-              <div className="grid grid-cols-[0.85fr_1.35fr_1fr] gap-2" role="group" aria-labelledby="dob-label">
+              <div className="grid grid-cols-[1fr_1.35fr_1fr] gap-2" role="group" aria-labelledby="dob-label">
                 <div>
                   <label htmlFor="dobDay" className="sr-only">Day of birth</label>
-                  <select id="dobDay" name="dobDay" value={dobDay} onChange={handleDobChange('day')} required className="input w-full" style={{ background: 'var(--color-surface)', borderColor: 'var(--color-border)' }}>
+                  <select id="dobDay" name="dobDay" value={dobDay} onChange={handleDobChange('day')} required className="input dob-select w-full" style={{ background: 'var(--color-surface)', borderColor: 'var(--color-border)' }}>
                     <option value="">Day</option>
                     {Array.from({ length: maxDobDay }, (_, i) => String(i + 1).padStart(2, '0')).map(d => (
                       <option key={d} value={d}>{Number(d)}</option>
@@ -374,7 +374,7 @@ export default function Register() {
                 </div>
                 <div>
                   <label htmlFor="dobMonth" className="sr-only">Month of birth</label>
-                  <select id="dobMonth" name="dobMonth" value={dobMonth} onChange={handleDobChange('month')} required className="input w-full" style={{ background: 'var(--color-surface)', borderColor: 'var(--color-border)' }}>
+                  <select id="dobMonth" name="dobMonth" value={dobMonth} onChange={handleDobChange('month')} required className="input dob-select w-full" style={{ background: 'var(--color-surface)', borderColor: 'var(--color-border)' }}>
                     <option value="">Month</option>
                     {MONTH_OPTIONS.map(m => (
                       <option key={m.value} value={m.value}>{m.label}</option>
@@ -383,7 +383,7 @@ export default function Register() {
                 </div>
                 <div>
                   <label htmlFor="dobYear" className="sr-only">Year of birth</label>
-                  <select id="dobYear" name="dobYear" value={dobYear} onChange={handleDobChange('year')} required className="input w-full" style={{ background: 'var(--color-surface)', borderColor: 'var(--color-border)' }}>
+                  <select id="dobYear" name="dobYear" value={dobYear} onChange={handleDobChange('year')} required className="input dob-select w-full" style={{ background: 'var(--color-surface)', borderColor: 'var(--color-border)' }}>
                     <option value="">Year</option>
                     {YEAR_OPTIONS.map(y => (
                       <option key={y} value={y}>{y}</option>

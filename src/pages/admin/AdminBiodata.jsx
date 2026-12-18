@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import Layout from '@/layouts/AdminLayout';
 import { http } from '@/lib/api/transport';
+import { formatDateTime } from '@/lib/format';
 import { FileText, Search, Calendar, User, Camera, RefreshCw, ChevronDown, BarChart3 } from 'lucide-react';
 
 /**
@@ -173,7 +174,7 @@ export default function AdminBiodata() {
                       </p>
                       <p className="text-[11px] text-muted mt-0.5 flex items-center gap-1">
                         <Calendar className="w-3 h-3" />
-                        {r.created_at ? new Date(r.created_at).toLocaleString() : ''}
+                        {r.created_at ? (formatDateTime(r.created_at) || '') : ''}
                         {r.actor_label ? ` · ${r.actor_label}` : ''}
                       </p>
                     </div>

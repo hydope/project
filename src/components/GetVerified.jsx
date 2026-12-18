@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { BadgeCheck, Camera, ShieldCheck } from 'lucide-react';
 import { api } from '../lib/api/client';
+import { formatDateShort } from '../lib/format';
 import { useAuth } from '../lib/auth/AuthContext';
 
 const MAX_BYTES = 1_500_000;
@@ -93,7 +94,7 @@ export default function GetVerified() {
         <ul className="space-y-2">
           {mine.map((v) => (
             <li key={v.id} className="flex items-center justify-between text-sm p-3 rounded-lg" style={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)' }}>
-              <span style={{ color: 'var(--color-ink-secondary)' }}>{v.kind === 'selfie' ? 'Selfie' : 'ID document'} · {new Date(v.created_at).toLocaleDateString()}</span>
+              <span style={{ color: 'var(--color-ink-secondary)' }}>{v.kind === 'selfie' ? 'Selfie' : 'ID document'} · {formatDateShort(v.created_at) || ''}</span>
               <span className="text-xs font-semibold" style={{ color: statusColor(v.status) }}>
                 {v.status === 'approved' ? 'Verified ✓' : v.status === 'rejected' ? (v.review_note || 'Rejected — please resubmit') : 'In review'}
               </span>

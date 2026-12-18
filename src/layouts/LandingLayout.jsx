@@ -225,6 +225,14 @@ function LandingHeader() {
     setMobileNavOpen(false);
   }, [location.pathname]);
 
+  // Phase 6.2: MainLayout toggles body.nav-open while its drawer is open
+  // so the floating buttons hide; the landing drawer never did, so the
+  // AI/feedback buttons painted over it. Same contract here.
+  useEffect(() => {
+    document.body.classList.toggle('nav-open', mobileNavOpen);
+    return () => document.body.classList.remove('nav-open');
+  }, [mobileNavOpen]);
+
   // Keep keyboard focus in the floating panel while it is open.
   useEffect(() => {
     if (!mobileNavOpen) return;

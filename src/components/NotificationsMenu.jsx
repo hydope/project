@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Bell, X } from 'lucide-react';
 import { useAuth } from '../lib/auth/AuthContext';
 import { http } from '../lib/api/transport';
+import { timeAgo } from '../lib/format';
 
 // Shared notification bell — used in the public landing header AND the
 // authenticated member sidebar, so members see notifications where they live.
@@ -162,7 +163,7 @@ export default function NotificationsMenu({ className = 'landing-icon-btn' }) {
                   <p className="text-xs font-semibold" style={{ color: 'var(--color-ink)' }}>{n.title}</p>
                   {n.body && <p className="text-xs" style={{ color: 'var(--color-ink-secondary)' }}>{n.body}</p>}
                   <p className="text-[10px]" style={{ color: 'var(--color-ink-tertiary)' }}>
-                    {new Date(n.createdAt).toLocaleDateString()}
+                    {timeAgo(n.createdAt)}
                   </p>
                 </button>
               ))}

@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import Layout from '@/layouts/AdminLayout';
 import { http } from '@/lib/api/transport';
+import { parseServerTime } from '@/lib/format';
 import { Mail, RefreshCw, Search, Trash2, ArrowLeft, Paperclip, Plug } from 'lucide-react';
 
 /**
@@ -19,8 +20,10 @@ import { Mail, RefreshCw, Search, Trash2, ArrowLeft, Paperclip, Plug } from 'luc
 
 function fmtDate(s) {
   if (!s) return '';
-  const d = new Date(s);
-  return Number.isNaN(d.getTime()) ? String(s) : d.toLocaleString();
+  // Mail headers carry RFC-2822 dates, DB rows carry MySQL datetimes —
+  // parseServerTime normalises both (Phase 6, S2-2 sweep).
+  const t = parseServerTime(s);
+  return Number.isNaN(t) ? String(s) : new Date(t).toLocaleString();
 }
 
 export default function AdminMail() {

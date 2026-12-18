@@ -247,7 +247,9 @@ export default function Settings() {
 
   const [notifications, setNotifications] = useState({
     emailInterests: true, emailMessages: true, emailMatches: true, emailWeeklyDigest: true,
-    pushMessages: true, pushMatches: false, pushProfileViews: false
+    // Phase 6.3: the push* keys are gone from state and UI — push is not
+    // live, and a saved-but-never-sent toggle is a dead control. Stored
+    // prefs from before keep their push keys server-side, simply unread.
   });
   const [notifNote, setNotifNote] = useState('');
 
@@ -1199,16 +1201,13 @@ export default function Settings() {
             {activeTab === 'notifications' && (
               <div className="space-y-6">
                 <h2 className="text-xl font-semibold text-ink">Notifications</h2>
-                <p className="text-sm text-muted">Email notifications are sent from the server when the event happens; turning one off stops the email. Push notifications are saved, but push is not live yet — nothing is sent until it is.</p>
+                <p className="text-sm text-muted">Email notifications are sent from the server when the event happens; turning one off stops the email. Push notifications are not available yet — when they launch, their controls will appear here.</p>
                 {notifNote && <p className="text-sm text-red-600">{notifNote}</p>}
                 {[
                   { key: 'emailInterests', label: 'New interest (email)' },
                   { key: 'emailMatches', label: 'New matches (email)' },
                   { key: 'emailMessages', label: 'New messages (email)' },
-                  { key: 'emailWeeklyDigest', label: 'Weekly activity digest', hint: 'Sent on Sundays, only when you have new activity.' },
-                  { key: 'pushMessages', label: 'New messages (push)', hint: 'Saved, but push is not live yet — nothing is sent.' },
-                  { key: 'pushMatches', label: 'New matches (push)', hint: 'Saved, but push is not live yet — nothing is sent.' },
-                  { key: 'pushProfileViews', label: 'Profile views (push)', hint: 'Saved, but push is not live yet — nothing is sent.' }
+                  { key: 'emailWeeklyDigest', label: 'Weekly activity digest', hint: 'Sent on Sundays, only when you have new activity.' }
                 ].map(item => (
                   <div key={item.key} className="flex items-center justify-between py-3 border-b border-line/10 last:border-0">
                     <span className="text-sm font-medium text-ink">{item.label}{item.hint ? <span className="block text-xs font-normal text-muted">{item.hint}</span> : null}</span>
