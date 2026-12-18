@@ -3,6 +3,7 @@ import { Suspense, useLayoutEffect } from 'react';
 import { lazyRetry } from './lib/lazyRetry';
 import { RequireAuth, RequireAdmin, GuardiansRedirect } from './layouts/Guards';
 import Seo from './components/Seo';
+import RouteWatchdog from './components/RouteWatchdog';
 import { tagLandingSlugs } from './data/tagLandingPages.js';
 
 // Route-based code splitting — each page loads only when visited,
@@ -148,6 +149,7 @@ function LazyRoute({ component: Component, dark = false }) {
     <ChunkErrorBoundary>
       <Seo />
       <ScrollToTop />
+      <RouteWatchdog />
       <Suspense fallback={<PageSkeleton dark={dark} />}>
         <Component />
       </Suspense>
