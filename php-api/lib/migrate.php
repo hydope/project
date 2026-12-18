@@ -93,6 +93,7 @@ function migrateSchema(): void
     migrateAddWaliExpiryColumn();
     migrateAddAdminOpsTables();
     migrateAddSignatureMvpTables();
+    migrateAddConversationClosedColumns();
 
     // Cheap "already migrated" probe. Must check a LATE table too: probing only
     // users.* would skip migration forever after a partial run (a lesson learned
@@ -2337,5 +2338,24 @@ function migrateAddSignatureMvpTables(): void
         } catch (Throwable $e) {
             error_log('[api] migration (signature MVP tables) issue: ' . substr($e->getMessage(), 0, 120));
         }
+    }
+}
+
+function migrateAddConversationClosedColumns(): void
+{
+    // Polite unmatch (2026-12-17): conversations gain closed_at/closed_by.
+    // Literal SHOW COLUMNS probes only — this server's MariaDB rejects the
+    // prepared form (see the usersColumnExists lesson in util history).
+    try {
+        $cols = db()->query("SHOW COLUMNS FROM conversations LIKE 'closed_at'")->fetchAll();
+        if (!$cols) {
+            db()->exec("ALTER TABLE conversations ADD COLUMN closed_at DATETIME DEFAULT NULL AFTER last_read_b");
+        }
+        $cols = db()->query("SHOW COLUMNS FROM conversations LIKE 'closed_by'")->fetchAll();
+        if (!$cols) {
+            db()->exec("ALTER TABLE conversations ADD COLUMN closed_by CHAR(36) DEFAULT NULL AFTER closed_at");
+        }
+    } catch (Throwable $e) {
+        error_log('[api] migration (conversation closed columns) issue: ' . substr($e->getMessage(), 0, 120));
     }
 }

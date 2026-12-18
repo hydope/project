@@ -160,6 +160,12 @@ export const messagesRepo = {
     fd.append('photo', file, file.name || 'photo.jpg');
     return http.upload(`/api/messages/${encodeURIComponent(cid)}/image`, fd);
   },
+  // Polite unmatch (2026-12-17): dissolves the match for both members and
+  // closes the thread; an optional final note is delivered first.
+  async unmatch(cid, note) {
+    if (useRemote) return http.post(`/api/messages/${encodeURIComponent(cid)}/unmatch`, { note: note || '' });
+    return { ok: true, closed: true };
+  },
 };
 
 export const matchesRepo = {

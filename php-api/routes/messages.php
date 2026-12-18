@@ -19,6 +19,8 @@ function routeMessages(string $method, array $segments): void
     if ($method === 'GET' && $id !== null && ($segments[1] ?? null) === 'image' && isset($segments[2])) { messageImageServe($id, (string)$segments[2]); return; }
     // POST /api/messages/:id/disappearing { seconds: 0|86400|604800 }
     if ($method === 'POST' && $id !== null && ($segments[1] ?? null) === 'disappearing') { setDisappearing($id); return; }
+    // POST /api/messages/:id/unmatch { note? } — politely end the match.
+    if ($method === 'POST' && $id !== null && ($segments[1] ?? null) === 'unmatch') { unmatchConversation($id); return; }
 
     json(['error' => 'Messages endpoint not found'], 404);
 }
@@ -107,6 +109,22 @@ function messagesList(): void
         ];
     }
 
+    // Closed (politely unmatched) threads are flagged so the list can badge
+    // them "Ended". Separate guarded query: a database that has not run the
+    // closed-columns migration yet must not 500 the whole list over it.
+    if ($list) {
+        try {
+            $ids = array_column($list, 'id');
+            $in = implode(',', array_fill(0, count($ids), '?'));
+            $cstmt = db()->prepare("SELECT id FROM conversations WHERE closed_at IS NOT NULL AND id IN ($in)");
+            $cstmt->execute($ids);
+            $closedIds = array_flip(array_column($cstmt->fetchAll(), 'id'));
+            foreach ($list as $i => $entry) {
+                $list[$i]['closed'] = isset($closedIds[$entry['id']]);
+            }
+        } catch (Throwable) { /* columns may not exist yet */ }
+    }
+
     json($list);
 }
 function messageThread(string $id): void
@@ -183,7 +201,13 @@ function messageThread(string $id): void
         ];
     }
 
-    json(['messages' => $out, 'disappearing_after' => (int)($thread['disappearing_after'] ?? 0)]);
+    json([
+        'messages' => $out,
+        'disappearing_after' => (int)($thread['disappearing_after'] ?? 0),
+        'closed' => !empty($thread['closed_at'] ?? null),
+        'closed_by_me' => (($thread['closed_by'] ?? null) === (string)$user['uid']),
+        'closed_at' => isoUtcTs($thread['closed_at'] ?? null),
+    ]);
 }
 
 function startConversation(): void
@@ -235,6 +259,14 @@ function startConversation(): void
     $fetch->execute([$a, $b]);
     $row = $fetch->fetch();
 
+    // A fresh mutual interest revives a politely-ended thread: unmatch is
+    // not a block, so if both members choose each other again the same
+    // conversation reopens with its history intact.
+    try {
+        db()->prepare('UPDATE conversations SET closed_at = NULL, closed_by = NULL WHERE id = ? AND closed_at IS NOT NULL')
+            ->execute([$row['id']]);
+    } catch (Throwable) { /* columns may not exist yet */ }
+
     json(['id' => $row['id']], 201);
 }
 
@@ -262,6 +294,10 @@ function sendMessage(string $id): void
     }
 
     $other = $row['user_a'] === (string)$user['uid'] ? $row['user_b'] : $row['user_a'];
+
+    if (!empty($row['closed_at'] ?? null)) {
+        je('This conversation has ended.', 403);
+    }
 
     // Messaging requires a match. Profiles are readable by anyone, so this is
     // now the only thing standing between a stranger and someone's inbox — which
@@ -340,6 +376,9 @@ function sendMessageImage(string $id): void
 
     $other = $row['user_a'] === (string)$user['uid'] ? $row['user_b'] : $row['user_a'];
 
+    if (!empty($row['closed_at'] ?? null)) {
+        je('This conversation has ended.', 403);
+    }
     if (!mutualInterest((string)$user['uid'], $other)) {
         je('You can only message someone you have both matched with.', 403);
     }
@@ -502,3 +541,53 @@ function setDisappearing(string $id): void
     json(['ok' => true, 'disappearing_after' => $seconds]);
 }
 
+
+// POST /api/messages/:id/unmatch { note?: string } — the polite exit
+// (2026-12-17, Syed's request). Dissolves the match (BOTH interest rows),
+// delivers one optional final message from the caller, and closes the
+// thread for both sides. Deliberately NOT a block: no safety record is
+// created, history stays readable, and if both members ever express
+// interest again the same thread reopens (see startConversation).
+function unmatchConversation(string $id): void
+{
+    $user = requireAuthUser();
+    requireNotBlocked($user);
+    $payload = requestJson();
+    $note = cleanMessage($payload['note'] ?? '');
+    if (mb_strlen($note) > 500) $note = mb_substr($note, 0, 500);
+
+    $conv = db()->prepare('SELECT * FROM conversations WHERE id = ? LIMIT 1');
+    $conv->execute([$id]);
+    $row = $conv->fetch();
+    if (!$row) {
+        je('Conversation not found.', 404);
+    }
+    $me = (string)$user['uid'];
+    if ($row['user_a'] !== $me && $row['user_b'] !== $me) {
+        je('Not your conversation.', 403);
+    }
+    $other = $row['user_a'] === $me ? $row['user_b'] : $row['user_a'];
+
+    if (!empty($row['closed_at'] ?? null)) {
+        json(['ok' => true, 'closed' => true]);
+    }
+
+    // The polite note goes in as an ordinary final message from the
+    // caller, honouring the thread's disappearing-messages setting.
+    if ($note !== '') {
+        $disappearing = (int)($row['disappearing_after'] ?? 0);
+        $expiresAt = $disappearing > 0 ? date('Y-m-d H:i:s', time() + $disappearing) : null;
+        $ins = db()->prepare('INSERT INTO messages (id, conversation_id, sender_id, body, expires_at) VALUES (?, ?, ?, ?, ?)');
+        $ins->execute([uuid(), $id, $me, encAtRest($note), $expiresAt]);
+    }
+
+    db()->prepare('DELETE FROM interests WHERE (from_user_id = ? AND to_user_id = ?) OR (from_user_id = ? AND to_user_id = ?)')
+        ->execute([$me, $other, $other, $me]);
+
+    try {
+        db()->prepare('UPDATE conversations SET closed_at = NOW(), closed_by = ? WHERE id = ?')
+            ->execute([$me, $id]);
+    } catch (Throwable) { /* pre-migration: the interest removal already ended the match */ }
+
+    json(['ok' => true, 'closed' => true]);
+}

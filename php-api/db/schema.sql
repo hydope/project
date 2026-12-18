@@ -263,6 +263,11 @@ CREATE TABLE IF NOT EXISTS conversations (
   -- so every message from the other side counts as unread.
   last_read_a       DATETIME DEFAULT NULL,
   last_read_b       DATETIME DEFAULT NULL,
+  -- Polite unmatch: set when either participant ends the match from the
+  -- thread menu. closed_by = the member who ended it. Cleared if the pair
+  -- ever matches again (fresh mutual interest reopens the same thread).
+  closed_at         DATETIME DEFAULT NULL,
+  closed_by         CHAR(36) DEFAULT NULL,
   UNIQUE KEY uq_conversation (user_a, user_b),
   KEY idx_conv_user_a (user_a),
   KEY idx_conv_user_b (user_b)

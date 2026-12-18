@@ -56,6 +56,7 @@ export const api = {
   getMessages: (cid) => unwrap(messagesRepo.thread(cid), 'Could not load messages.'),
   sendMessage: (cid, text) => unwrap(messagesRepo.send(cid, text), 'Could not send your message.'),
   sendImage: (cid, file) => unwrap(messagesRepo.sendImage(cid, file), 'Could not send that photo.'),
+  unmatchConversation: (cid, note) => unwrap(messagesRepo.unmatch(cid, note), 'Could not end this match.'),
 
   // ── Matches ──
   getSuggestions: () => unwrap(matchesRepo.suggestions(), 'Could not load suggestions.'),

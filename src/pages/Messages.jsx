@@ -12,6 +12,15 @@ import {
 import { useAuthedImage } from '../lib/api/useAuthedImage';
 
 // ── Curated icebreakers — meaningful, marriage-focused conversation starters ─
+// Polite closing notes offered when a member ends a match (2026-12-17).
+// Short, dignified, no blame — the difference between an unmatch and a
+// block is tone, and the note is where the tone lives.
+const POLITE_NOTES = [
+  'JazakAllah khair for the conversation. I don’t feel we are the right fit, so I’ll step back here. May Allah bless your search.',
+  'Assalamu alaikum — after thought and istikhara, I don’t think we should continue. Wishing you and your family the very best.',
+  'Thank you for your time and honesty. I’m ending our match here, with duas for your search.',
+];
+
 const ICEBREAKERS = [
   "What does a peaceful home look like to you?",
   "How do you balance deen with daily work life?",
@@ -92,6 +101,7 @@ export default function Messages() {
   const [convosError, setConvosError] = useState('');
   const [messagesByConvo, setMessagesByConvo] = useState({});
   const [disappearingByConvo, setDisappearingByConvo] = useState({});
+  const [closedByConvo, setClosedByConvo] = useState({});
   const [threadLoading, setThreadLoading] = useState(false);
   const [threadError, setThreadError] = useState('');
   const [requests, setRequests] = useState([]);
@@ -126,6 +136,9 @@ export default function Messages() {
   // automated browsers, silently cancelling the block).
   const [confirmBlock, setConfirmBlock] = useState(null); // convo awaiting confirmation
   const [blockBusy, setBlockBusy] = useState(false);
+  const [confirmUnmatch, setConfirmUnmatch] = useState(null); // convo awaiting polite-unmatch confirmation
+  const [unmatchNote, setUnmatchNote] = useState(''); // '' = end without a note
+  const [unmatchBusy, setUnmatchBusy] = useState(false);
   const messagesEndRef = useRef(null);
 
   // Load real conversations + real intro requests from the API.
@@ -161,6 +174,9 @@ export default function Messages() {
       const msgs = Array.isArray(res) ? res : (res?.messages ?? []);
       const disappearing = Array.isArray(res) ? 0 : (res?.disappearing_after ?? 0);
       setDisappearingByConvo((prev) => ({ ...prev, [cid]: disappearing }));
+      if (res && !Array.isArray(res)) {
+        setClosedByConvo((prev) => ({ ...prev, [cid]: { closed: !!res.closed, byMe: !!res.closed_by_me, at: res.closed_at || null } }));
+      }
       const normalized = msgs.map((m) => ({
         id: m.id,
         sender: m.senderId === 'me' ? 'me' : 'them',
@@ -338,6 +354,30 @@ export default function Messages() {
     }
   };
 
+  // Polite unmatch: ends the match for both members and closes the thread,
+  // optionally with a kind closing note. Not a block — no safety record,
+  // and the pair can match again if both ever choose to.
+  const handleUnmatch = (convo) => { setUnmatchNote(POLITE_NOTES[0]); setConfirmUnmatch(convo); };
+
+  const confirmUnmatchNow = async () => {
+    const convo = confirmUnmatch;
+    if (!convo || unmatchBusy) return;
+    const name = convo.participantName || 'this member';
+    setUnmatchBusy(true);
+    try {
+      await api.unmatchConversation(convo.id, unmatchNote || '');
+      setClosedByConvo((prev) => ({ ...prev, [convo.id]: { closed: true, byMe: true, at: new Date().toISOString() } }));
+      setConvos((prev) => prev.map((c) => (c.id === convo.id ? { ...c, closed: true } : c)));
+      setConfirmUnmatch(null);
+      setNotice({ ok: true, text: `You ended the match with ${name} politely. The conversation is closed.` });
+      if (loadThread.current) loadThread.current(convo.id);
+    } catch (e) {
+      setNotice({ ok: false, text: e.message || 'Could not end this match.' });
+    } finally {
+      setUnmatchBusy(false);
+    }
+  };
+
   const filteredConvos = convos.filter((c) => (c.participantName || '').toLowerCase().includes(search.toLowerCase()));
   const totalUnread = convos.reduce((n, c) => n + (c.unread ? 1 : 0), 0);
 
@@ -416,7 +456,8 @@ export default function Messages() {
         <div className={`flex-1 min-w-0 flex-col ${activeId ? 'flex' : 'hidden md:flex'}`}>
           {activeConvo ? (
             <ChatPane convo={activeConvo} messages={messages} onBack={() => selectConvo(null)}
-              onSend={sendMessage} onSendImage={sendImage} onBlock={handleBlock} messagesEndRef={messagesEndRef}
+              onSend={sendMessage} onSendImage={sendImage} onBlock={handleBlock} onUnmatch={handleUnmatch} messagesEndRef={messagesEndRef}
+              closedInfo={closedByConvo[activeId] || (activeConvo.closed ? { closed: true, byMe: false, at: null } : null)}
               loading={threadLoading} error={threadError} sendError={sendError} sending={sending}
               disappearingAfter={disappearingByConvo[activeId] || 0}
               onSetDisappearing={async (cid, seconds) => {
@@ -439,6 +480,29 @@ export default function Messages() {
           onConfirm={confirmBlockNow}
           onCancel={() => { if (!blockBusy) setConfirmBlock(null); }}
         />
+      )}
+      {confirmUnmatch && (
+        <ConfirmDialog
+          title={`End this match with ${confirmUnmatch.participantName || 'this member'}?`}
+          message="The match is removed for both of you and this conversation closes — neither of you can send more messages here. This is not a block: there is no safety report, and you may see each other in browse again."
+          confirmLabel={unmatchNote ? 'Send note & end match' : 'End match'}
+          busy={unmatchBusy}
+          onConfirm={confirmUnmatchNow}
+          onCancel={() => { if (!unmatchBusy) setConfirmUnmatch(null); }}
+        >
+          <div className="mt-3 space-y-2" role="radiogroup" aria-label="Polite closing note">
+            {POLITE_NOTES.map((note) => (
+              <label key={note} className="flex items-start gap-2 text-sm cursor-pointer" style={{ color: 'var(--color-ink)' }}>
+                <input type="radio" name="unmatch-note" className="mt-1" checked={unmatchNote === note} onChange={() => setUnmatchNote(note)} />
+                <span>{note}</span>
+              </label>
+            ))}
+            <label className="flex items-start gap-2 text-sm cursor-pointer" style={{ color: 'var(--color-ink)' }}>
+              <input type="radio" name="unmatch-note" className="mt-1" checked={unmatchNote === ''} onChange={() => setUnmatchNote('')} />
+              <span>End without a note</span>
+            </label>
+          </div>
+        </ConfirmDialog>
       )}
     </Layout>
   );
@@ -495,6 +559,9 @@ function ConversationList({ convos, activeId, onSelect, loading, error }) {
           <span className="flex-1 min-w-0">
             <span className="flex items-center justify-between gap-2">
               <span className="text-sm font-semibold text-ink truncate">{c.participantName || 'Member'}</span>
+              {c.closed && (
+                <span className="text-[9px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded flex-shrink-0" style={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)', color: 'var(--color-ink-tertiary)' }}>Ended</span>
+              )}
               {c.timestamp && (
                 <span className="text-[10px] flex-shrink-0" style={{ color: 'var(--color-ink-tertiary)' }}>
                   {timeAgo(c.timestamp)}
@@ -681,7 +748,8 @@ function EmptyState({ hasRequests, onOpenRequests }) {
 }
 
 // ── Chat pane: header, icebreakers, composer ────────────────────────────────
-function ChatPane({ convo, messages, onBack, onSend, onSendImage, onBlock, messagesEndRef, loading, error, sendError, sending, disappearingAfter, onSetDisappearing }) {
+function ChatPane({ convo, messages, onBack, onSend, onSendImage, onBlock, onUnmatch, closedInfo, messagesEndRef, loading, error, sendError, sending, disappearingAfter, onSetDisappearing }) {
+  const isClosed = !!(closedInfo && closedInfo.closed);
   const [draft, setDraft] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
   const [showReport, setShowReport] = useState(false);
@@ -769,6 +837,16 @@ function ChatPane({ convo, messages, onBack, onSend, onSendImage, onBlock, messa
               >
                 Report {firstName}
               </button>
+              {!isClosed && (
+                <button
+                  role="menuitem"
+                  onClick={() => { setMenuOpen(false); onUnmatch?.(convo); }}
+                  className="w-full text-left px-4 py-2.5 text-sm hover:bg-black/5"
+                  style={{ color: 'var(--color-ink)' }}
+                >
+                  Unmatch politely
+                </button>
+              )}
               <button
                 role="menuitem"
                 onClick={() => { setMenuOpen(false); onBlock?.(convo); }}
@@ -777,6 +855,8 @@ function ChatPane({ convo, messages, onBack, onSend, onSendImage, onBlock, messa
               >
                 Block {firstName}
               </button>
+              {!isClosed && (
+              <>
               <div className="my-1" style={{ borderTop: '1px solid var(--color-border)' }} />
               <p className="px-4 pt-1 pb-0.5 text-[10px] font-bold uppercase tracking-wide" style={{ color: 'var(--color-ink-tertiary)' }}>
                 Disappearing messages · {timerBusy ? '…' : timerLabel}
@@ -791,6 +871,8 @@ function ChatPane({ convo, messages, onBack, onSend, onSendImage, onBlock, messa
                   {disappearingAfter === o.s && <span aria-hidden>✓</span>}
                 </button>
               ))}
+              </>
+              )}
             </div>
           )}
         </div>
@@ -846,6 +928,18 @@ function ChatPane({ convo, messages, onBack, onSend, onSendImage, onBlock, messa
         <div ref={messagesEndRef} />
       </div>
 
+      {isClosed ? (
+        <div className="px-4 py-4 flex-shrink-0 text-center" style={{ borderTop: '1px solid var(--color-border)', background: 'var(--color-surface)' }} role="status">
+          <p className="text-sm font-semibold" style={{ color: 'var(--color-ink)' }}>
+            {closedInfo.byMe ? 'You ended this conversation politely' : 'This conversation has ended'}
+            {closedInfo.at ? ` · ${new Date(closedInfo.at).toLocaleDateString([], { month: 'short', day: 'numeric' })}` : ''}
+          </p>
+          <p className="text-xs mt-1" style={{ color: 'var(--color-ink-tertiary)' }}>
+            The match was removed for both of you. You can still read everything above.
+          </p>
+        </div>
+      ) : (
+      <>
       {/* Icebreakers */}
       <div className="flex gap-2 px-3 pb-3 overflow-x-auto flex-shrink-0" aria-label="Icebreaker suggestions">
         {ICEBREAKERS.slice(0, 4).map(prompt => (
@@ -877,6 +971,8 @@ function ChatPane({ convo, messages, onBack, onSend, onSendImage, onBlock, messa
         </button>
       </form>
       {sendError && <p className="px-3 pb-2 text-xs" role="alert" style={{ color: 'var(--color-danger)' }}>{sendError}</p>}
+      </>
+      )}
     </div>
   );
 }
