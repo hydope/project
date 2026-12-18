@@ -149,6 +149,14 @@ function messagesList(): void
 }
 function messageThread(string $id): void
 {
+    // Phase 3.1 read-path call (critic §1.3 flagged this GET as ungated):
+    // deliberately NOT verify-gated. It delivers nothing to anyone — it
+    // returns the caller's OWN thread history (participant-checked below),
+    // and its writes are bookkeeping (read receipts, expiry purge), not
+    // message delivery. History stays readable for a matched member whose
+    // verification lapses/never completed; every path that PUTS content
+    // in front of the other member (send, image, unmatch note,
+    // disappearing timer) is gated.
     $user = requireAuthUser();
     $stmt = db()->prepare('SELECT * FROM conversations WHERE id = ? LIMIT 1');
     $stmt->execute([$id]);
@@ -549,6 +557,11 @@ function messageImageServe(string $id, string $msgId): void
 function setDisappearing(string $id): void
 {
     $user = requireAuthUser();
+    // Phase 3.1 (critic §1.3): this is a WRITE path inside a conversation —
+    // it mutates thread state — so it carries the same verified-email gate
+    // as every send path (D3: messaging is verified-only). It was the one
+    // ungated write left in this file.
+    requireVerifiedEmail((string)$user['uid']);
     $stmt = db()->prepare('SELECT * FROM conversations WHERE id = ? LIMIT 1');
     $stmt->execute([$id]);
     $thread = $stmt->fetch();
@@ -586,6 +599,19 @@ function unmatchConversation(string $id): void
     $payload = requestJson();
     $note = cleanMessage($payload['note'] ?? '');
     if (mb_strlen($note) > 500) $note = mb_substr($note, 0, 500);
+    // Phase 3.1 (critic §1.3): the polite note is a MESSAGE DELIVERY — it
+    // lands in the other member's thread — so delivering one carries the
+    // same verified-email gate as every send path (startConversation,
+    // sendMessage, sendMessageImage). Before this, an unverified matched
+    // account could deliver a message through the unmatch note, bypassing
+    // the verify gate entirely. Unmatching WITHOUT a note stays open:
+    // leaving a match is an exit, not a send, and trapping an unverified
+    // member inside a match they cannot leave would be its own bug. The
+    // note itself was already length-capped (500) and passed through
+    // cleanMessage() above — the missing piece was only the gate.
+    if ($note !== '') {
+        requireVerifiedEmail((string)$user['uid']);
+    }
 
     $conv = db()->prepare('SELECT * FROM conversations WHERE id = ? LIMIT 1');
     $conv->execute([$id]);
