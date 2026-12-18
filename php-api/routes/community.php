@@ -59,11 +59,14 @@ function communityDeletePost(string $postId): void
         }
         json(['ok' => true, 'id' => $postId]);
     } catch (Throwable $e) {
-        // Never return a bare 500 — the admin needs to know what went wrong.
-        error_log('[community] delete post failed: ' . $e->getMessage());
+        // Phase 3.9 (critic §1.10): the caller gets a generic message +
+        // request id; the exception text (which can carry SQL fragments)
+        // goes to the log only, under the same id — the front controller's
+        // pattern (index.php generic 500 + X-Request-Id).
+        error_log('[community] delete post failed req=' . requestId() . ': ' . $e->getMessage());
         $code = (int)($e->getCode() ?: 500);
         if ($code < 400 || $code >= 600) $code = 500;
-        je('Could not delete post: ' . $e->getMessage(), $code);
+        json(['error' => 'Could not delete post. Please try again.', 'requestId' => requestId()], $code);
     }
 }
 
@@ -172,7 +175,13 @@ function communityCreatePost(string $slug): void
         je('Community not found.', 404);
     }
 
-    $author = trim((string)($payload['author'] ?? '')) ?: (($user['displayName'] ?? '') ?: 'Member');
+    // Phase 3.5 (critic §1.6): the author name is ALWAYS the session
+    // display name — a payload 'author' field is ignored entirely. The
+    // client-supplied name let any verified member post under any name,
+    // including another member's or "Shia Rishta Team" (impersonation).
+    // postReply() in this file already did it this way; the post path
+    // now matches it.
+    $author = (($user['displayName'] ?? '') ?: 'Member');
     $postId = uuid();
     $stmt = db()->prepare('INSERT INTO posts (id, community_id, author_id, author_name, title, body) VALUES (?, ?, ?, ?, ?, ?)');
     $stmt->execute([$postId, $slug, $user['uid'], mb_substr($author, 0, 60), $title, $body]);

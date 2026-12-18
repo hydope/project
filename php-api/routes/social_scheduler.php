@@ -1465,8 +1465,8 @@ function routeSocialIngest(): void
         // Generic message + request context only (critic §1.10): the
         // exception text goes to the log, never to the caller. The
         // shutdown guard deletes the stored file(s).
-        error_log('[social-ingest] insert failed: ' . substr($e->getMessage(), 0, 200));
-        json(['error' => 'ingest insert failed — nothing was saved'], 500);
+        error_log('[social-ingest] insert failed req=' . requestId() . ': ' . substr($e->getMessage(), 0, 200));
+        json(['error' => 'ingest insert failed — nothing was saved', 'requestId' => requestId()], 500);
     }
     // The post row exists: promote the temp file to its final name
     // and repoint the row. A failed promotion deletes the row again

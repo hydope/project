@@ -13,12 +13,25 @@
 
 declare(strict_types=1);
 
-function logLine(string $level, string $message, array $context = []): void
+/**
+ * The per-request id every log line carries. Exposed so error RESPONSES
+ * can quote the same id (Phase 3.9): the caller sees a generic message +
+ * this id, the exception text stays in the log under it — the front
+ * controller's generic-500 + request-id pattern (index.php), made
+ * reachable from route handlers.
+ */
+function requestId(): string
 {
     static $requestId = null;
     if ($requestId === null) {
         $requestId = substr(bin2hex(random_bytes(6)), 0, 12);
     }
+    return $requestId;
+}
+
+function logLine(string $level, string $message, array $context = []): void
+{
+    $requestId = requestId();
     // Strip known secrets from context defensively.
     foreach (['password', 'token', 'jwt', 'secret', 'apiKey', 'api_key'] as $k) {
         unset($context[$k]);

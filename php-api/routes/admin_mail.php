@@ -115,7 +115,10 @@ function adminMailAccountConnect(): void
         $h = mailImapConnect($address, $password);
         mailImapClose($h);
     } catch (RuntimeException $e) {
-        je('Could not log in to that mailbox: ' . $e->getMessage(), 422);
+        // Phase 3.9 (critic §1.10): generic message + request id to the
+        // caller; the IMAP exception text goes to the log only.
+        error_log('[admin_mail] connect login failed req=' . requestId() . ': ' . $e->getMessage());
+        json(['error' => 'Could not log in to that mailbox. Check the address and password and try again.', 'requestId' => requestId()], 422);
     }
 
     mailAccountsTable();
@@ -154,7 +157,8 @@ function mailAccountConnection(string $id): array
     try {
         $h = mailImapConnect((string)$row['address'], $password);
     } catch (RuntimeException $e) {
-        je('Mailbox login failed: ' . $e->getMessage(), 502);
+        error_log('[admin_mail] stored login failed req=' . requestId() . ': ' . $e->getMessage());
+        json(['error' => 'Mailbox login failed. Reconnect the mailbox and try again.', 'requestId' => requestId()], 502);
     }
     db()->prepare('UPDATE mail_accounts SET last_login_ok_at = UTC_TIMESTAMP() WHERE id = ?')->execute([$id]);
     return [$row, $h];
@@ -167,7 +171,8 @@ function adminMailFolders(string $id): void
         $folders = mailImapListFolders($h);
     } catch (RuntimeException $e) {
         mailImapClose($h);
-        je('Could not list folders: ' . $e->getMessage(), 502);
+        error_log('[admin_mail] list folders failed req=' . requestId() . ': ' . $e->getMessage());
+        json(['error' => 'Could not list folders. Try again shortly.', 'requestId' => requestId()], 502);
     }
     mailImapClose($h);
     json(['ok' => true, 'folders' => $folders]);
@@ -194,7 +199,8 @@ function adminMailMessages(string $id): void
         $result = mailImapListMessages($h, $folder, $q, $page);
     } catch (RuntimeException $e) {
         mailImapClose($h);
-        je('Could not read that folder: ' . $e->getMessage(), 502);
+        error_log('[admin_mail] read folder failed req=' . requestId() . ': ' . $e->getMessage());
+        json(['error' => 'Could not read that folder. Try again shortly.', 'requestId' => requestId()], 502);
     }
     mailImapClose($h);
     json(['ok' => true] + $result);
@@ -218,7 +224,8 @@ function adminMailMessage(string $id): void
         $raw = mailImapFetchRaw($h, $folder, $uid);
     } catch (RuntimeException $e) {
         mailImapClose($h);
-        je('Could not fetch that message: ' . $e->getMessage(), 502);
+        error_log('[admin_mail] fetch message failed req=' . requestId() . ': ' . $e->getMessage());
+        json(['error' => 'Could not fetch that message. Try again shortly.', 'requestId' => requestId()], 502);
     }
     mailImapClose($h);
     if ($raw === '') je('Message not found.', 404);
