@@ -1141,6 +1141,17 @@ function recentlyActive(): void
     $viewer = currentUser();
     $guestCache = guestBrowseCacheFile('recently-active', $viewer === null);
     if ($guestCache !== null) guestBrowseCacheServe($guestCache);
+    // Signed-in viewer's own row, fetched ONCE up front (Round-2 fix,
+    // item 5): the preferred-age hard filter below must be part of the
+    // SQL (the rail is LIMIT 12 — a post-filter could empty it), and the
+    // Phase 2.4 gender post-filter further down reuses this same row
+    // instead of fetching it a second time.
+    $raViewerRow = null;
+    if ($viewer !== null) {
+        $raViewerStmt = db()->prepare('SELECT gender, seeking_gender, pref_age_min, pref_age_max FROM profiles WHERE user_id = ? LIMIT 1');
+        $raViewerStmt->execute([(string)$viewer['uid']]);
+        $raViewerRow = $raViewerStmt->fetch() ?: null;
+    }
     $where = [
         '(p.is_blocked = 0 OR (p.blocked_until IS NOT NULL AND p.blocked_until <= NOW()))',
         'p.user_id NOT IN (SELECT id FROM users WHERE is_test = 1)',
@@ -1158,6 +1169,17 @@ function recentlyActive(): void
         if (!viewerIsEmailVerified($viewer)) {
             $where[] = 'p.block_unverified = 0';
         }
+        // Preferred age range is a HARD filter for signed-in viewers
+        // (Round-2 fix, item 5): this rail is a recommendation surface
+        // (its Phase 2.4 gender rule below says so), so it obeys the
+        // same age rule as First Connections / New This Week — a set
+        // bound excludes everything outside it, and a candidate with no
+        // recorded age fails the bound. Guests keep the unfiltered
+        // public rail.
+        $raPrefAgeMin = (int)($raViewerRow['pref_age_min'] ?? 0);
+        $raPrefAgeMax = (int)($raViewerRow['pref_age_max'] ?? 0);
+        if ($raPrefAgeMin > 0) { $where[] = 'p.age >= ?'; $params[] = $raPrefAgeMin; }
+        if ($raPrefAgeMax > 0) { $where[] = 'p.age <= ?'; $params[] = $raPrefAgeMax; }
     }
     $sql = 'SELECT p.*, ' . lastActiveSql() . ' AS last_active_at FROM profiles p LEFT JOIN users u ON u.id = p.user_id WHERE ' . implode(' AND ', $where)
         . ' ORDER BY last_active_at IS NULL, last_active_at DESC LIMIT 12';
@@ -1178,9 +1200,8 @@ function recentlyActive(): void
     // (no viewer profile) keep the unfiltered public rail. Applied
     // before visibleProfile() so ineligible rows never render.
     if ($viewer !== null) {
-        $raViewerStmt = db()->prepare('SELECT gender, seeking_gender FROM profiles WHERE user_id = ? LIMIT 1');
-        $raViewerStmt->execute([(string)$viewer['uid']]);
-        $raViewerRow = $raViewerStmt->fetch() ?: null;
+        // $raViewerRow was fetched once at the top of this function
+        // (Round-2 fix, item 5) — reused here, not re-fetched.
         if ($raViewerRow !== null) {
             $rows = recommendationEligibleRows($rows, $raViewerRow);
         }
@@ -1679,7 +1700,7 @@ function profilesNewThisWeek(): void
     // The viewer's own profile row decides recommendation gender
     // eligibility (lib/recommendation_gender.php): automatic
     // recommendations show only opposite-gender profiles, fail closed.
-    $vStmt = db()->prepare('SELECT gender, seeking_gender FROM profiles WHERE user_id = ? LIMIT 1');
+    $vStmt = db()->prepare('SELECT gender, seeking_gender, pref_age_min, pref_age_max FROM profiles WHERE user_id = ? LIMIT 1');
     $vStmt->execute([(string)$viewer['uid']]);
     $viewerRow = $vStmt->fetch() ?: null;
     // Matching batch (2026-12-09): already-contacted members are not a
@@ -1693,6 +1714,17 @@ function profilesNewThisWeek(): void
         'NOT EXISTS (SELECT 1 FROM interest_declines d WHERE d.decliner_id = p.user_id AND d.sender_id = ?)',
     ];
     $excludeParams = [(string)$viewer['uid'], (string)$viewer['uid']];
+    // Preferred age range is a HARD filter here too (Round-2 fix, item 5):
+    // this rail applied only the gender rule and showed a member who
+    // prefers 26–34 people aged 21 and 35. Same rule as First Connections
+    // (Dec 18 batch, item 9): a set bound excludes everything outside it,
+    // and a candidate with no recorded age fails the bound (NULL
+    // comparison). The clauses ride in $excludeWhere so BOTH pool builds
+    // below — the 14-day window and the widened fallback — are filtered.
+    $prefAgeMin = (int)($viewerRow['pref_age_min'] ?? 0);
+    $prefAgeMax = (int)($viewerRow['pref_age_max'] ?? 0);
+    if ($prefAgeMin > 0) { $excludeWhere[] = 'p.age >= ?'; $excludeParams[] = $prefAgeMin; }
+    if ($prefAgeMax > 0) { $excludeWhere[] = 'p.age <= ?'; $excludeParams[] = $prefAgeMax; }
     // Eligibility applies to the whole pool BEFORE the window count,
     // the widening fallback and the slice of 5 — filtering after the
     // slice could leave the card short, and filtering not at all is
@@ -2063,13 +2095,20 @@ function profileById(string $id): void
     $row = $stmt->fetch();
 
     // QA/test accounts resolve to 404 from every public surface — no probing.
-    if ($row) {
+    // Round-2 fix (item 2): the OWNER is exempt. Settings loads city /
+    // country / partner preferences through this endpoint
+    // (api.getProfile(uid)) while the bio loads through /api/profiles/me —
+    // so a test-flagged member saw their saved bio in Settings but blank
+    // city, country and preferred age, because THIS read 404'd for them
+    // while the /me read succeeded. An owner reading their own profile is
+    // not probing; other viewers still get the 404.
+    $viewer = currentUser();
+    if ($row && ($viewer === null || (string)($viewer['uid'] ?? '') !== (string)$row['user_id'])) {
         $t = db()->prepare('SELECT is_test FROM users WHERE id = ? LIMIT 1');
         $t->execute([$row['user_id']]);
         if ((int)($t->fetch()['is_test'] ?? 0) === 1) $row = false;
     }
 
-    $viewer = currentUser();
     $view = $row ? visibleProfile($row, $viewer) : null;
     if (!$view) {
         // Same 404 for missing, blocked, and private-from-you — no probing.
@@ -2167,7 +2206,11 @@ function profileUpdate(): void
     // Guardian-managed profiles (2026-11-09): what is already stored, so a
     // partial save can be validated against it and an invite is only sent
     // when the guardian email is newly set or changed.
-    $prevStmt = db()->prepare('SELECT management_mode, guardian_name, guardian_email FROM profiles WHERE user_id = ? LIMIT 1');
+    // Round-2 fix (item 2): pref_age_min/max and pref_height_min/max are
+    // selected too — the partial-save validation below falls back to
+    // $prevRow['pref_age_min'] etc. for bounds a save doesn't carry, and
+    // those keys were never selected, so the fallback silently read null.
+    $prevStmt = db()->prepare('SELECT management_mode, guardian_name, guardian_email, pref_age_min, pref_age_max, pref_height_min_cm, pref_height_max_cm FROM profiles WHERE user_id = ? LIMIT 1');
     $prevStmt->execute([(string)$user['uid']]);
     $prevRow = $prevStmt->fetch(PDO::FETCH_ASSOC) ?: ['management_mode' => null, 'guardian_name' => null, 'guardian_email' => null];
 
@@ -2596,7 +2639,7 @@ function profileUpdate(): void
     foreach ($sets as $i => $set) {
         $eff[explode(' = ', $set)[0]] = $values[$i];
     }
-    $storedStmt = db()->prepare('SELECT city, country, bio, expectations FROM profiles WHERE user_id = ? LIMIT 1');
+    $storedStmt = db()->prepare('SELECT city, country, bio, expectations, onboarding_draft FROM profiles WHERE user_id = ? LIMIT 1');
     $storedStmt->execute([(string)$user['uid']]);
     $storedRow = $storedStmt->fetch(PDO::FETCH_ASSOC) ?: [];
     $isComplete = static fn(array $src): bool => trim((string)($src['city'] ?? '')) !== ''
@@ -2612,8 +2655,86 @@ function profileUpdate(): void
     ]);
     // Phase 2.2: the publish gate is memberGates()['canPublish'] — the
     // same function that generates the wizard's disabled-button reason.
-    if (!$wasComplete && $willBeComplete && !memberGatesForViewer($user)['canPublish']) {
-        je('Verify your email to publish your profile. You can keep saving a draft until then.', 403);
+    //
+    // Round-2 re-scope (item 2): the gate used to reject the WHOLE save
+    // with a 403 the moment a save would complete the profile. The
+    // wizard's write-through swallowed that 403 (catch-and-ignore), so
+    // an unverified member's city, country and partner preferences —
+    // sent in the same payloads as their bio — silently never landed,
+    // while the one save that happened not to complete the profile
+    // (bio alone) did. A save must never fail wholesale because ONE
+    // field completes the profile: the gate now holds ONLY the fields
+    // that would complete it, merging them into the member's wizard
+    // draft (never discarding them), and the rest of the save proceeds
+    // with a 200 + heldFields so the client can see exactly what was
+    // held. Publishing itself stays gated exactly as before — a held
+    // profile is not complete, so it cannot be published until the
+    // member verifies and the held fields are saved for real (the
+    // promotion below, or the wizard's own Publish save, which carries
+    // the full payload).
+    $heldFields = [];
+    $canPublish = memberGatesForViewer($user)['canPublish'];
+    $draftArr = [];
+    $draftData = [];
+    if (!empty($storedRow['onboarding_draft'])) {
+        $decoded = json_decode((string)$storedRow['onboarding_draft'], true);
+        if (is_array($decoded)) {
+            $draftArr = $decoded;
+            $draftData = is_array($decoded['data'] ?? null) ? $decoded['data'] : [];
+        }
+    }
+    // Promotion: a verified member whose completing field was held in
+    // the draft earlier gets it back on the next save that doesn't
+    // carry it — verifying must never strand the words they wrote.
+    // Only a value that passes the same 20-character rule enforced
+    // below is promoted, and promotion never fails the save.
+    if ($canPublish && trim((string)($storedRow['expectations'] ?? '')) === '' && !array_key_exists('expectations', $eff)) {
+        $heldExp = trim((string)($draftData['lookingFor'] ?? ''));
+        if (mb_strlen($heldExp) >= 20) {
+            $sets[] = 'expectations = ?';
+            $values[] = $heldExp;
+            $eff['expectations'] = $heldExp;
+        }
+    }
+    if (!$wasComplete && $willBeComplete && !$canPublish) {
+        $draftKeyFor = ['city' => 'city', 'country' => 'country', 'bio' => 'bio', 'expectations' => 'lookingFor'];
+        $heldCols = [];
+        foreach (['city', 'country', 'bio', 'expectations'] as $col) {
+            if (trim((string)($storedRow[$col] ?? '')) === '' && array_key_exists($col, $eff) && trim((string)$eff[$col]) !== '') {
+                $heldCols[$col] = true;
+            }
+        }
+        if ($heldCols) {
+            $keptSets = [];
+            $keptValues = [];
+            foreach ($sets as $i => $set) {
+                $col = explode(' = ', $set)[0];
+                if (isset($heldCols[$col])) {
+                    $draftData[$draftKeyFor[$col]] = $eff[$col];
+                    $heldFields[] = $col === 'expectations' ? 'expectations' : $col;
+                    continue;
+                }
+                $keptSets[] = $set;
+                $keptValues[] = $values[$i];
+            }
+            $sets = $keptSets;
+            $values = $keptValues;
+            // The held values join the wizard draft so the wizard, the
+            // completeness merge and a later verified save all still
+            // see them. (If the profile row somehow doesn't exist yet
+            // this UPDATE is a no-op — in practice the wizard's first,
+            // non-completing write-through creates the row long before
+            // a completing save can happen.)
+            $draftArr['data'] = $draftData;
+            $draftArr['heldAt'] = gmdate('c');
+            db()->prepare('UPDATE profiles SET onboarding_draft = ? WHERE user_id = ?')
+                ->execute([json_encode($draftArr), (string)$user['uid']]);
+            if (!$sets) {
+                // Everything in this save was held — a success with
+                // nothing to upsert, not "nothing to update".
+                json(['ok' => true, 'heldFields' => $heldFields]);
+            }
+        }
     }
 
     // "Looking for" minimum, server-side (2026-11-11 sweep fix): onboarding
@@ -2622,7 +2743,12 @@ function profileUpdate(): void
     // non-empty one, so a legacy profile whose stored text is shorter is
     // never locked out of saving unrelated changes: an unchanged value
     // (the edit form resubmitting what is stored) always passes.
-    if (array_key_exists('expectations', $eff)) {
+    // Round-2 (item 2): skipped when expectations was HELD above — a
+    // held value is draft text, not a publish candidate, and rejecting
+    // the save over it would re-create the all-or-nothing failure the
+    // hold exists to remove (a mid-typing write-through carries short
+    // partial text by design).
+    if (array_key_exists('expectations', $eff) && !in_array('expectations', $heldFields, true)) {
         $newExp = trim((string)$eff['expectations']);
         $oldExp = trim((string)($storedRow['expectations'] ?? ''));
         if ($newExp !== '' && $newExp !== $oldExp && mb_strlen($newExp) < 20) {
@@ -2711,7 +2837,7 @@ function profileUpdate(): void
     // owner returns exactly what Settings and onboarding need (their own
     // marja, contact phone, privacy toggles and notification prefs).
     $saved = visibleProfile($row, $user);
-    json(['ok' => true, 'profile' => $saved ?? []]);
+    json(['ok' => true, 'profile' => $saved ?? [], 'heldFields' => $heldFields]);
 }
 
 function profileInterest(string $id): void
