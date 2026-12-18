@@ -78,7 +78,7 @@ export const profilesRepo = {
   // no roster, so the lists are empty rather than invented.
   async filterOptions() {
     if (useRemote) return http.get('/api/profiles/filter-options');
-    return { citizenships: [], incomeRanges: [], height: { min: null, max: null } };
+    return { citizenships: [], incomeRanges: [], height: { min: null, max: null }, countries: [], cities: [], hobbies: [], languages: [] };
   },
   async save(profile) {
     if (useRemote) return http.put('/api/profiles/me', profile);
@@ -121,30 +121,15 @@ export const profilesRepo = {
 export const messagesRepo = {
   async conversations() {
     if (useRemote) return http.get('/api/messages');
-    return read('conv', [
-      {
-        id: 'c1',
-        participantId: 'p1',
-        participantName: 'Zainab H.',
-        lastMessage: 'Assalamu Alaikum!',
-        timestamp: new Date(Date.now() - 3600000).toISOString(),
-        unread: true,
-      },
-    ]);
+    // Phase 5.1 (2026-12-17): the fake local "Zainab H." conversation is
+    // deleted entirely — local mode shows an EMPTY inbox, like production
+    // would for a member with no conversations, never an invented person.
+    return read('conv', []);
   },
   async thread(cid) {
     if (useRemote) return http.get(`/api/messages/${encodeURIComponent(cid)}`);
     const all = read('msg', {});
-    return (
-      all[cid] ?? [
-        {
-          id: 'm1',
-          senderId: 'them',
-          text: 'Assalamu Alaikum! Thank you for reaching out.',
-          timestamp: new Date(Date.now() - 7200000).toISOString(),
-        },
-      ]
-    );
+    return all[cid] ?? [];
   },
   async send(cid, text) {
     if (useRemote) return http.post(`/api/messages/${encodeURIComponent(cid)}`, { text });

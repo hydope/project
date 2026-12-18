@@ -1,11 +1,11 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import Layout from '../layouts/LandingLayout';
 import Seo from '../components/Seo';
 import { usePageTitle } from '../lib/usePageTitle';
 import { CITIES, COUNTRIES } from '../data/locationSeo';
 import { TAG_PLACES, tagPagesForPlace } from '../data/tagLandingPages';
-import snapshot from '../data/locationSnapshot.json';
+import { http } from '../lib/api/transport';
 import { MapPin, Globe2, Search, X, Users, ArrowRight, ArrowLeft } from 'lucide-react';
 
 /**
@@ -17,26 +17,41 @@ import { MapPin, Globe2, Search, X, Users, ArrowRight, ArrowLeft } from 'lucide-
  * that links every curated location, itself linked from the primary nav, so
  * the whole cluster is reachable in two clicks from the homepage.
  *
- * All curated locations are listed (see locationSeo.js) — ones with members
- * show their count, ones without invite the first profile.
+ * Phase 5.1 (2026-12-17): counts are LIVE — GET /api/profiles/locations
+ * counts real, publicly visible members (the canonical predicate) per
+ * city/country, guest-cached like the other public stats. The static
+ * locationSnapshot.json (dated 2026-10-05) that this page used to render
+ * as if live is deleted from the repo. DB-is-truth: a curated place with
+ * NO live members does not render here at all.
  */
 export default function Locations() {
   const [query, setQuery] = useState('');
+  const [live, setLive] = useState(null); // null = still loading
   usePageTitle('Shia Matrimony by City & Country | Shia Rishta');
 
-  const cities = useMemo(() => {
-    const counts = snapshot?.cities || {};
-    return CITIES
-      .map((c) => ({ ...c, count: counts[c.slug] || 0 }))
-      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  useEffect(() => {
+    let alive = true;
+    http.get('/api/profiles/locations')
+      .then((data) => { if (alive) setLive(data || { cities: {}, countries: {} }); })
+      .catch(() => { if (alive) setLive({ cities: {}, countries: {} }); });
+    return () => { alive = false; };
   }, []);
 
+  const cities = useMemo(() => {
+    const counts = live?.cities || {};
+    return CITIES
+      .map((c) => ({ ...c, count: counts[c.slug] || 0 }))
+      .filter((c) => c.count > 0)
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  }, [live]);
+
   const countries = useMemo(() => {
-    const counts = snapshot?.countries || {};
+    const counts = live?.countries || {};
     return COUNTRIES
       .map((c) => ({ ...c, count: counts[c.slug] || 0 }))
+      .filter((c) => c.count > 0)
       .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
-  }, []);
+  }, [live]);
 
   const q = query.trim().toLowerCase();
   const matches = (name, extra = '') =>
@@ -72,9 +87,9 @@ export default function Locations() {
               Shia matrimony by location
             </h1>
             <p className="text-sm leading-relaxed mb-6" style={{ color: 'var(--color-ink-secondary)' }}>
-              Every city and country below is a real Shia community with its own page.
-              Search for your city or country — each page links straight to live
-              profiles there, or invites the first profile where none exist yet.
+              Every city and country below has live Shia Rishta members right
+              now — counts come straight from the member directory. Search for
+              your city or country; each page links to the live profiles there.
             </p>
 
             {/* Search */}
@@ -112,17 +127,21 @@ export default function Locations() {
                 ? totalResults > 0
                   ? `${plural(totalResults, 'location', 'locations')} matching “${query.trim()}”`
                   : `No locations matching “${query.trim()}”`
-                : `${plural(cities.length, 'city', 'cities')} · ${plural(countries.length, 'country', 'countries')} with Shia communities`}
+                : `${plural(cities.length, 'city', 'cities')} · ${plural(countries.length, 'country', 'countries')} with live members`}
             </p>
           </div>
         </header>
 
-        {totalResults === 0 ? (
+        {live === null ? (
+          <section className="text-center py-16 px-6 rounded-3xl" style={{ border: '1px dashed var(--color-border)' }} aria-busy="true">
+            <p className="text-sm" style={{ color: 'var(--color-ink-secondary)' }}>Loading live member counts…</p>
+          </section>
+        ) : totalResults === 0 ? (
           /* Empty state — honest: nobody there yet */
           <section className="text-center py-16 px-6 rounded-3xl" style={{ border: '1px dashed var(--color-border)' }}>
             <MapPin className="w-10 h-10 mx-auto mb-4" style={{ color: 'var(--color-ink-tertiary)' }} aria-hidden="true" />
             <h2 className="text-xl font-bold mb-2" style={{ color: 'var(--color-ink)' }}>
-              No Shia Rishta members in “{query.trim()}” yet
+              {q ? `No Shia Rishta members in “${query.trim()}” yet` : 'No locations with live members yet'}
             </h2>
             <p className="text-sm max-w-md mx-auto mb-6" style={{ color: 'var(--color-ink-secondary)' }}>
               We list every city and country with a real Shia community — this search
@@ -178,7 +197,7 @@ export default function Locations() {
                             style={{ background: 'var(--color-primary-subtle)', color: 'var(--color-primary)' }}
                           >
                             <Users className="w-3.5 h-3.5" aria-hidden="true" />
-                            {c.count > 0 ? plural(c.count, 'profile', 'profiles') : 'Be the first'}
+                            {plural(c.count, 'profile', 'profiles')}
                           </span>
                         </div>
                         <p className="text-xs leading-relaxed flex-1" style={{ color: 'var(--color-ink-secondary)', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
@@ -222,7 +241,7 @@ export default function Locations() {
                             style={{ background: 'var(--color-primary-subtle)', color: 'var(--color-primary)' }}
                           >
                             <Users className="w-3.5 h-3.5" aria-hidden="true" />
-                            {c.count > 0 ? plural(c.count, 'profile', 'profiles') : 'Be the first'}
+                            {plural(c.count, 'profile', 'profiles')}
                           </span>
                         </div>
                         <p className="text-xs leading-relaxed flex-1" style={{ color: 'var(--color-ink-secondary)', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
