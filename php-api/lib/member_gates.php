@@ -9,10 +9,16 @@
  * (interest_require_verified) — the gate function reads that setting,
  * so enforcement and copy move together.
  *
- * Every enforcement point (profileInterest, the profileUpdate publish
- * gate, messaging's requireVerifiedEmail rule) and every surface that
- * TALKS about the gates (site-wide verify banner, verify-pending page,
- * the wizard's Publish button) derives from memberGates() below. Copy
+ * Every enforcement point (profileInterest, messaging's
+ * requireVerifiedEmail rule, and the wizard's Publish action — the
+ * button state and publish()'s refusal, both client-side from
+ * canPublish) and every surface that TALKS about the gates (site-wide
+ * verify banner, verify-pending page, the wizard's Publish button)
+ * derives from memberGates() below. Profile-content STORAGE is
+ * deliberately NOT an enforcement point (Round-3, 2026-12-18):
+ * profileUpdate saves every valid field for unverified members too —
+ * verification gates the publish action and messaging, never the
+ * member's own stored words. Copy
  * is generated here, never hand-written per page, so it cannot drift
  * from behaviour again (the pre-Phase-2 site said both "interests need
  * verification" and "interests are open" in different places).

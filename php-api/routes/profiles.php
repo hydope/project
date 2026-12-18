@@ -2626,129 +2626,55 @@ function profileUpdate(): void
         $values[] = $v;
     }
 
-    // Publish gate, server-side (2026-11-09): completing a profile requires
-    // a verified email. The wizard enforces this client-side, but a direct
-    // API call bypassed it entirely — an unverified PUT could publish a
-    // complete profile. Partial saves stay open: only the transition from
-    // incomplete to complete is gated, so an unverified member can keep
-    // drafting, and a profile that is already complete can still be edited.
-    // "Complete" is the browse-visible minimum: city + country + bio +
-    // looking-for (expectations). Values are read from the normalized
-    // $sets, so a "Hyderabad, India" city that splits out a country counts.
+    // Profile-content storage is NOT gated (Round-3, item 1 — this
+    // replaces the 2026-11-09 publish gate and its Round-2 "hold"
+    // re-scope). History: the 2026-11-09 gate rejected a whole save
+    // when it would COMPLETE an unverified member's profile; Round-2
+    // softened that to holding only the completing fields (city /
+    // country / bio / expectations) in the onboarding draft. Both
+    // versions withheld CONTENT STORAGE, and the hold reproduced the
+    // original desync in mirror image (live replay #3, 2026-12-18):
+    // city/country/preferences — sent before the completing save —
+    // landed on the row, while the story step's bio + expectations,
+    // whose arrival completed the set, were parked in the draft. The
+    // dashboard checklist (draft-merged) marked both done; Settings
+    // (profile row) showed a blank bio, and the member's own words
+    // existed nowhere they could see or edit them.
+    //
+    // The ruling (Syed, 2026-12-18): verification gates ACTIONS, not
+    // storage. The publish ACTION stays gated — the wizard's Publish
+    // button is disabled-with-reason and publish() refuses, both from
+    // memberGates()['canPublish'] — and messaging stays gated by
+    // requireVerifiedEmail. But there is no published flag for a held
+    // row to hide behind: browse visibility is a fact about the saved
+    // row (any one of city/country/bio/family line saved → in browse,
+    // Round-2 item 3), so withholding stored words never hid the
+    // member — it only desynced Settings and the checklist from the
+    // wizard. Every content field in a valid save now lands on the
+    // profile row immediately, verified or not.
+    //
+    // $heldFields stays in the response below as an always-empty list:
+    // deployed clients were told the key exists, and a stable shape
+    // costs nothing. Nothing is ever held any more.
+    $heldFields = [];
     $eff = [];
     foreach ($sets as $i => $set) {
         $eff[explode(' = ', $set)[0]] = $values[$i];
     }
-    $storedStmt = db()->prepare('SELECT city, country, bio, expectations, onboarding_draft FROM profiles WHERE user_id = ? LIMIT 1');
+    $storedStmt = db()->prepare('SELECT expectations FROM profiles WHERE user_id = ? LIMIT 1');
     $storedStmt->execute([(string)$user['uid']]);
     $storedRow = $storedStmt->fetch(PDO::FETCH_ASSOC) ?: [];
-    $isComplete = static fn(array $src): bool => trim((string)($src['city'] ?? '')) !== ''
-        && trim((string)($src['country'] ?? '')) !== ''
-        && trim((string)($src['bio'] ?? '')) !== ''
-        && trim((string)($src['expectations'] ?? '')) !== '';
-    $wasComplete = $isComplete($storedRow);
-    $willBeComplete = $isComplete([
-        'city' => $eff['city'] ?? $storedRow['city'] ?? null,
-        'country' => $eff['country'] ?? $storedRow['country'] ?? null,
-        'bio' => $eff['bio'] ?? $storedRow['bio'] ?? null,
-        'expectations' => $eff['expectations'] ?? $storedRow['expectations'] ?? null,
-    ]);
-    // Phase 2.2: the publish gate is memberGates()['canPublish'] — the
-    // same function that generates the wizard's disabled-button reason.
-    //
-    // Round-2 re-scope (item 2): the gate used to reject the WHOLE save
-    // with a 403 the moment a save would complete the profile. The
-    // wizard's write-through swallowed that 403 (catch-and-ignore), so
-    // an unverified member's city, country and partner preferences —
-    // sent in the same payloads as their bio — silently never landed,
-    // while the one save that happened not to complete the profile
-    // (bio alone) did. A save must never fail wholesale because ONE
-    // field completes the profile: the gate now holds ONLY the fields
-    // that would complete it, merging them into the member's wizard
-    // draft (never discarding them), and the rest of the save proceeds
-    // with a 200 + heldFields so the client can see exactly what was
-    // held. Publishing itself stays gated exactly as before — a held
-    // profile is not complete, so it cannot be published until the
-    // member verifies and the held fields are saved for real (the
-    // promotion below, or the wizard's own Publish save, which carries
-    // the full payload).
-    $heldFields = [];
-    $canPublish = memberGatesForViewer($user)['canPublish'];
-    $draftArr = [];
-    $draftData = [];
-    if (!empty($storedRow['onboarding_draft'])) {
-        $decoded = json_decode((string)$storedRow['onboarding_draft'], true);
-        if (is_array($decoded)) {
-            $draftArr = $decoded;
-            $draftData = is_array($decoded['data'] ?? null) ? $decoded['data'] : [];
-        }
-    }
-    // Promotion: a verified member whose completing field was held in
-    // the draft earlier gets it back on the next save that doesn't
-    // carry it — verifying must never strand the words they wrote.
-    // Only a value that passes the same 20-character rule enforced
-    // below is promoted, and promotion never fails the save.
-    if ($canPublish && trim((string)($storedRow['expectations'] ?? '')) === '' && !array_key_exists('expectations', $eff)) {
-        $heldExp = trim((string)($draftData['lookingFor'] ?? ''));
-        if (mb_strlen($heldExp) >= 20) {
-            $sets[] = 'expectations = ?';
-            $values[] = $heldExp;
-            $eff['expectations'] = $heldExp;
-        }
-    }
-    if (!$wasComplete && $willBeComplete && !$canPublish) {
-        $draftKeyFor = ['city' => 'city', 'country' => 'country', 'bio' => 'bio', 'expectations' => 'lookingFor'];
-        $heldCols = [];
-        foreach (['city', 'country', 'bio', 'expectations'] as $col) {
-            if (trim((string)($storedRow[$col] ?? '')) === '' && array_key_exists($col, $eff) && trim((string)$eff[$col]) !== '') {
-                $heldCols[$col] = true;
-            }
-        }
-        if ($heldCols) {
-            $keptSets = [];
-            $keptValues = [];
-            foreach ($sets as $i => $set) {
-                $col = explode(' = ', $set)[0];
-                if (isset($heldCols[$col])) {
-                    $draftData[$draftKeyFor[$col]] = $eff[$col];
-                    $heldFields[] = $col === 'expectations' ? 'expectations' : $col;
-                    continue;
-                }
-                $keptSets[] = $set;
-                $keptValues[] = $values[$i];
-            }
-            $sets = $keptSets;
-            $values = $keptValues;
-            // The held values join the wizard draft so the wizard, the
-            // completeness merge and a later verified save all still
-            // see them. (If the profile row somehow doesn't exist yet
-            // this UPDATE is a no-op — in practice the wizard's first,
-            // non-completing write-through creates the row long before
-            // a completing save can happen.)
-            $draftArr['data'] = $draftData;
-            $draftArr['heldAt'] = gmdate('c');
-            db()->prepare('UPDATE profiles SET onboarding_draft = ? WHERE user_id = ?')
-                ->execute([json_encode($draftArr), (string)$user['uid']]);
-            if (!$sets) {
-                // Everything in this save was held — a success with
-                // nothing to upsert, not "nothing to update".
-                json(['ok' => true, 'heldFields' => $heldFields]);
-            }
-        }
-    }
 
     // "Looking for" minimum, server-side (2026-11-11 sweep fix): onboarding
     // promises 20 characters but only the client enforced it — a direct
     // PUT stored 15. Enforced only when the value is being CHANGED to a
     // non-empty one, so a legacy profile whose stored text is shorter is
     // never locked out of saving unrelated changes: an unchanged value
-    // (the edit form resubmitting what is stored) always passes.
-    // Round-2 (item 2): skipped when expectations was HELD above — a
-    // held value is draft text, not a publish candidate, and rejecting
-    // the save over it would re-create the all-or-nothing failure the
-    // hold exists to remove (a mid-typing write-through carries short
-    // partial text by design).
-    if (array_key_exists('expectations', $eff) && !in_array('expectations', $heldFields, true)) {
+    // (the edit form resubmitting what is stored) always passes. The
+    // wizard's write-through strips sub-minimum partial text before
+    // sending (Onboard.jsx buildWriteThroughPayload), so a mid-typing
+    // save can never trip this and sink the rest of the payload.
+    if (array_key_exists('expectations', $eff)) {
         $newExp = trim((string)$eff['expectations']);
         $oldExp = trim((string)($storedRow['expectations'] ?? ''));
         if ($newExp !== '' && $newExp !== $oldExp && mb_strlen($newExp) < 20) {

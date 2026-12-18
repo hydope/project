@@ -691,15 +691,20 @@ export default function Onboard() {
     // The server enforces name sanity when the name CHANGES; a name
     // being mid-typed into an invalid state must not 400 every save.
     if (clean.displayName && displayNameError(clean.displayName)) delete clean.displayName;
-    // Round-2 (item 2): the client no longer withholds `expectations`
-    // while unverified. The old publish-gate mirror deleted it here
-    // because the server answered a completing save with a 403 for the
-    // WHOLE PUT — but deleting it client-side guaranteed the member's
-    // words never reached the server at all (Settings showed "What I'm
-    // looking for" blank after every wizard run). The server now holds
-    // only the completing field itself — into the draft, answering 200
-    // + heldFields — so every wizard field is sent and the server, one
-    // predicate, decides what is held. Publishing stays gated there.
+    // "What you're looking for" has a server minimum (20 chars)
+    // enforced on change. A mid-typing partial is not a value the
+    // server can accept, and this payload is the write-through for
+    // EVERY field — sending a 9-char partial would 400 the whole save
+    // and strand the step's other answers with it. Partials stay in
+    // the form/draft until they reach the minimum; the full text
+    // writes through the moment it qualifies, and publish() sends the
+    // complete payload (buildProfilePayload) regardless. (Round-3,
+    // item 1: the server no longer holds ANY field for unverified
+    // members — content storage is ungated, only the publish ACTION
+    // and messaging stay gated — so this strip is purely about the
+    // length rule, not verification. An emptied field never reaches
+    // here: buildProfilePayload's clean pass already drops ''.)
+    if (typeof clean.expectations === 'string' && clean.expectations.trim().length < 20) delete clean.expectations;
     return clean;
   };
 

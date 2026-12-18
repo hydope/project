@@ -137,13 +137,14 @@ function profileDraftKey() {
 }
 
 // Draft scope: exactly the Profile tab's `profile` form state (display
-// name, email, bio, city, country, phone, partner preferences) plus the
+// name, email, bio, "What I'm looking for", city, country, phone,
+// partner preferences) plus the
 // username field — the fields that form edits. Passwords, sessions,
 // delete-account, privacy toggles and notification prefs are NOT in the
 // draft: they live in separate state with their own save flows, and are
 // excluded by construction.
 const PROFILE_DRAFT_FIELDS = [
-  'displayName', 'email', 'phone', 'city', 'country', 'bio',
+  'displayName', 'email', 'phone', 'city', 'country', 'bio', 'expectations',
   'prefAgeMin', 'prefAgeMax', 'prefHeightMinParts', 'prefHeightMaxParts',
   'prefEducation', 'prefLocation', 'prefMustHaves',
 ];
@@ -192,7 +193,7 @@ export default function Settings() {
   const [profile, setProfile] = useState({
     displayName: user?.displayName || '',
     email: user?.email || '',
-    phone: '', city: '', country: '', bio: '',
+    phone: '', city: '', country: '', bio: '', expectations: '',
     // Partner preferences (2026-11-10): editable here, saved by the same
     // "Save account changes" button. The other new detail fields follow the
     // existing pattern — collected in onboarding, editable by re-running it
@@ -212,6 +213,7 @@ export default function Settings() {
   const [draftRestored, setDraftRestored] = useState(false);
   const [draftNoteVisible, setDraftNoteVisible] = useState(false);
   const serverSnapshotRef = useRef(null); // { profile, username } — last-known server values of the drafted fields
+  const expectationsLoadedRef = useRef(null); // server value of "What I'm looking for" at load — the save pre-check compares against it
   const draftGateRef = useRef(false); // true once the restore decision has been made
   const profileRef = useRef(profile);
   const usernameRef = useRef(username);
@@ -316,7 +318,14 @@ export default function Settings() {
           prefEducation: typeof me.prefEducation === 'string' ? me.prefEducation : pp.prefEducation,
           prefLocation: typeof me.prefLocation === 'string' ? me.prefLocation : pp.prefLocation,
           prefMustHaves: typeof me.prefMustHaves === 'string' ? me.prefMustHaves : pp.prefMustHaves,
+          // "What I'm looking for" (Round-3, item 1): the wizard's story
+          // text lives on the same profile row (the `expectations`
+          // column) and is editable here — until now this page had no
+          // field for it at all, so the text could only ever be changed
+          // by re-running the wizard.
+          expectations: typeof me.expectations === 'string' ? me.expectations : pp.expectations,
         }));
+        if (typeof me.expectations === 'string') expectationsLoadedRef.current = me.expectations;
         setPrivacy((p) => ({
           ...p,
           profileVisibility: normalizeProfileVisibility(me.visibility || p.profileVisibility),
@@ -603,11 +612,23 @@ export default function Settings() {
       setSaveError('Still loading your profile — try again in a moment.');
       return;
     }
+    // "What I'm looking for" minimum (server rule, mirrored): a NEW
+    // non-empty value under 20 characters is rejected server-side, and
+    // the rejection would sink this whole form's save with it. Answer
+    // here first, in the server's own words, before anything is sent.
+    // An unchanged value (this form resubmitting what is stored) and
+    // clearing the field entirely both pass, exactly as server-side.
+    const expTrimmed = profile.expectations.trim();
+    if (expTrimmed !== '' && expTrimmed.length < 20 && profile.expectations !== expectationsLoadedRef.current) {
+      setSaveError('Please write at least 20 characters about what you are looking for.');
+      return;
+    }
     setBioSaving(true);
     try {
       const { api } = await import('../lib/api/client');
       await api.updateProfile('me', {
         bio: profile.bio,
+        expectations: profile.expectations,
         city: profile.city,
         country: profile.country,
         contactPhone: profile.phone,
@@ -632,7 +653,7 @@ export default function Settings() {
           ...serverSnapshotRef.current,
           profile: {
             ...serverSnapshotRef.current.profile,
-            bio: cur.bio, city: cur.city, country: cur.country, phone: cur.phone,
+            bio: cur.bio, expectations: cur.expectations, city: cur.city, country: cur.country, phone: cur.phone,
             prefAgeMin: cur.prefAgeMin, prefAgeMax: cur.prefAgeMax,
             prefHeightMinParts: cur.prefHeightMinParts, prefHeightMaxParts: cur.prefHeightMaxParts,
             prefEducation: cur.prefEducation, prefLocation: cur.prefLocation, prefMustHaves: cur.prefMustHaves,
@@ -827,6 +848,15 @@ export default function Settings() {
                 </div>
                 <div><label htmlFor="settings-bio" className="text-sm font-medium text-muted mb-1.5 block">About you (bio)</label>
                   <textarea id="settings-bio" rows={4} value={profile.bio} onChange={e => setProfile(pp => ({ ...pp, bio: e.target.value }))} placeholder="Tell others about yourself..." className="input w-full resize-none" aria-label="Bio" />
+                </div>
+                {/* "What I'm looking for" (Round-3, item 1): the same
+                    `expectations` text the wizard's story step collects,
+                    editable here so it never again requires re-running
+                    the wizard. Saved by the same button, under the same
+                    20-character rule the server enforces. */}
+                <div><label htmlFor="settings-expectations" className="text-sm font-medium text-muted mb-1.5 block">What I&rsquo;m looking for</label>
+                  <textarea id="settings-expectations" rows={3} value={profile.expectations} onChange={e => setProfile(pp => ({ ...pp, expectations: e.target.value }))} placeholder="Describe the person you hope to marry..." className="input w-full resize-none" aria-label="What I'm looking for" maxLength={800} />
+                  <p className="text-xs text-muted mt-1">The paragraph on your profile where you describe who you are looking for. At least 20 characters.</p>
                 </div>
                 {/* Location and phone (2026-11-09, P0 batch): these fields
                     existed in state but had no inputs and never reached the

@@ -107,8 +107,19 @@ for (const f of falseClaims) console.log('   offender: ' + f);
 
 // Item 1: the wizard writes through continuously (not only on Continue).
 check('item 1: wizard has the sanitized write-through builder', onboard.includes('buildWriteThroughPayload'));
-check('item 1: write-through holds expectations back while publish is blocked',
-  onboard.includes("if (publishBlocked) delete clean.expectations"));
+// Round-3 (item 1): content storage is ungated. The Dec-18 mirror this
+// check used to assert (client deletes expectations while publish is
+// blocked) and the Round-2 server hold that replaced it are BOTH gone —
+// the check failed against the Round-2 code for exactly that reason and
+// now asserts the current rule instead of the abolished one: the
+// write-through never withholds expectations for verification; the only
+// strip left is the sub-minimum partial (a <20-char mid-typing value is
+// not a value the server can accept, and sending it would 400 the
+// whole write-through save).
+check('item 1: write-through never holds expectations back for verification (Round-3)',
+  !onboard.includes('if (publishBlocked) delete clean.expectations'));
+check('item 1: write-through strips only sub-minimum partial expectations (Round-3)',
+  onboard.includes('clean.expectations.trim().length < 20'));
 
 // Item 7: the chooser answer is recorded in the draft and honoured on
 // restore; restore picks the freshest draft by furthestStep.
