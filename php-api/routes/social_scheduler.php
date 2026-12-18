@@ -121,8 +121,15 @@ function socialLoadPost(string $id): ?array
     return socialPostPayload($row, $stmt->fetchAll(PDO::FETCH_ASSOC));
 }
 
-/** Store an uploaded media file under the social media dir. Returns [mediaPath, mediaType]. */
-function socialStoreUpload(array $file, string $kind): array
+/**
+ * Store an uploaded media file under the social media dir. Returns
+ * [mediaPath, mediaType]. With $temp=true the file lands under a
+ * '.tmp' name (social/<uuid>.tmp.<ext>) and the CALLER promotes it
+ * once its post row exists — the transactional-ingest pattern
+ * (Phase 4); temp files are invisible to the orphan sweep and are
+ * deleted by the ingest shutdown guard on any failure.
+ */
+function socialStoreUpload(array $file, string $kind, bool $temp = false): array
 {
     // Map PHP's upload error codes to specific messages. The generic
     // "did not arrive" hid the real 2026-11-21 failure: the host's 2M
@@ -172,7 +179,7 @@ function socialStoreUpload(array $file, string $kind): array
     if (!is_dir($dir) && !@mkdir($dir, 0775, true) && !is_dir($dir)) {
         je('Could not save the file — server storage is not writable.', 500);
     }
-    $rel = 'social/' . uuid() . '.' . $allowed[$mime];
+    $rel = 'social/' . uuid() . ($temp ? '.tmp' : '') . '.' . $allowed[$mime];
     if (@file_put_contents(photoBaseDir() . '/' . $rel, $bytes) === false) {
         je('Could not save the file.', 500);
     }
@@ -313,6 +320,12 @@ function routeAdminSocial(string $method, array $segments): void
     }
     if ($sub === 'activity' && $method === 'GET') { socialActivityList(); return; }
     if ($sub === 'run-publisher' && $method === 'POST') { socialRunPublisherNow(); return; }
+    // Orphan media TOOL (Phase 4): list files no post row references;
+    // deletion is a separate explicit action, never a list side effect.
+    if ($sub === 'orphans') {
+        if ($method === 'GET') { socialOrphansList(); return; }
+        if ($method === 'POST' && ($segments[1] ?? null) === 'delete') { socialOrphansDelete(); return; }
+    }
     // Chunked retry-all-failed (2026-12-14): must precede posts/:id.
     if ($sub === 'posts' && $method === 'POST' && ($segments[1] ?? null) === 'retry-failed') {
         socialRetryAllFailed();
@@ -666,7 +679,14 @@ function routeSocialOAuth(string $provider, string $action): void
             $pageToken = (string)($page['access_token'] ?? '');
             if ($pageToken === '' || empty($page['id'])) continue;
             $pageId = (string)$page['id'];
-            socialUpsertAccount('facebook', $pageId, (string)($page['name'] ?? 'Facebook Page'), $pageToken, null, null, $scopes);
+            // Phase 4: FB/IG token expiry is TRACKED (it was stored
+            // NULL = 'unknown' forever). Page tokens derived from a
+            // long-lived user token do not expire on the normal
+            // 60-day cycle, but the long-lived USER token does — so
+            // the row carries now+60d as the tracked estimate and the
+            // admin warning at ≤2 days prompts a reconnect in time.
+            $metaExpires = gmdate('Y-m-d H:i:s', time() + 60 * 86400);
+            socialUpsertAccount('facebook', $pageId, (string)($page['name'] ?? 'Facebook Page'), $pageToken, null, $metaExpires, $scopes);
             $stored++;
             // Instagram discovery: use the list payload when present,
             // otherwise ask the Page directly — the nested field is not
@@ -682,7 +702,7 @@ function routeSocialOAuth(string $provider, string $action): void
                     $igRes = socialHttp('GET', $base . '/' . (string)$ig['id'] . '?fields=username&access_token=' . urlencode($pageToken));
                     $igName = (string)($igRes['json']['username'] ?? '');
                 }
-                socialUpsertAccount('instagram', (string)$ig['id'], $igName !== '' ? $igName : 'Instagram', $pageToken, null, null, $scopes);
+                socialUpsertAccount('instagram', (string)$ig['id'], $igName !== '' ? $igName : 'Instagram', $pageToken, null, $metaExpires, $scopes);
             }
         }
         if ($stored === 0) $fail('Facebook Pages were visible but none returned a Page access token. Please grant Page access for the app and try again.');
@@ -820,6 +840,11 @@ function socialPostsList(): void
         'publisherLastDay' => function_exists('socialLastDayByPlatform') ? socialLastDayByPlatform() : [],
         'deadTargets' => $dead,
         'deadTotal' => (int)(db()->query("SELECT COUNT(*) FROM social_post_targets WHERE status = 'dead'")->fetchColumn() ?: 0),
+        // Phase 4 triage + dedupe + purge honesty (see helpers below).
+        'deadTriage' => socialDeadTriage(),
+        'duplicateQueue' => socialQueueDuplicates(),
+        'purgePreview' => function_exists('socialPurgePreview') ? socialPurgePreview(50) : [],
+        'heldTotal' => (int)(db()->query("SELECT COUNT(*) FROM social_post_targets WHERE status = 'held'")->fetchColumn() ?: 0),
         'failureSummary' => socialFailureSummary(),
         // Video-feed health (2026-12-15): reels arrive ONLY via the
         // external ingest; when that feed stops, image fallbacks keep
@@ -1027,8 +1052,8 @@ function socialAutopilotUpdate(): void
 
 // ── Scheduler settings (admin Settings panel, 2026-11-23) ──────────────
 // GET/PUT /api/admin/social/settings — every value lives in
-// social_state (the fb_daily_cap_test row for Facebook, the
-// social_scheduler_settings JSON for the rest) and is read at runtime
+// social_state (the social_scheduler_settings JSON — Phase 4 folded
+// the old fb_daily_cap_test row into it) and is read at runtime
 // by the publisher, the watchdog, the autopilot and the storage
 // lifecycle: changing a value here never needs a code edit or deploy.
 
@@ -1036,11 +1061,12 @@ function socialAutopilotUpdate(): void
 function socialSettingsPayload(): array
 {
     $settings = socialSchedulerSettings();
-    $fbCfg = socialFacebookCapConfig();
-    if (!is_array($fbCfg)) $fbCfg = ['cap' => SOCIAL_FB_CAP_DEFAULT_CAP, 'until' => SOCIAL_FB_CAP_DEFAULT_UNTIL];
-    [$nyDate] = socialNyDayBoundsUtc(time());
     $pdo = db();
 
+    // Token health for ALL platforms (Phase 4): days remaining from
+    // the stored expiry; the warning state is ≤2 days for tokens that
+    // cannot auto-refresh (YouTube's refresh token renews its access
+    // token, so it reports 'refreshable' instead of a false alarm).
     $accounts = [];
     $rows = $pdo->query("SELECT id, platform, account_name, status, token_expires_at, (refresh_token_enc IS NOT NULL AND refresh_token_enc <> '') AS has_refresh FROM social_accounts WHERE status <> 'disconnected' ORDER BY platform ASC, created_at ASC")
         ->fetchAll(PDO::FETCH_ASSOC);
@@ -1048,9 +1074,11 @@ function socialSettingsPayload(): array
         $exp = !empty($r['token_expires_at']) ? strtotime((string)$r['token_expires_at'] . ' UTC') : false;
         $health = 'unknown';
         $days = null;
+        $warning = false;
         if ($exp !== false) {
             $days = (int)floor(($exp - time()) / 86400);
-            $health = $exp <= time() ? (!empty($r['has_refresh']) ? 'refreshable' : 'expired') : ($days < 7 && empty($r['has_refresh']) ? 'expiring' : 'ok');
+            $warning = $days <= 2 && empty($r['has_refresh']);
+            $health = $exp <= time() ? (!empty($r['has_refresh']) ? 'refreshable' : 'expired') : ($warning ? 'expiring' : 'ok');
         }
         $accounts[] = [
             'id' => (string)$r['id'],
@@ -1060,18 +1088,19 @@ function socialSettingsPayload(): array
             'tokenExpiresAt' => $r['token_expires_at'],
             'tokenHealth' => $health,
             'tokenDaysLeft' => $days,
+            'tokenWarning' => $warning,
         ];
     }
 
     $storage = function_exists('socialStorageStatus') ? socialStorageStatus() : null;
     return [
-        'fbCap' => [
-            'cap' => (int)$fbCfg['cap'],
-            'until' => (string)$fbCfg['until'],
-            'active' => socialFacebookCapForDate($fbCfg, $nyDate) !== null,
-            'usedToday' => socialPublishedTodayCount($pdo, 'facebook', time()),
-        ],
+        // Phase 4: ONE cap system — facebook lives in dailyCaps like
+        // the others (the fb_daily_cap_test row is deleted).
         'dailyCaps' => [
+            'facebook' => [
+                'cap' => $settings['dailyCaps']['facebook'],
+                'usedToday' => socialPublishedTodayCount($pdo, 'facebook', time()),
+            ],
             'instagram' => [
                 'cap' => $settings['dailyCaps']['instagram'],
                 'usedToday' => socialPublishedTodayCount($pdo, 'instagram', time()),
@@ -1092,7 +1121,15 @@ function socialSettingsPayload(): array
             'usedBytes' => $storage['mediaDirBytes'] ?? null,
             'budgetBytes' => $storage['mediaBudgetBytes'] ?? null,
             'usedPct' => $storage['mediaBudgetUsedPct'] ?? null,
+            // Phase 4: watchdog state is panel-visible with its
+            // evaluation timestamp, so staleness is itself visible.
+            'watchdogTier' => $storage['storageTier'] ?? 'unknown',
+            'watchdogEvaluatedAt' => $storage['watchdogEvaluatedAt'] ?? null,
+            'watchdogWarning' => $storage['storageWarning'] ?? null,
+            'purgeDryRun' => $storage['purgeDryRun'] ?? null,
+            'purgeDryRunWarning' => $storage['purgeDryRunWarning'] ?? null,
         ],
+        'tokenExpiry' => $storage['tokenExpiry'] ?? [],
         'accounts' => $accounts,
     ];
 }
@@ -1109,25 +1146,16 @@ function socialSettingsUpdate(): void
     $settings = socialSchedulerSettings();
     $released = [];
 
-    // Facebook cap: the fb_daily_cap_test row the publisher reads.
-    if (isset($body['fbCap']) && is_array($body['fbCap'])) {
-        $cfg = socialFacebookCapConfig();
-        if (!is_array($cfg)) $cfg = ['cap' => SOCIAL_FB_CAP_DEFAULT_CAP, 'until' => SOCIAL_FB_CAP_DEFAULT_UNTIL];
-        if (array_key_exists('cap', $body['fbCap'])) {
-            $cfg['cap'] = max(0, min(100, (int)$body['fbCap']['cap']));
-        }
-        if (isset($body['fbCap']['until']) && is_string($body['fbCap']['until'])) {
-            $until = trim($body['fbCap']['until']);
-            if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $until)) je('Facebook cap window end must be a date (YYYY-MM-DD).', 400);
-            $cfg['until'] = $until;
-        }
-        socialStateSet(SOCIAL_FB_CAP_STATE_KEY, (string)json_encode(['cap' => (int)$cfg['cap'], 'until' => (string)$cfg['until']]));
-        // A raised/lifted cap frees the targets it was holding.
-        $released['facebook'] = socialReleaseCapDeferredTargets('facebook');
+    // Phase 4: ONE cap system — all three platforms are edited
+    // through dailyCaps (facebook included; the fb_daily_cap_test row
+    // and its test window are gone). A legacy fbCap patch is accepted
+    // and folded into dailyCaps.facebook so an old panel build cannot
+    // resurrect the deleted test cap.
+    if (isset($body['fbCap']) && is_array($body['fbCap']) && array_key_exists('cap', $body['fbCap'])) {
+        $body['dailyCaps']['facebook'] = $body['fbCap']['cap'];
     }
-
     if (isset($body['dailyCaps']) && is_array($body['dailyCaps'])) {
-        foreach (['instagram', 'youtube'] as $p) {
+        foreach (['facebook', 'instagram', 'youtube'] as $p) {
             if (array_key_exists($p, $body['dailyCaps'])) {
                 $v = $body['dailyCaps'][$p];
                 $settings['dailyCaps'][$p] = ($v === null || $v === '') ? null : max(0, min(100, (int)$v));
@@ -1156,9 +1184,19 @@ function socialSettingsUpdate(): void
         if (isset($body['storage']['purgeHours'])) $settings['storage']['purgeHours'] = (float)$body['storage']['purgeHours'];
     }
     socialSchedulerSettingsSave($settings);
-    foreach (['instagram', 'youtube'] as $p) {
+    foreach (['facebook', 'instagram', 'youtube'] as $p) {
         if (isset($body['dailyCaps']) && is_array($body['dailyCaps']) && array_key_exists($p, $body['dailyCaps'])) {
             $released[$p] = socialReleaseCapDeferredTargets($p);
+        }
+    }
+    // A raised cap also frees targets HELD at ingest (Phase 4).
+    if (isset($body['dailyCaps']) && is_array($body['dailyCaps'])) {
+        try {
+            foreach (socialReleaseHeldTargets() as $p => $n) {
+                if ($n > 0) $released['held_' . $p] = $n;
+            }
+        } catch (Throwable $e) {
+            error_log('[social] held release on settings save failed: ' . substr($e->getMessage(), 0, 120));
         }
     }
     auditLog('social.settings.updated', 'social_state', SOCIAL_SETTINGS_KEY, ['by' => (string)($admin['uid'] ?? ''), 'released' => $released]);
@@ -1269,13 +1307,60 @@ function routeSocialIngest(): void
     $allowDuplicate = $onlyPlatforms !== null && !empty($_POST['allowDuplicate']);
     if (!$allowDuplicate && socialCaptionExists($caption)) { if (function_exists('socialStateSet')) socialStateSet('ingest_last_result', 'rejected: duplicate caption'); json(['error' => 'duplicate caption — this exact caption was already queued or posted'], 409); }
 
+    // Validate scheduledAt BEFORE any file is stored (Phase 4:
+    // ingest is transactional in effect — see below).
+    $scheduledAt = trim((string)($_POST['scheduledAt'] ?? ''));
+    $explicitSlot = null;
+    if ($scheduledAt !== '') {
+        $ts = strtotime($scheduledAt);
+        if ($ts === false) json(['error' => 'scheduledAt is not a valid date/time'], 400);
+        $explicitSlot = gmdate('Y-m-d H:i:s', $ts);
+    }
+
+    // ── Transactional ingest (Phase 4, 2026-12-17) ──────────────────
+    // The file is written to a TEMP name first and only promoted to
+    // its final name when the post row exists. Every failure path
+    // after the store (no eligible platform, thumbnail rejected, DB
+    // insert failed) deletes the temp file — the old flow stored the
+    // file first and returned 422/500 with the file left behind,
+    // orphaned forever and invisible to purge (critic §4.3). A
+    // shutdown guard covers the je()/json() exits, which are `never`
+    // returns that no try/catch can intercept.
+    $freshFiles = [];
+    $ingestCommitted = false;
+    register_shutdown_function(static function () use (&$freshFiles, &$ingestCommitted): void {
+        if ($ingestCommitted) return;
+        foreach ($freshFiles as $rel) {
+            $abs = photoBaseDir() . '/' . $rel;
+            if (is_file($abs)) @unlink($abs);
+        }
+    });
+    $promote = static function (string $tmpRel) use (&$freshFiles): ?string {
+        // 'social/<uuid>.tmp.<ext>' -> 'social/<uuid>.<ext>'
+        $final = (string)preg_replace('/\.tmp(\.[^.]+)$/', '$1', $tmpRel);
+        if (!@rename(photoBaseDir() . '/' . $tmpRel, photoBaseDir() . '/' . $final)) return null;
+        $freshFiles = array_values(array_diff($freshFiles, [$tmpRel]));
+        $freshFiles[] = $final;
+        return $final;
+    };
+
     // Video: fresh multipart upload, or a reference to an uploaded file.
     $mediaPath = null;
+    $mediaIsTemp = false;
     if (!empty($_FILES['video']) && is_array($_FILES['video'])) {
-        [$mediaPath] = socialStoreUpload($_FILES['video'], 'video');
+        [$mediaPath] = socialStoreUpload($_FILES['video'], 'video', true);
+        $mediaIsTemp = true;
+        $freshFiles[] = $mediaPath;
     } elseif (!empty($_POST['mediaRef'])) {
         $base = basename((string)$_POST['mediaRef']);
-        if (!is_file(photoBaseDir() . '/social/' . $base)) json(['error' => 'mediaRef file not found in the social media dir'], 400);
+        $refAbs = photoBaseDir() . '/social/' . $base;
+        if (!is_file($refAbs)) json(['error' => 'mediaRef file not found in the social media dir'], 400);
+        // Phase 4: the mediaRef path gets the SAME budget check as
+        // the main upload path (it had none): 507 before anything is
+        // queued, and no new reference is created against the cap.
+        if (function_exists('socialMediaBudgetExceeded') && socialMediaBudgetExceeded((int)@filesize($refAbs))) {
+            json(['error' => socialMediaBudgetError()], 507);
+        }
         $mediaPath = 'social/' . $base;
     } else {
         json(['error' => 'a video file (multipart field "video") or mediaRef is required'], 400);
@@ -1283,18 +1368,17 @@ function routeSocialIngest(): void
 
     // Optional custom thumbnail (JPEG/PNG ≤2 MB). An absent field — or a
     // form that sent the field with no file chosen — simply means the
-    // platforms auto-generate the thumbnail, as before.
+    // platforms auto-generate the thumbnail, as before. A thumbnail
+    // failure exits via je() and the shutdown guard removes the video.
     $thumbnailPath = null;
     if (!empty($_FILES['thumbnail']) && is_array($_FILES['thumbnail'])
         && (int)($_FILES['thumbnail']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
         $thumbnailPath = socialStoreThumbnail($_FILES['thumbnail']);
+        $freshFiles[] = $thumbnailPath;
     }
 
-    $scheduledAt = trim((string)($_POST['scheduledAt'] ?? ''));
-    if ($scheduledAt !== '') {
-        $ts = strtotime($scheduledAt);
-        if ($ts === false) json(['error' => 'scheduledAt is not a valid date/time'], 400);
-        $slot = gmdate('Y-m-d H:i:s', $ts);
+    if ($explicitSlot !== null) {
+        $slot = $explicitSlot;
     } else {
         // Slot ladder follows the platforms this post will target: a
         // platform-restricted ingest uses its own list; a fresh ingest
@@ -1319,6 +1403,7 @@ function routeSocialIngest(): void
     }
 
     $targets = [];
+    $held = [];
     $skipped = [];
     foreach (['facebook', 'instagram', 'youtube'] as $platform) {
         if ($onlyPlatforms !== null && !in_array($platform, $onlyPlatforms, true)) {
@@ -1327,7 +1412,6 @@ function routeSocialIngest(): void
         }
         $cfg = $settings['platforms'][$platform];
         if (empty($cfg['enabled'])) { $skipped[$platform] = 'platform disabled in autopilot settings'; continue; }
-        if (socialAutopilotTodayCount($platform) >= (int)$cfg['dailyCap']) { $skipped[$platform] = 'daily cap reached'; continue; }
         if ($platform === 'youtube' && $onlyPlatforms === null) {
             // YOUTUBE TOP-6 RULE (Syed's order, 2026-11-27): YouTube's ~6
             // uploads/day (Google API quota: 10,000 units/day ÷ 1,600 per
@@ -1344,9 +1428,19 @@ function routeSocialIngest(): void
         $stmt->execute([$platform]);
         $acc = $stmt->fetch(PDO::FETCH_ASSOC);
         if (!$acc) { $skipped[$platform] = 'no connected healthy account'; continue; }
+        // Phase 4 — the ONE cap system at ingest: the Settings-panel
+        // daily cap for this platform (NY day, published count). At
+        // cap the platform gets a target row in the 'held' state —
+        // queued for the next window, visible in the response and
+        // the admin queue — instead of silently getting NO row.
+        $cap = function_exists('socialPlatformDailyCap') ? socialPlatformDailyCap($platform) : null;
+        if ($cap !== null && socialPublishedTodayCount(db(), $platform, time()) >= $cap) {
+            $held[$platform] = $acc;
+            continue;
+        }
         $targets[$platform] = $acc;
     }
-    if (!$targets) { if (function_exists('socialStateSet')) socialStateSet('ingest_last_result', 'rejected: no eligible platforms ' . json_encode($skipped)); json(['error' => 'no eligible target platforms', 'skipped' => $skipped], 422); }
+    if (!$targets && !$held) { if (function_exists('socialStateSet')) socialStateSet('ingest_last_result', 'rejected: no eligible platforms ' . json_encode($skipped)); json(['error' => 'no eligible target platforms', 'skipped' => $skipped], 422); }
 
     $postId = uuid();
     $pdo = db();
@@ -1361,13 +1455,37 @@ function routeSocialIngest(): void
         )->execute([$postId, $caption, $overrides, $firstComment, $mediaPath, $thumbnailPath, $slot, $allowDuplicate ? null : socialCaptionHash($caption)]);
         $ins = $pdo->prepare("INSERT INTO social_post_targets (id, post_id, social_account_id, platform, status) VALUES (?, ?, ?, ?, 'pending')");
         foreach ($targets as $platform => $acc) $ins->execute([uuid(), $postId, $acc['id'], $platform]);
+        $insHeld = $pdo->prepare("INSERT INTO social_post_targets (id, post_id, social_account_id, platform, status, error) VALUES (?, ?, ?, ?, 'held', ?)");
+        foreach ($held as $platform => $acc) {
+            $insHeld->execute([uuid(), $postId, $acc['id'], $platform, 'Held at ingest: ' . $platform . ' daily cap reached — queued for the next window.']);
+        }
         $pdo->commit();
     } catch (Throwable $e) {
         if ($pdo->inTransaction()) $pdo->rollBack();
-        json(['error' => 'ingest insert failed: ' . substr($e->getMessage(), 0, 160)], 500);
+        // Generic message + request context only (critic §1.10): the
+        // exception text goes to the log, never to the caller. The
+        // shutdown guard deletes the stored file(s).
+        error_log('[social-ingest] insert failed: ' . substr($e->getMessage(), 0, 200));
+        json(['error' => 'ingest insert failed — nothing was saved'], 500);
     }
-    if (function_exists('socialStateSet')) socialStateSet('ingest_last_result', 'accepted: slot ' . $slot);
-    json(['ok' => true, 'post' => socialLoadPost($postId), 'skipped' => $skipped], 201);
+    // The post row exists: promote the temp file to its final name
+    // and repoint the row. A failed promotion deletes the row again
+    // rather than leaving a post pointing at a temp/missing file.
+    if ($mediaIsTemp) {
+        $final = $promote($mediaPath);
+        if ($final === null) {
+            $pdo->prepare('DELETE FROM social_post_targets WHERE post_id = ?')->execute([$postId]);
+            $pdo->prepare('DELETE FROM social_posts WHERE id = ?')->execute([$postId]);
+            json(['error' => 'ingest could not finalise the media file — nothing was saved'], 500);
+        }
+        if ($final !== $mediaPath) {
+            $pdo->prepare('UPDATE social_posts SET media_path = ? WHERE id = ?')->execute([$final, $postId]);
+            $mediaPath = $final;
+        }
+    }
+    $ingestCommitted = true;
+    if (function_exists('socialStateSet')) socialStateSet('ingest_last_result', 'accepted: slot ' . $slot . ($held ? ' held: ' . implode(',', array_keys($held)) : ''));
+    json(['ok' => true, 'post' => socialLoadPost($postId), 'skipped' => $skipped, 'held' => array_keys($held)], 201);
 }
 
 // ── Failure aggregation + chunked retry-all (2026-12-14) ────────────────
@@ -1420,6 +1538,138 @@ function socialFailureSummary(): array
     $groups = array_values($groups);
     usort($groups, static fn($a, $b) => $b['count'] <=> $a['count']);
     return ['total' => $total, 'groups' => array_slice($groups, 0, 30)];
+}
+
+/**
+ * Classify a target error into a triage class (Phase 4). Pure.
+ * The 'media-url' class is the old "publicly reachable url" pile:
+ * its root cause was socialMediaPublicUrl() building a URL for a
+ * file that was not on disk (see SocialPublisher.php) — fixed there;
+ * items in this class whose file is STILL missing need re-ingest,
+ * not a blind requeue, which is why the triage payload carries
+ * fileOnDisk per item.
+ */
+function socialClassifyTargetError(?string $error): string
+{
+    $e = strtolower((string)$error);
+    if ($e === '') return 'unknown';
+    if (str_contains($e, 'publicly reachable') || str_contains($e, 'media file is missing') || str_contains($e, 'could not be downloaded') || str_contains($e, 'media could not be fetched')) return 'media-url';
+    if (str_contains($e, 'token') || str_contains($e, 'oauth') || str_contains($e, '190') || str_contains($e, 'session has expired')) return 'token';
+    if (str_contains($e, 'permission') || str_contains($e, 'not authorized')) return 'permission';
+    if (str_contains($e, 'quota') || str_contains($e, 'rate') || str_contains($e, 'too many')) return 'quota-rate';
+    if (str_contains($e, 'processing') || str_contains($e, 'still processing')) return 'processing';
+    if (str_contains($e, 'network') || str_contains($e, 'timed out') || str_contains($e, 'timeout')) return 'network';
+    return 'other';
+}
+
+/**
+ * Dead-queue triage (Phase 4): EVERY dead target grouped by platform
+ * × error class, with the items in each group and — for the
+ * media-url class — whether the post's file is still on disk, so the
+ * admin can tell "fix the file, then retry" from "safe to retry".
+ * No requeue happens here; this is a reading surface.
+ */
+function socialDeadTriage(): array
+{
+    $groups = [];
+    try {
+        $rows = db()->query(
+            "SELECT t.id, t.post_id, t.platform, t.error, t.retry_attempts, p.caption, p.media_path, p.scheduled_at
+               FROM social_post_targets t JOIN social_posts p ON p.id = t.post_id
+              WHERE t.status = 'dead' ORDER BY p.scheduled_at ASC LIMIT 500"
+        )->fetchAll(PDO::FETCH_ASSOC);
+        foreach ($rows as $r) {
+            $class = socialClassifyTargetError($r['error'] ?? null);
+            $key = (string)$r['platform'] . '|' . $class;
+            $groups[$key] ??= ['platform' => (string)$r['platform'], 'errorClass' => $class, 'count' => 0, 'items' => []];
+            $groups[$key]['count']++;
+            if (count($groups[$key]['items']) < 50) {
+                $groups[$key]['items'][] = [
+                    'targetId' => (string)$r['id'],
+                    'postId' => (string)$r['post_id'],
+                    'caption' => mb_substr((string)$r['caption'], 0, 140),
+                    'error' => $r['error'],
+                    'retryAttempts' => (int)$r['retry_attempts'],
+                    'scheduledAt' => $r['scheduled_at'],
+                    'fileOnDisk' => !empty($r['media_path']) ? (function_exists('socialMediaFile') && socialMediaFile((string)$r['media_path']) !== null) : null,
+                ];
+            }
+        }
+    } catch (Throwable $e) {
+        error_log('[social] dead triage failed: ' . substr($e->getMessage(), 0, 120));
+    }
+    $groups = array_values($groups);
+    usort($groups, static fn($a, $b) => $b['count'] <=> $a['count']);
+    return $groups;
+}
+
+/**
+ * Queue dedupe TOOLING (Phase 4): surface live queued posts whose
+ * title (caption first line) or media file duplicates another live
+ * queued post — the same video queued twice. Detection only: the
+ * actual dedupe (cancelling the later copy) runs post-deploy as an
+ * explicit admin action, never automatically.
+ */
+function socialQueueDuplicates(): array
+{
+    $dups = [];
+    try {
+        $rows = db()->query(
+            "SELECT id, caption, media_path, scheduled_at, status FROM social_posts
+              WHERE status IN ('scheduled', 'publishing', 'partial') AND media_type = 'video'
+              ORDER BY COALESCE(scheduled_at, created_at) ASC LIMIT 300"
+        )->fetchAll(PDO::FETCH_ASSOC);
+        $byTitle = [];
+        $byMedia = [];
+        foreach ($rows as $r) {
+            $title = socialNormaliseError(mb_strtolower(trim(explode("\n", (string)$r['caption'])[0] ?? '')));
+            if ($title !== '' && $title !== '(no error recorded)') $byTitle[$title][] = $r;
+            if (!empty($r['media_path'])) $byMedia[basename((string)$r['media_path'])][] = $r;
+        }
+        $seen = [];
+        foreach (['title' => $byTitle, 'media' => $byMedia] as $kind => $map) {
+            foreach ($map as $key => $items) {
+                if (count($items) < 2) continue;
+                $ids = array_map(static fn($r) => (string)$r['id'], $items);
+                $sig = $kind . ':' . implode(',', $ids);
+                if (isset($seen[$sig])) continue;
+                $seen[$sig] = true;
+                $dups[] = [
+                    'matchBy' => $kind,
+                    'key' => mb_substr((string)$key, 0, 140),
+                    'posts' => array_map(static fn($r) => [
+                        'postId' => (string)$r['id'],
+                        'caption' => mb_substr((string)$r['caption'], 0, 140),
+                        'scheduledAt' => $r['scheduled_at'],
+                        'status' => (string)$r['status'],
+                    ], $items),
+                ];
+            }
+        }
+    } catch (Throwable $e) {
+        error_log('[social] queue dedupe scan failed: ' . substr($e->getMessage(), 0, 120));
+    }
+    return $dups;
+}
+
+// ── Orphan media endpoints (Phase 4) ────────────────────────────────────
+
+function socialOrphansList(): void
+{
+    requireAdminUser();
+    json(['ok' => true] + (function_exists('socialOrphanMediaList') ? socialOrphanMediaList() : ['orphans' => [], 'count' => 0, 'totalBytes' => 0]));
+}
+
+function socialOrphansDelete(): void
+{
+    $admin = requireAdminUser();
+    $body = requestJson();
+    $files = is_array($body['files'] ?? null) ? array_values(array_map('strval', $body['files'])) : [];
+    if ($files === []) je('No files selected.', 400);
+    if (count($files) > 500) je('Too many files in one delete — run it in chunks.', 400);
+    $out = socialOrphanMediaDelete($files);
+    auditLog('social.orphans.deleted', 'social_media', '', ['by' => (string)($admin['uid'] ?? ''), 'deleted' => $out['deleted'], 'bytesFreed' => $out['bytesFreed']]);
+    json(['ok' => true] + $out);
 }
 
 /**
@@ -1498,6 +1748,22 @@ function socialRunPublisherNow(): void
 {
     requireAdminUser();
     $runStartedAt = gmdate('Y-m-d H:i:s');
+    // Phase 4: a manual run also releases held targets and refreshes
+    // the storage watchdog if its evaluation is stale — the same work
+    // the publish cron now does, so the panel button is a full
+    // recovery path, not just a publish drain.
+    try { if (function_exists('socialReleaseHeldTargets')) socialReleaseHeldTargets(); } catch (Throwable $e) {
+        error_log('[social] run-publisher held release failed: ' . substr($e->getMessage(), 0, 120));
+    }
+    try {
+        if (function_exists('socialStorageWatchdogRead') && function_exists('socialStorageWatchdogEvaluate')) {
+            $wdState = socialStorageWatchdogRead();
+            $wdTs = !empty($wdState['evaluatedAt']) ? strtotime((string)$wdState['evaluatedAt']) : false;
+            if ($wdTs === false || time() - $wdTs >= 3300) socialStorageWatchdogEvaluate();
+        }
+    } catch (Throwable $e) {
+        error_log('[social] run-publisher storage watchdog failed: ' . substr($e->getMessage(), 0, 120));
+    }
     $deadline = time() + 55;
     $due = db()->query(
         "SELECT id FROM social_posts

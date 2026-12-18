@@ -49,8 +49,39 @@ $d = socialPurgeDecision($post(), [$tgt('published'), $tgt('published')], $now);
 check('all published, last publish 73h ago -> purge (published_grace)',
     $d !== null && $d['reason'] === 'published_grace');
 
-$d = socialPurgeDecision($post(), [$tgt('published', ['published_at' => $fmt($now - 71 * $H), 'updated_at' => $fmt($now - 71 * $H)])], $now);
-check('all published, last publish 71h ago -> keep (inside grace)', $d === null);
+$d = socialPurgeDecision($post(), [$tgt('published', ['published_at' => $fmt($now - 71 * $H), 'updated_at' => $fmt($now - 71 * $H)])], $now, false, 72);
+check('all published, last publish 71h ago, grace 72h -> keep (inside grace)', $d === null);
+
+// Phase 4: the CODE default grace is now the operating regime (4h).
+$d = socialPurgeDecision($post(), [$tgt('published', ['published_at' => $fmt($now - 5 * $H), 'updated_at' => $fmt($now - 5 * $H)])], $now);
+check('default grace 4h: last publish 5h ago -> purge (published_grace)', $d !== null && $d['reason'] === 'published_grace');
+$d = socialPurgeDecision($post(), [$tgt('published', ['published_at' => $fmt($now - 3 * $H), 'updated_at' => $fmt($now - 3 * $H)])], $now);
+check('default grace 4h: last publish 3h ago -> keep (inside grace)', $d === null);
+
+// ── Phase 4 purge coverage ─────────────────────────────────────────────
+// All targets terminal + aggregate stuck at 'partial': purge on the
+// NORMAL grace, but ONLY when every non-published target is genuinely
+// unrecoverable (dead / skipped / failed past its retries).
+$d = socialPurgeDecision($post(['status' => 'partial']), [
+    $tgt('published', ['published_at' => $fmt($now - 5 * $H), 'updated_at' => $fmt($now - 5 * $H)]),
+    $tgt('failed', ['retry_attempts' => 6, 'updated_at' => $fmt($now - 5 * $H)]),
+], $now);
+check('partial post, published + failed-past-retries, 5h old -> purge (all_terminal_grace)',
+    $d !== null && $d['reason'] === 'all_terminal_grace');
+
+$d = socialPurgeDecision($post(['status' => 'partial']), [
+    $tgt('published', ['published_at' => $fmt($now - 5 * $H), 'updated_at' => $fmt($now - 5 * $H)]),
+    $tgt('failed', ['retry_attempts' => 2, 'updated_at' => $fmt($now - 5 * $H)]),
+], $now);
+check('partial post, published + failed STILL RECOVERABLE -> keep (purge honesty)', $d === null);
+
+$d = socialPurgeDecision($post(['status' => 'published', 'updated_at' => $fmt($now - 5 * $H)]), [], $now);
+check('published post with ZERO target rows, 5h old -> purge (published_no_targets_grace)',
+    $d !== null && $d['reason'] === 'published_no_targets_grace');
+
+$d = socialPurgeDecision($post(), [$tgt('published', ['platform_url' => null, 'published_at' => $fmt($now - 8 * $D), 'updated_at' => $fmt($now - 8 * $D)])], $now);
+check('published target with EMPTY url, 8d old -> failed clock purges (failed_retention_7d)',
+    $d !== null && $d['reason'] === 'failed_retention_7d');
 
 $d = socialPurgeDecision($post(), [$tgt('published'), $tgt('skipped')], $now);
 check('published + skipped target -> purge after grace (skipped is settled)',
@@ -152,9 +183,15 @@ check('no env, anchor 49h old -> dry-run OFF', $r['dryRun'] === false);
 $r = socialPurgeDryRunResolve(null, null, $now);
 check('no env, no anchor -> dry-run ON (fail safe)', $r['dryRun'] === true && $r['source'] === 'default-on');
 
+// Phase 4: an unparseable env value is dry-run OFF + a warning —
+// never silently dry-run forever behind a typo.
+$r = socialPurgeDryRunResolve('not-a-date', null, $now);
+check('unparseable env -> dry-run OFF with admin warning',
+    $r['dryRun'] === false && $r['source'] === 'env-unparseable' && !empty($r['warning']));
+
 // ── Budget / quota config ───────────────────────────────────────────────
 putenv('SOCIAL_MEDIA_BUDGET_BYTES');
-check('budget default is 2 GiB', socialMediaBudgetBytes() === 2 * 1024 * 1024 * 1024);
+check('budget default is 3 GiB (D5 operating cap, Phase 4)', socialMediaBudgetBytes() === 3 * 1024 * 1024 * 1024);
 putenv('SOCIAL_MEDIA_BUDGET_BYTES=1000');
 check('budget env override honoured', socialMediaBudgetBytes() === 1000);
 putenv('SOCIAL_MEDIA_BUDGET_BYTES');

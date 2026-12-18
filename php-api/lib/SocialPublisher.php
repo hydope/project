@@ -76,11 +76,30 @@ function socialMediaFile(?string $mediaPath): ?string
     return is_file($abs) ? $abs : null;
 }
 
-/** Publicly reachable URL for a post's media (Instagram requires one). */
+/**
+ * Publicly reachable URL for a post's media (Instagram requires one).
+ *
+ * Phase 4 root-cause fix for the dead-Instagram "publicly reachable
+ * url" error class: this used to build the URL BLINDLY from the
+ * stored filename (and a stored media_url won verbatim), so a post
+ * whose server file was missing — purged, orphaned by a failed
+ * ingest, or never promoted — handed Meta a URL that 404s, and Meta's
+ * "media is not publicly reachable" error blamed the URL instead of
+ * the missing file. Now the URL is only produced when the file it
+ * points at actually exists on disk; otherwise null, and the
+ * publisher fails the target with the honest "media file is missing"
+ * class, which the admin triage can act on. A stored media_url is
+ * honoured only when it is NOT one of our own /social-media/ URLs
+ * (externally hosted media), or when the local file behind it exists.
+ */
 function socialMediaPublicUrl(array $post): ?string
 {
-    if (!empty($post['media_url'])) return (string)$post['media_url'];
+    $stored = trim((string)($post['media_url'] ?? ''));
+    if ($stored !== '' && !str_contains($stored, '/social-media/')) {
+        return $stored; // genuinely external media URL
+    }
     if (!empty($post['media_path'])) {
+        if (socialMediaFile((string)$post['media_path']) === null) return null;
         $base = socialConfig()['apiPublicUrl'];
         return $base . '/social-media/' . rawurlencode(basename((string)$post['media_path']));
     }
@@ -307,6 +326,11 @@ function socialPublishInstagram(array $account, array $post, string $caption, ?s
     $igId = (string)$account['platform_account_id'];
     $token = socialAccountToken($account);
     if ($token === '') return ['ok' => false, 'error' => 'Instagram token is missing — reconnect the account.'];
+    if (!empty($post['media_path']) && socialMediaFile((string)$post['media_path']) === null) {
+        // Phase 4: name the real cause — Meta's "not publicly
+        // reachable" class was this, wearing a disguise.
+        return ['ok' => false, 'error' => 'Instagram media file is missing on the server — the public URL would 404. Re-ingest the video, then retry.'];
+    }
     $url = socialMediaPublicUrl($post);
     if (!$url) return ['ok' => false, 'error' => 'Instagram requires media with a publicly reachable URL — attach an image or video first.'];
     $v = socialConfig()['metaGraphVersion'];
@@ -720,67 +744,22 @@ function socialPostFirstComment(array $account, string $platform, string $platfo
     return ['ok' => false, 'error' => $err];
 }
 
-// ── Facebook daily-cap test (temporary, 2026-11-22) ─────────────────────
+// ── One daily-cap system (Phase 4, 2026-12-17) ────────────────────────
 //
-// Syed's A/B test from the Viral Growth Plan: Facebook gets at most 8
-// publishes per calendar day (America/New_York) THROUGH 2026-11-25;
-// from 2026-11-26 on there is no cap. The cap + expiry live in
-// social_state (key below) so the test can be tuned or killed without
-// a deploy; the row is seeded with the defaults on first read. When
-// the cap is reached a Facebook target is DEFERRED — back to 'pending'
-// with next_retry_at at the next New York midnight — never failed,
-// and the watchdog never burns a retry attempt on it. Instagram and
-// YouTube are unaffected.
-
-const SOCIAL_FB_CAP_STATE_KEY = 'fb_daily_cap_test';
-const SOCIAL_FB_CAP_DEFAULT_CAP = 8;
-const SOCIAL_FB_CAP_DEFAULT_UNTIL = '2026-11-25';
-
-/** The cap config from social_state, seeding the test defaults once. */
-function socialFacebookCapConfig(): ?array
-{
-    try {
-        $raw = socialStateGet(SOCIAL_FB_CAP_STATE_KEY);
-        if ($raw === null || trim($raw) === '') {
-            $cfg = ['cap' => SOCIAL_FB_CAP_DEFAULT_CAP, 'until' => SOCIAL_FB_CAP_DEFAULT_UNTIL];
-            try {
-                socialStateSet(SOCIAL_FB_CAP_STATE_KEY, (string)json_encode($cfg));
-            } catch (Throwable $e) {
-                error_log('[social] fb cap config seed failed: ' . substr($e->getMessage(), 0, 120));
-            }
-            return $cfg;
-        }
-        $cfg = json_decode($raw, true);
-        if (!is_array($cfg) || !isset($cfg['cap'], $cfg['until'])) return null;
-        return ['cap' => (int)$cfg['cap'], 'until' => (string)$cfg['until']];
-    } catch (Throwable $e) {
-        // A broken state store must not break publishing; fall back to
-        // the built-in test defaults (which expire on their own).
-        error_log('[social] fb cap config read failed: ' . substr($e->getMessage(), 0, 120));
-        return ['cap' => SOCIAL_FB_CAP_DEFAULT_CAP, 'until' => SOCIAL_FB_CAP_DEFAULT_UNTIL];
-    }
-}
-
-/**
- * The Facebook cap in force on an America/New_York calendar date
- * ('Y-m-d'), or null when no cap applies. The test is active THROUGH
- * its 'until' date inclusive; after that date there is no cap.
- * Pure: unit-tested.
- */
-function socialFacebookCapForDate(?array $config, string $nyDate): ?int
-{
-    if ($config === null) return null;
-    $cap = (int)($config['cap'] ?? 0);
-    $until = (string)($config['until'] ?? '');
-    if ($cap <= 0 || $until === '') return null;
-    return strcmp($nyDate, $until) <= 0 ? $cap : null;
-}
-
-/** May one more Facebook publish go out today? Pure: unit-tested. */
-function socialFacebookCapAllows(int $publishedToday, ?int $cap): bool
-{
-    return $cap === null || $publishedToday < $cap;
-}
+// The expired Facebook test cap (fb_daily_cap_test: 8/day through
+// 2026-11-25) is DELETED. There is now exactly ONE cap system: the
+// per-platform daily publish caps in the scheduler Settings panel
+// (social_scheduler_settings.dailyCaps — facebook / instagram /
+// youtube), counted on the America/New_York day and applied at BOTH
+// ingest and publish. Code defaults = panel defaults: FB 24 / IG 24 /
+// YT 6 (YouTube's real Data API quota). A cap of 0 or null in the
+// panel switches that platform's cap off.
+//
+// At publish, a target at cap is DEFERRED — back to 'pending' with
+// next_retry_at at the next New York midnight — never failed, and the
+// watchdog never burns a retry attempt on it. At ingest, a platform
+// at cap gets a target row in the 'held' state (see
+// socialReleaseHeldTargets) instead of silently getting no row.
 
 /**
  * [nyDate, startUtc, endUtc] for the America/New_York calendar day
@@ -801,35 +780,130 @@ function socialNyDayBoundsUtc(int $now): array
     ];
 }
 
-/**
- * If the Facebook daily cap is in force AND already reached, the
- * deferral for a Facebook target: park it until the next New York
- * midnight. Returns null when the publish may proceed (cap inactive,
- * expired, or not yet reached).
- */
-function socialFacebookCapDeferral(PDO $pdo, int $now): ?array
+/** The daily publish cap in force for a platform (null = no cap). */
+function socialPlatformDailyCap(string $platform): ?int
 {
-    $config = socialFacebookCapConfig();
-    [$nyDate, $startUtc, $endUtc] = socialNyDayBoundsUtc($now);
-    $cap = socialFacebookCapForDate($config, $nyDate);
-    if ($cap === null) return null;
-    $stmt = $pdo->prepare(
-        "SELECT COUNT(*) FROM social_post_targets
-          WHERE platform = 'facebook' AND status = 'published'
-            AND published_at >= ? AND published_at < ?"
-    );
-    $stmt->execute([$startUtc, $endUtc]);
-    if (socialFacebookCapAllows((int)$stmt->fetchColumn(), $cap)) return null;
-    return ['cap' => $cap, 'until' => (string)($config['until'] ?? ''), 'defer_until' => $endUtc];
+    $raw = socialSchedulerSettings()['dailyCaps'][$platform] ?? null;
+    if ($raw === null || (int)$raw <= 0) return null;
+    return (int)$raw;
+}
+
+/** May one more publish go out today under this cap? Pure: unit-tested. */
+function socialCapAllows(int $publishedToday, ?int $cap): bool
+{
+    return $cap === null || $publishedToday < $cap;
+}
+
+/**
+ * How many 'held' targets may be released to 'pending' right now:
+ * the cap's remaining room after today's publishes and the targets
+ * already active (pending/publishing) for the platform. No cap =
+ * release everything held. Pure: unit-tested.
+ */
+function socialHeldReleaseCount(?int $cap, int $publishedToday, int $activeToday): int
+{
+    if ($cap === null) return PHP_INT_MAX;
+    return max(0, $cap - $publishedToday - $activeToday);
+}
+
+/**
+ * Release 'held' targets (created at ingest when their platform was
+ * at its daily cap) back to 'pending' when the cap has room again —
+ * a new New York day, or the cap raised in Settings. Oldest first,
+ * bounded by socialHeldReleaseCount() so a release can never push a
+ * platform past its cap in one day. Called by the publish cron and
+ * after a Settings save. Returns per-platform released counts.
+ */
+function socialReleaseHeldTargets(): array
+{
+    $pdo = db();
+    $now = time();
+    [, $startUtc, $endUtc] = socialNyDayBoundsUtc($now);
+    $released = [];
+    foreach (['facebook', 'instagram', 'youtube'] as $platform) {
+        $cap = socialPlatformDailyCap($platform);
+        if (socialPlatformPaused($platform)) { $released[$platform] = 0; continue; }
+        $published = socialPublishedTodayCount($pdo, $platform, $now);
+        $stmt = $pdo->prepare(
+            "SELECT COUNT(*) FROM social_post_targets
+              WHERE platform = ? AND status IN ('pending', 'publishing')
+                AND created_at >= ? AND created_at < ?"
+        );
+        $stmt->execute([$platform, $startUtc, $endUtc]);
+        $room = socialHeldReleaseCount($cap, $published, (int)$stmt->fetchColumn());
+        if ($room === 0) { $released[$platform] = 0; continue; }
+        $sel = $pdo->prepare(
+            "SELECT id, post_id FROM social_post_targets
+              WHERE platform = ? AND status = 'held' ORDER BY created_at ASC LIMIT 200"
+        );
+        $sel->execute([$platform]);
+        $count = 0;
+        $postIds = [];
+        foreach ($sel->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            if ($count >= $room) break;
+            $upd = $pdo->prepare(
+                "UPDATE social_post_targets
+                    SET status = 'pending', error = NULL, next_retry_at = NULL, updated_at = UTC_TIMESTAMP()
+                  WHERE id = ? AND status = 'held'"
+            );
+            $upd->execute([(string)$row['id']]);
+            if ($upd->rowCount() === 1) { $count++; $postIds[(string)$row['post_id']] = true; }
+        }
+        foreach (array_keys($postIds) as $postId) socialRecalcPostStatus($postId);
+        $released[$platform] = $count;
+    }
+    return $released;
+}
+
+/**
+ * Token-expiry summary for every connected social account (Phase 4):
+ * days remaining on the stored token expiry, with a warning flag at
+ * ≤2 days for accounts whose token cannot auto-refresh. YouTube
+ * access tokens refresh from the stored refresh token, so their
+ * row's expiry is the ACCESS token's — reported, but not a warning
+ * while a refresh token exists. Facebook/Instagram rows written
+ * before expiry tracking existed have token_expires_at NULL and
+ * report daysLeft=null ('unknown') — the OAuth callback now stamps
+ * an estimated expiry for Meta accounts (see social_scheduler.php).
+ */
+function socialTokenExpirySummary(): array
+{
+    $out = [];
+    try {
+        $rows = db()->query(
+            "SELECT platform, account_name, token_expires_at,
+                    (refresh_token_enc IS NOT NULL AND refresh_token_enc <> '') AS has_refresh
+               FROM social_accounts WHERE status <> 'disconnected'
+              ORDER BY platform ASC, created_at ASC"
+        )->fetchAll(PDO::FETCH_ASSOC);
+        foreach ($rows as $r) {
+            $exp = !empty($r['token_expires_at']) ? strtotime((string)$r['token_expires_at'] . ' UTC') : false;
+            $days = $exp === false ? null : (int)floor(($exp - time()) / 86400);
+            $refreshable = !empty($r['has_refresh']);
+            $out[] = [
+                'platform' => (string)$r['platform'],
+                'accountName' => $r['account_name'],
+                'tokenExpiresAt' => $r['token_expires_at'],
+                'tokenDaysLeft' => $days,
+                'refreshable' => $refreshable,
+                // Warning state: ≤2 days left and nothing can renew it.
+                'warning' => $days !== null && $days <= 2 && !$refreshable,
+                'expired' => $days !== null && $days < 0 && !$refreshable,
+            ];
+        }
+    } catch (Throwable $e) {
+        error_log('[social] token expiry summary failed: ' . substr($e->getMessage(), 0, 120));
+    }
+    return $out;
 }
 
 // ── Scheduler settings (admin Settings panel, 2026-11-23) ───────────
 //
 // Syed's rule: every operational knob of the scheduler lives in
 // social_state and is read AT RUNTIME — changing a value in the admin
-// Settings panel must never need a code edit or a deploy. The Facebook
-// daily-cap test keeps its own key (fb_daily_cap_test, above); the
-// rest lives here as one JSON row. Every reader merges the stored row
+// Settings panel must never need a code edit or a deploy. Everything
+// lives here as one JSON row (Phase 4 deleted the separate Facebook
+// test-cap row). Every reader merges the stored row
 // over defaults that reproduce the pre-panel behaviour exactly, and a
 // missing/broken store falls back to those defaults — settings must
 // never take publishing down.
@@ -839,9 +913,12 @@ const SOCIAL_SETTINGS_KEY = 'social_scheduler_settings';
 function socialSettingsDefaults(): array
 {
     return [
-        // Publisher-level daily caps for Instagram/YouTube (Facebook's
-        // cap is the fb_daily_cap_test row above). null = no cap.
-        'dailyCaps' => ['instagram' => null, 'youtube' => null],
+        // The ONE daily-cap system (Phase 4, 2026-12-17): per-platform
+        // publish caps for all three platforms, counted on the
+        // America/New_York day at ingest AND publish. Code defaults =
+        // panel defaults: FB 24 / IG 24 / YT 6. A stored 0/null in the
+        // panel switches a platform's cap off.
+        'dailyCaps' => ['facebook' => 24, 'instagram' => 24, 'youtube' => 6],
         // Per-platform publishing pause: a paused platform's targets
         // are parked (pending, short retry), never failed.
         'paused' => ['facebook' => false, 'instagram' => false, 'youtube' => false],
@@ -854,9 +931,11 @@ function socialSettingsDefaults(): array
         'firstCommentMode' => 'stored',
         'retry' => ['maxAttempts' => SOCIAL_WATCHDOG_MAX_ATTEMPTS, 'backoffMinutes' => 5],
         // budgetGiB null = legacy resolution (env
-        // SOCIAL_MEDIA_BUDGET_BYTES, else 2 GiB); purgeHours is the
-        // published-media purge grace (72h before the panel existed).
-        'storage' => ['budgetGiB' => null, 'purgeHours' => 72],
+        // SOCIAL_MEDIA_BUDGET_BYTES, else the 3 GiB operating cap —
+        // Phase 4 / decision D5); purgeHours is the published-media
+        // purge grace (panel value; the operating regime purges 4h
+        // after publish, which is the code default since Phase 4).
+        'storage' => ['budgetGiB' => null, 'purgeHours' => 4],
     ];
 }
 
@@ -865,8 +944,10 @@ function socialSettingsMerge(?array $stored): array
 {
     $s = socialSettingsDefaults();
     if (!is_array($stored)) return $s;
-    foreach (['instagram', 'youtube'] as $p) {
-        if (isset($stored['dailyCaps'][$p]) && is_numeric($stored['dailyCaps'][$p])) {
+    foreach (['facebook', 'instagram', 'youtube'] as $p) {
+        if (array_key_exists($p, $stored['dailyCaps'] ?? []) && $stored['dailyCaps'][$p] === null) {
+            $s['dailyCaps'][$p] = null; // panel explicitly set "no cap"
+        } elseif (isset($stored['dailyCaps'][$p]) && is_numeric($stored['dailyCaps'][$p])) {
             $s['dailyCaps'][$p] = max(0, min(100, (int)$stored['dailyCaps'][$p]));
         }
     }
@@ -945,19 +1026,17 @@ function socialPublishedTodayCount(PDO $pdo, string $platform, int $now): int
 }
 
 /**
- * Settings daily-cap deferral for Instagram/YouTube (Facebook uses
- * the fb_daily_cap_test machinery above). Same contract as the
- * Facebook deferral: park to the next New York midnight, never a
- * failure. Returns null when the publish may proceed.
+ * Settings daily-cap deferral — the ONE cap check at publish time,
+ * for every platform (Phase 4). Park to the next New York midnight,
+ * never a failure. Returns null when the publish may proceed.
  */
 function socialSettingsCapDeferral(PDO $pdo, string $platform, int $now): ?array
 {
-    $settings = socialSchedulerSettings();
-    $cap = $settings['dailyCaps'][$platform] ?? null;
-    if ($cap === null || (int)$cap <= 0) return null;
-    if (socialPublishedTodayCount($pdo, $platform, $now) < (int)$cap) return null;
+    $cap = socialPlatformDailyCap($platform);
+    if ($cap === null) return null;
+    if (socialPublishedTodayCount($pdo, $platform, $now) < $cap) return null;
     [, , $endUtc] = socialNyDayBoundsUtc($now);
-    return ['cap' => (int)$cap, 'defer_until' => $endUtc];
+    return ['cap' => $cap, 'defer_until' => $endUtc];
 }
 
 /**
@@ -970,14 +1049,7 @@ function socialReleaseCapDeferredTargets(string $platform): int
 {
     $pdo = db();
     $now = time();
-    if ($platform === 'facebook') {
-        $config = socialFacebookCapConfig();
-        [$nyDate] = socialNyDayBoundsUtc($now);
-        $cap = socialFacebookCapForDate($config, $nyDate);
-    } else {
-        $raw = socialSchedulerSettings()['dailyCaps'][$platform] ?? null;
-        $cap = ($raw === null || (int)$raw <= 0) ? null : (int)$raw;
-    }
+    $cap = socialPlatformDailyCap($platform);
     if ($cap !== null && socialPublishedTodayCount($pdo, $platform, $now) >= $cap) return 0;
     $stmt = $pdo->prepare(
         "UPDATE social_post_targets
@@ -1073,15 +1145,10 @@ function socialPublishTarget(array $target): array
         if (socialPlatformPaused($platform)) {
             $deferral = ['error' => 'Publishing is paused for ' . $platform . ' in Settings — deferred.',
                 'defer_until' => gmdate('Y-m-d H:i:s', time() + 900)];
-        } elseif ($platform === 'facebook') {
-            // Facebook daily-cap test (fb_daily_cap_test in
-            // social_state): at the cap, deferred to the next day.
-            $fbDeferral = socialFacebookCapDeferral($pdo, time());
-            if ($fbDeferral !== null) {
-                $deferral = ['error' => 'Facebook daily cap reached (' . $fbDeferral['cap'] . '/day test through ' . $fbDeferral['until'] . ') — deferred to the next day.',
-                    'defer_until' => $fbDeferral['defer_until']];
-            }
-        } elseif (in_array($platform, ['instagram', 'youtube'], true)) {
+        } else {
+            // The ONE cap system (Phase 4): the Settings-panel daily
+            // cap for this platform, NY day — at cap, deferred to the
+            // next day, never failed.
             $capDeferral = socialSettingsCapDeferral($pdo, $platform, time());
             if ($capDeferral !== null) {
                 $deferral = ['error' => ucfirst($platform) . ' daily cap reached (' . $capDeferral['cap'] . '/day) — deferred to the next day.',
@@ -1197,7 +1264,10 @@ function socialRecalcPostStatus(string $postId): string
     // 'dead' (watchdog gave up after 6 retries) aggregates like 'failed':
     // the post is finished-with-errors, never silently 'scheduled'.
     $failed = count(array_filter($statuses, fn($s) => $s === 'failed' || $s === 'dead'));
-    $pending = count(array_filter($statuses, fn($s) => in_array($s, ['pending', 'publishing'], true)));
+    // 'held' (Phase 4: created at ingest while the platform was at
+    // its daily cap) aggregates like 'pending' — the post is queued,
+    // waiting for the next cap window.
+    $pending = count(array_filter($statuses, fn($s) => in_array($s, ['pending', 'publishing', 'held'], true)));
     $status = match (true) {
         $published === count($statuses) => 'published',
         $published > 0 && $pending === 0 => 'partial',

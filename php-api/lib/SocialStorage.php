@@ -6,11 +6,13 @@
 // scheduler media file lives and dies on this server, inside the 10 GB
 // hosting quota, under these enforced budgets:
 //
-//   · Media directory budget: 2 GB hard cap (env SOCIAL_MEDIA_BUDGET_BYTES).
-//     Video uploads/ingest refuse at/over the cap — generation slows,
-//     the website never does.
+//   · Media directory budget: 3 GB hard cap (decision D5, Phase 4
+//     2026-12-17; env SOCIAL_MEDIA_BUDGET_BYTES or the Settings panel
+//     can override). Video uploads/ingest refuse at/over the cap —
+//     generation slows, the website never does.
 //   · Purge lifecycle (run by social-publish-cron.php every 5 min):
-//       - all targets published with live URLs → purge 72h after the
+//       - all targets published with live URLs → purge after the
+//         panel purge grace (4h in the operating regime) from the
 //         last publish (the platforms are the archive; URLs stay on
 //         the target rows, only the server file goes).
 //       - any target failed or dead, none still open → keep 7 days for
@@ -22,7 +24,10 @@
 //     (see socialPurgeDryRunInfo) — would-purge entries are logged,
 //     nothing is deleted — unless SOCIAL_PURGE_DRYRUN_UNTIL explicitly
 //     disables it.
-//   · Account watchdog (run hourly by social-autopilot-cron.php):
+//   · Account watchdog (evaluated hourly by social-publish-cron.php
+//     since Phase 4 — the old social-autopilot-cron trigger was never
+//     wired anywhere and the file is deleted; the publish cron is the
+//     one trigger that demonstrably runs):
 //     account usage vs quota (env SOCIAL_ACCOUNT_QUOTA_MB, default
 //     10000): ≥70% watch (warning), ≥85% block new renders/ingest
 //     (publishing continues), ≥95% emergency purge of published files
@@ -53,7 +58,7 @@ function socialMediaBudgetBytes(): int
     }
     $raw = trim((string)(getenv('SOCIAL_MEDIA_BUDGET_BYTES') ?: ''));
     if ($raw !== '' && is_numeric($raw) && (int)$raw > 0) return (int)$raw;
-    return 2 * 1024 * 1024 * 1024; // 2 GiB
+    return 3 * 1024 * 1024 * 1024; // 3 GiB — the operating cap (D5, Phase 4)
 }
 
 function socialAccountQuotaBytes(): int
@@ -135,7 +140,7 @@ function socialParseUtc(?string $s): ?int
  * @param array $targets social_post_targets rows for the post
  * @return ?array ['reason'=>string,'note'=>string] or null to keep the file
  */
-function socialPurgeDecision(array $post, array $targets, int $now, bool $emergency = false, float $graceHours = 72): ?array
+function socialPurgeDecision(array $post, array $targets, int $now, bool $emergency = false, float $graceHours = 4): ?array
 {
     if (empty($post['media_path'])) return null;
     if (!empty($post['media_purged_at'])) return null;
@@ -154,11 +159,21 @@ function socialPurgeDecision(array $post, array $targets, int $now, bool $emerge
     $anyPublished = false;   // at least one target live with a URL
     $allSettledLive = $targets !== []; // every target published-with-URL or settled
     $anyFailed = false;      // failed OR dead — a terminally unsuccessful target
-    $anyOpen = false;        // pending/publishing — work still in flight
+    $anyOpen = false;        // pending/publishing/held — work still in flight
     $lastPublish = null;
     $lastFailedAttempt = null; // retry clock runs off FAILED/DEAD targets only —
                                // a healthy target's recent update must not
                                // extend a failed target's 7-day window.
+    // Phase 4 (2026-12-17): all-terminal tracking for posts whose
+    // aggregate status is stuck at 'partial'. A non-published target
+    // is GENUINELY UNRECOVERABLE only when it is 'skipped', 'dead',
+    // or 'failed' with its watchdog retries exhausted — a merely
+    // 'failed' target can still receive the video on requeue, so it
+    // must never make a post purge-eligible on the short grace.
+    $deadThreshold = defined('SOCIAL_WATCHDOG_MAX_ATTEMPTS') ? SOCIAL_WATCHDOG_MAX_ATTEMPTS : 6;
+    $allTerminal = $targets !== [];
+    $anyNonPublishedTerminal = false; // a settled-but-not-live target exists
+    $lastTerminal = null;    // newest update among published/unrecoverable targets
     foreach ($targets as $t) {
         $ts = (string)($t['status'] ?? '');
         $updated = socialParseUtc($t['updated_at'] ?? null);
@@ -167,19 +182,34 @@ function socialPurgeDecision(array $post, array $targets, int $now, bool $emerge
             $anyPublished = true;
             $pub = socialParseUtc($t['published_at'] ?? null) ?? $updated;
             if ($pub !== null) $lastPublish = max($lastPublish ?? 0, $pub);
-        } elseif ($ts === 'skipped' || $ts === 'dead') {
+            if ($updated !== null) $lastTerminal = max($lastTerminal ?? 0, $updated);
+        } elseif ($ts === 'published') {
+            // Phase 4: 'published' with an EMPTY platform_url used to
+            // block every purge rule forever (no URL proved it live,
+            // yet it counted as neither published nor failed). It now
+            // starts the FAILED clock from its last update instead.
+            $anyFailed = true;
+            $allSettledLive = false;
+            $allTerminal = false;
+            if ($updated !== null) $lastFailedAttempt = max($lastFailedAttempt ?? 0, $updated);
+        } elseif ($ts === 'skipped' || $ts === 'dead'
+            || ($ts === 'failed' && (int)($t['retry_attempts'] ?? 0) >= $deadThreshold)) {
             // Terminal — 'skipped' by decision, 'dead' because the retry
-            // watchdog gave up on it. Neither blocks the published rule.
+            // watchdog gave up on it, or 'failed' past the retry cap:
+            // genuinely unrecoverable. None blocks the published rule.
             // (Until 2026-12-11 'dead' matched NEITHER rule: it blocked
             // the published-grace purge here yet never started the 7-day
             // failed clock below, so every dead-target post leaked its
             // file forever — the residue that filled the media budget
             // and stopped all publishing on Dec 10–11.)
+            if ($ts === 'failed') $anyNonPublishedTerminal = true; // exhausted-retry failure: the Phase 4 all-terminal case
+            if ($updated !== null) $lastTerminal = max($lastTerminal ?? 0, $updated);
         } else {
             $allSettledLive = false;
+            $allTerminal = false;
         }
         if ($ts === 'failed' || $ts === 'dead') $anyFailed = true;
-        if ($ts === 'pending' || $ts === 'publishing') $anyOpen = true;
+        if ($ts === 'pending' || $ts === 'publishing' || $ts === 'held') $anyOpen = true;
     }
 
     // Fully live everywhere it was sent: the platforms hold the content.
@@ -193,10 +223,48 @@ function socialPurgeDecision(array $post, array $targets, int $now, bool $emerge
                     'note' => 'Media purged EARLY by the storage watchdog (account usage ≥95% of quota): ' . $graceLabel . 'h grace skipped to protect the website. Content lives on the platforms; URLs are on the targets.'];
         }
         if ($now - $lastPublish >= $graceHours * 3600) {
+            // Phase 4: when a target only settled by exhausting its
+            // retries, name the reason honestly — the aggregate post
+            // status stays 'partial' for such posts, and this reason
+            // is how the admin purge preview explains the deletion.
+            if ($anyNonPublishedTerminal) {
+                return ['reason' => 'all_terminal_grace',
+                        'note' => 'Media purged: every target is settled (published or unrecoverable past its retries) >' . $graceLabel . 'h. Server copy deleted; published content lives on the platforms (URLs on the targets).'];
+            }
             return ['reason' => 'published_grace',
                     'note' => 'Media purged: all targets published >' . $graceLabel . 'h ago. Server copy deleted; content lives on the platforms (URLs on the targets).'];
         }
         return null; // still inside the grace window — nothing else applies
+    }
+
+    // Phase 4: EVERY target terminal (published-with-URL, skipped,
+    // dead, or failed-past-retries) and at least one genuinely live:
+    // purge on the NORMAL grace from the last terminal update, even
+    // when the post's aggregate status is stuck at 'partial' (the
+    // aggregate never reaches 'published' with a dead target, which
+    // used to strand these files on the 7-day rule — or forever).
+    if ($anyPublished && $allTerminal && $lastTerminal !== null) {
+        $graceLabel = rtrim(rtrim(number_format($graceHours, 2, '.', ''), '0'), '.');
+        if ($emergency) {
+            return ['reason' => 'emergency_storage_95',
+                    'note' => 'Media purged EARLY by the storage watchdog (account usage ≥95% of quota): ' . $graceLabel . 'h grace skipped to protect the website. Content lives on the platforms; URLs are on the targets.'];
+        }
+        if ($now - $lastTerminal >= $graceHours * 3600) {
+            return ['reason' => 'all_terminal_grace',
+                    'note' => 'Media purged: every target is settled (published or unrecoverable) >' . $graceLabel . 'h. Server copy deleted; published content lives on the platforms (URLs on the targets).'];
+        }
+        return null;
+    }
+
+    // Phase 4: a 'published' post with ZERO target rows matched no
+    // rule at all — purge on the grace from its last update.
+    if ($targets === [] && $status === 'published') {
+        $base = socialParseUtc($post['updated_at'] ?? null) ?? socialParseUtc($post['created_at'] ?? null);
+        if ($base !== null && $now - $base >= $graceHours * 3600) {
+            return ['reason' => 'published_no_targets_grace',
+                    'note' => 'Media purged: post is marked published with no target rows, past the purge grace. Server copy deleted.'];
+        }
+        return null;
     }
 
     // Something failed (or died) and nothing is still in flight: 7-day
@@ -232,8 +300,12 @@ function socialPurgeDryRunResolve(?string $envRaw, ?int $anchor, int $now): arra
         if ($until !== false && $until !== null) {
             return ['dryRun' => $now < (int)$until, 'until' => (int)$until, 'source' => 'env'];
         }
-        // Unparseable env value: fail safe — stay in dry-run.
-        return ['dryRun' => true, 'until' => null, 'source' => 'env-unparseable'];
+        // Phase 4: an unparseable env value used to mean dry-run ON
+        // FOREVER — a typo silently disabled purging while storage
+        // filled. Now: dry-run OFF, plus a warning the admin panel
+        // shows until the env value is fixed.
+        return ['dryRun' => false, 'until' => null, 'source' => 'env-unparseable',
+                'warning' => 'SOCIAL_PURGE_DRYRUN_UNTIL is set but unparseable ("' . substr(trim($envRaw), 0, 40) . '") — purge dry-run was forced OFF so a typo cannot silently disable purging. Fix or clear the env value.'];
     }
     if ($anchor !== null) {
         $until = $anchor + 48 * 3600;
@@ -326,14 +398,15 @@ function socialPurgeSweep(bool $emergency = false): array
     // SELECT * omits it pre-migration, and preparing against a missing
     // column here would throw outside the guarded section above).
     $updThumbStmt = null;
-    // Purge grace from the Settings panel (72h by default; fractional
-    // hours allowed, panel minimum 0.5h = 30 minutes).
-    $graceHours = 72.0;
+    // Purge grace from the Settings panel (4h code default = the
+    // operating regime; fractional hours allowed, panel minimum
+    // 0.5h = 30 minutes).
+    $graceHours = 4.0;
     if (function_exists('socialSchedulerSettings')) {
         try {
-            $graceHours = (float)(socialSchedulerSettings()['storage']['purgeHours'] ?? 72);
+            $graceHours = (float)(socialSchedulerSettings()['storage']['purgeHours'] ?? 4);
         } catch (Throwable) {
-            $graceHours = 72.0;
+            $graceHours = 4.0;
         }
     }
     foreach ($rows as $row) {
@@ -454,8 +527,141 @@ function socialStorageWatchdogEvaluate(): array
             . ($tier === 'watch' ? '.' : ' — new renders/ingest paused, publishing continues.')
             . ($tier === 'emergency' ? ' Emergency purge of published media ran with this evaluation.' : '');
     }
+    // Phase 4: the daily storage-watch report carries token expiry
+    // for all three platforms, so an expiring YouTube/Facebook/
+    // Instagram token is seen in the same place as storage health.
+    if (function_exists('socialTokenExpirySummary')) {
+        try { $state['tokenExpiry'] = socialTokenExpirySummary(); } catch (Throwable) {}
+    }
     socialStorageWatchdogWrite($state);
     return $state;
+}
+
+// ── Orphan media sweep TOOL (Phase 4, 2026-12-17) ──────────────────────
+//
+// Files in the social media dir that NO social_posts row references
+// (media_path or thumbnail_path) are orphans — residue of failed
+// ingests before ingest became transactional. The admin panel lists
+// them with sizes; deletion is a SEPARATE explicit admin action
+// (socialOrphanMediaDelete), never a side effect of listing, and
+// never run by a cron.
+
+/** Basenames referenced by any post row (media or thumbnail). */
+function socialReferencedMediaBasenames(): array
+{
+    $refs = [];
+    try {
+        $rows = db()->query(
+            "SELECT media_path, thumbnail_path FROM social_posts
+              WHERE media_path IS NOT NULL OR thumbnail_path IS NOT NULL"
+        )->fetchAll(PDO::FETCH_ASSOC);
+        foreach ($rows as $r) {
+            foreach (['media_path', 'thumbnail_path'] as $k) {
+                if (!empty($r[$k])) $refs[basename((string)$r[$k])] = true;
+            }
+        }
+    } catch (Throwable $e) {
+        error_log('[social-storage] orphan reference scan failed: ' . substr($e->getMessage(), 0, 120));
+    }
+    return $refs;
+}
+
+/** Orphan files: on disk in the media dir, referenced by no post row. */
+function socialOrphanMediaList(): array
+{
+    $dir = socialMediaDirPath();
+    $refs = socialReferencedMediaBasenames();
+    $orphans = [];
+    $total = 0;
+    if (is_dir($dir)) {
+        foreach (scandir($dir) ?: [] as $name) {
+            if ($name === '.' || $name === '..') continue;
+            $path = $dir . '/' . $name;
+            if (!is_file($path)) continue;
+            if (str_contains($name, '.tmp.')) continue; // in-flight ingest temp file
+            if (isset($refs[$name])) continue;
+            $size = (int)@filesize($path);
+            $orphans[] = ['file' => $name, 'bytes' => $size, 'modifiedAt' => gmdate('Y-m-d H:i:s', (int)@filemtime($path)) . ' UTC'];
+            $total += $size;
+        }
+    }
+    usort($orphans, static fn($a, $b) => $b['bytes'] <=> $a['bytes']);
+    return ['orphans' => $orphans, 'count' => count($orphans), 'totalBytes' => $total];
+}
+
+/**
+ * Guarded orphan deletion (explicit admin action only): each name is
+ * basename-sanitised, RE-CHECKED against the live reference set at
+ * delete time (a file that gained a reference since the list was
+ * rendered is kept), and unlinked. Returns per-file outcomes.
+ */
+function socialOrphanMediaDelete(array $names): array
+{
+    $dir = socialMediaDirPath();
+    $refs = socialReferencedMediaBasenames();
+    $deleted = [];
+    $kept = [];
+    $bytes = 0;
+    foreach ($names as $name) {
+        $base = basename((string)$name);
+        if ($base === '' || $base !== (string)$name || str_contains($base, '.tmp.')) { $kept[] = ['file' => (string)$name, 'reason' => 'invalid name']; continue; }
+        if (isset($refs[$base])) { $kept[] = ['file' => $base, 'reason' => 'referenced by a post — kept']; continue; }
+        $path = $dir . '/' . $base;
+        if (!is_file($path)) { $kept[] = ['file' => $base, 'reason' => 'not on disk']; continue; }
+        $size = (int)@filesize($path);
+        if (@unlink($path)) { $deleted[] = $base; $bytes += $size; }
+        else { $kept[] = ['file' => $base, 'reason' => 'unlink failed']; }
+    }
+    return ['deleted' => $deleted, 'kept' => $kept, 'bytesFreed' => $bytes];
+}
+
+// ── Purge preview (Phase 4: pre-purge honesty) ─────────────────────────
+//
+// Before any purge, the admin sees PER ITEM: the post, its file, every
+// target's state, and whether/why it is purge-eligible under the same
+// decision function the sweep runs — so a file is never deleted for a
+// platform that could still receive it on requeue without that being
+// visible first.
+
+function socialPurgePreview(int $limit = 50): array
+{
+    $out = [];
+    try {
+        $rows = db()->query(
+            "SELECT * FROM social_posts
+              WHERE media_path IS NOT NULL AND media_path <> '' AND media_purged_at IS NULL
+              ORDER BY created_at ASC LIMIT " . max(1, min(200, $limit))
+        )->fetchAll(PDO::FETCH_ASSOC);
+    } catch (Throwable) {
+        return $out; // pre-migration: no preview yet, never an error
+    }
+    $graceHours = 4.0;
+    if (function_exists('socialSchedulerSettings')) {
+        try { $graceHours = (float)(socialSchedulerSettings()['storage']['purgeHours'] ?? 4); } catch (Throwable) {}
+    }
+    $tgtStmt = db()->prepare('SELECT platform, status, platform_url, retry_attempts FROM social_post_targets WHERE post_id = ?');
+    foreach ($rows as $row) {
+        $tgtStmt->execute([(string)$row['id']]);
+        $targets = $tgtStmt->fetchAll(PDO::FETCH_ASSOC);
+        $decision = socialPurgeDecision($row, $targets, time(), false, $graceHours);
+        $file = function_exists('socialMediaFile') ? socialMediaFile($row['media_path'] ?? null) : null;
+        $out[] = [
+            'postId' => (string)$row['id'],
+            'file' => basename((string)$row['media_path']),
+            'bytes' => $file ? (int)@filesize($file) : 0,
+            'fileOnDisk' => $file !== null,
+            'postStatus' => (string)$row['status'],
+            'targets' => array_map(static fn(array $t) => [
+                'platform' => (string)$t['platform'],
+                'status' => (string)$t['status'],
+                'hasUrl' => !empty($t['platform_url']),
+                'retryAttempts' => (int)($t['retry_attempts'] ?? 0),
+            ], $targets),
+            'purgeEligible' => $decision !== null,
+            'purgeReason' => $decision['reason'] ?? null,
+        ];
+    }
+    return $out;
 }
 
 // ── Admin status payload ────────────────────────────────────────────────
@@ -480,5 +686,9 @@ function socialStorageStatus(): array
         'ingestBlocked' => socialStorageIngestBlocked(),
         'purgeDryRun' => $dry['dryRun'],
         'purgeDryRunUntil' => $dry['until'] ? gmdate('Y-m-d H:i:s', $dry['until']) . ' UTC' : null,
+        // Phase 4: unparseable dry-run env = warning shown in admin
+        // (dry-run itself is OFF — see socialPurgeDryRunResolve).
+        'purgeDryRunWarning' => $dry['warning'] ?? null,
+        'tokenExpiry' => $wd['tokenExpiry'] ?? (function_exists('socialTokenExpirySummary') ? socialTokenExpirySummary() : []),
     ];
 }

@@ -40,6 +40,7 @@ const STATUS_STYLE = {
   failed: { color: 'var(--color-danger)' },
   dead: { color: 'var(--color-danger)', fontWeight: 700 },
   publishing: { color: 'var(--color-warning, #9a6700)' },
+  held: { color: 'var(--color-warning, #9a6700)', fontWeight: 700 },
   scheduled: {},
   pending: {},
   draft: { opacity: 0.7 },
@@ -54,6 +55,12 @@ export default function AdminSocialScheduler() {
   const [publisherLastDay, setPublisherLastDay] = useState([]);
   const [deadTargets, setDeadTargets] = useState([]);
   const [deadTotal, setDeadTotal] = useState(0);
+  const [deadTriage, setDeadTriage] = useState([]);
+  const [duplicateQueue, setDuplicateQueue] = useState([]);
+  const [purgePreview, setPurgePreview] = useState([]);
+  const [heldTotal, setHeldTotal] = useState(0);
+  const [orphans, setOrphans] = useState(null);
+  const [orphanBusy, setOrphanBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [runningPublisher, setRunningPublisher] = useState(false);
   const [failureSummary, setFailureSummary] = useState(null);
@@ -66,17 +73,15 @@ export default function AdminSocialScheduler() {
   const [notice, setNotice] = useState('');
 
   // Settings drafts (committed per card with its Save button)
-  const [fbDraft, setFbDraft] = useState({ cap: 8, until: '2026-11-25' });
-  const [capDraft, setCapDraft] = useState({ instagram: '', youtube: '' });
+  const [capDraft, setCapDraft] = useState({ facebook: '', instagram: '', youtube: '' });
   const [slotDraft, setSlotDraft] = useState('');
   const [retryDraft, setRetryDraft] = useState({ maxAttempts: 6, backoffMinutes: 5 });
-  const [storageDraft, setStorageDraft] = useState({ budgetGiB: '', purgeHours: 72 });
+  const [storageDraft, setStorageDraft] = useState({ budgetGiB: '', purgeHours: 4 });
 
   const applySettings = useCallback((s) => {
     setSettings(s);
     if (!s) return;
-    setFbDraft({ cap: s.fbCap.cap, until: s.fbCap.until });
-    setCapDraft({ instagram: s.dailyCaps.instagram.cap ?? '', youtube: s.dailyCaps.youtube.cap ?? '' });
+    setCapDraft({ facebook: s.dailyCaps.facebook.cap ?? '', instagram: s.dailyCaps.instagram.cap ?? '', youtube: s.dailyCaps.youtube.cap ?? '' });
     setSlotDraft((s.slots || []).join(', '));
     setRetryDraft({ maxAttempts: s.retry.maxAttempts, backoffMinutes: s.retry.backoffMinutes });
     setStorageDraft({ budgetGiB: s.storage.budgetGiB ?? '', purgeHours: s.storage.purgeHours });
@@ -95,12 +100,13 @@ export default function AdminSocialScheduler() {
   const load = useCallback(async () => {
     // allSettled: one failing section must never blank the whole panel
     // (queue, heartbeat and accounts are the outage instruments).
-    const [acc, list, ap, st, act] = await Promise.allSettled([
+    const [acc, list, ap, st, act, orf] = await Promise.allSettled([
       http.get('/api/admin/social/accounts'),
       http.get('/api/admin/social/posts'),
       http.get('/api/admin/social/autopilot'),
       http.get('/api/admin/social/settings'),
       http.get('/api/admin/social/activity'),
+      http.get('/api/admin/social/orphans'),
     ]);
     const failed = [];
     if (acc.status === 'fulfilled') { setAccounts(acc.value.accounts || []); setConfig(acc.value.config || {}); } else failed.push('accounts');
@@ -112,7 +118,12 @@ export default function AdminSocialScheduler() {
       setDeadTotal(list.value.deadTotal ?? (list.value.deadTargets || []).length);
       setFailureSummary(list.value.failureSummary || null);
       setVideoFeed(list.value.videoFeed || null);
+      setDeadTriage(list.value.deadTriage || []);
+      setDuplicateQueue(list.value.duplicateQueue || []);
+      setPurgePreview(list.value.purgePreview || []);
+      setHeldTotal(list.value.heldTotal ?? 0);
     } else failed.push('queue');
+    if (orf.status === 'fulfilled') setOrphans(orf.value);
     if (ap.status === 'fulfilled') setAutopilot(ap.value.autopilot || null); else failed.push('autopilot');
     if (st.status === 'fulfilled') applySettings(st.value.settings || null); else failed.push('settings');
     if (act.status === 'fulfilled') setActivity(act.value.events || []); else failed.push('activity');
@@ -269,6 +280,24 @@ export default function AdminSocialScheduler() {
       setError(e.message || 'Retry-all failed.');
     } finally {
       setRetryingAll(false);
+    }
+  };
+
+  // Orphan sweep TOOL (Phase 4): deletion is an explicit admin
+  // action on the listed files only — never automatic.
+  const deleteOrphans = async () => {
+    if (!orphans?.orphans?.length) return;
+    if (!window.confirm(`Delete ${orphans.orphans.length} orphan file(s) (${(orphans.totalBytes / 1048576).toFixed(1)} MB)? These files are referenced by no post. This cannot be undone.`)) return;
+    setOrphanBusy(true);
+    setError('');
+    try {
+      const res = await http.post('/api/admin/social/orphans/delete', { files: orphans.orphans.map((o) => o.file) });
+      setNotice(`Orphan sweep: deleted ${res.deleted?.length ?? 0} file(s), freed ${((res.bytesFreed ?? 0) / 1048576).toFixed(1)} MB${res.kept?.length ? `; kept ${res.kept.length} (referenced or missing)` : ''}.`);
+      await load();
+    } catch (e) {
+      setError(e.message || 'Orphan delete failed.');
+    } finally {
+      setOrphanBusy(false);
     }
   };
 
@@ -525,21 +554,10 @@ export default function AdminSocialScheduler() {
                       />
                       {label}
                     </label>
-                    <label className="flex items-center gap-2 mt-2 text-xs" style={{ color: 'var(--color-ink-secondary)' }}>
-                      Daily cap
-                      <input
-                        type="number" min="0" max="100" defaultValue={cfg.dailyCap} key={`${platform}-${cfg.dailyCap}`}
-                        className="input px-2 py-1 text-sm" style={{ width: 70 }}
-                        onBlur={(e) => {
-                          const v = e.target.value === '' ? cfg.dailyCap : Number(e.target.value);
-                          if (v !== cfg.dailyCap) saveAutopilot({
-                            ...autopilot,
-                            platforms: { ...autopilot.platforms, [platform]: { ...cfg, dailyCap: v } },
-                          });
-                        }}
-                      />
-                      / day
-                    </label>
+                    <p className="mt-2 text-xs" style={{ color: 'var(--color-ink-secondary)' }}>
+                      Daily cap is set once, for every platform, under
+                      “Settings — Publishing limits” below (Phase 4: one cap system).
+                    </p>
                   </div>
                 );
               })}
@@ -555,28 +573,24 @@ export default function AdminSocialScheduler() {
               <h2 className="font-bold">Settings — Publishing limits</h2>
             </div>
             <p className="text-xs mt-1" style={{ color: 'var(--color-ink-secondary)' }}>
-              Daily caps enforced by the publisher (New York day). A post that reaches a cap is deferred to
-              the next day — never failed. Changes apply immediately, no deploy needed. For Instagram and
-              YouTube, an empty cap or 0 means no cap.
+              The ONE cap system: daily caps enforced at ingest AND by the publisher (New York day).
+              At publish, a post that reaches a cap is deferred to the next day — never failed. At ingest,
+              a platform at cap gets a <strong>held</strong> target, queued visibly for the next window.
+              Changes apply immediately, no deploy needed. An empty cap or 0 means no cap.
+              Defaults: Facebook 24 · Instagram 24 · YouTube 6.
             </p>
             <div className="grid sm:grid-cols-3 gap-3 mt-3">
               <div className="text-sm border rounded p-3" style={{ borderColor: 'var(--color-border)' }}>
                 <p className="font-medium">Facebook</p>
                 <label className="flex items-center gap-2 mt-2 text-xs" style={{ color: 'var(--color-ink-secondary)' }}>
                   Cap
-                  <input type="number" min="0" max="100" value={fbDraft.cap}
+                  <input type="number" min="0" max="100" value={capDraft.facebook} placeholder="No cap"
                     className="input px-2 py-1 text-sm" style={{ width: 70 }}
-                    onChange={(e) => setFbDraft({ ...fbDraft, cap: e.target.value })} />
+                    onChange={(e) => setCapDraft({ ...capDraft, facebook: e.target.value })} />
                   / day
                 </label>
-                <label className="flex items-center gap-2 mt-2 text-xs" style={{ color: 'var(--color-ink-secondary)' }}>
-                  Test window ends
-                  <input type="date" value={fbDraft.until}
-                    className="input px-2 py-1 text-sm"
-                    onChange={(e) => setFbDraft({ ...fbDraft, until: e.target.value })} />
-                </label>
                 <p className="text-xs mt-2" style={{ color: 'var(--color-ink-secondary)' }}>
-                  {settings.fbCap.usedToday} published today · {settings.fbCap.active ? 'cap active' : 'window ended — no cap in force (set cap 0 to switch off)'}
+                  {settings.dailyCaps.facebook.usedToday} published today
                 </p>
               </div>
               <div className="text-sm border rounded p-3" style={{ borderColor: 'var(--color-border)' }}>
@@ -611,8 +625,8 @@ export default function AdminSocialScheduler() {
             </div>
             <button type="button"
               onClick={() => saveSettings({
-                fbCap: { cap: Number(fbDraft.cap), until: fbDraft.until },
                 dailyCaps: {
+                  facebook: capDraft.facebook === '' ? null : Number(capDraft.facebook),
                   instagram: capDraft.instagram === '' ? null : Number(capDraft.instagram),
                   youtube: capDraft.youtube === '' ? null : Number(capDraft.youtube),
                 },
@@ -709,10 +723,21 @@ export default function AdminSocialScheduler() {
                 : 'Media usage unavailable.'}
               {' '}Published files are purged after the delay below; the platforms keep the content.
             </p>
+            <p className="text-xs mt-1" style={{ color: 'var(--color-ink-secondary)' }}>
+              Storage watchdog: tier <strong>{settings.storage.watchdogTier || 'unknown'}</strong>
+              {settings.storage.watchdogEvaluatedAt ? ` · last evaluated ${fmtDate(settings.storage.watchdogEvaluatedAt)}` : ' · never evaluated'}
+              {' '}— evaluated by the publish cron (Phase 4); if this timestamp is stale, the publisher is not running.
+              {settings.storage.watchdogWarning ? ` ${settings.storage.watchdogWarning}` : ''}
+            </p>
+            {settings.storage.purgeDryRunWarning && (
+              <p role="alert" className="text-xs mt-1 px-2 py-1 rounded" style={{ background: '#fdecec', color: 'var(--color-danger)' }}>
+                {settings.storage.purgeDryRunWarning}
+              </p>
+            )}
             <div className="flex flex-wrap items-end gap-3 mt-3">
               <label className="text-xs" style={{ color: 'var(--color-ink-secondary)' }}>
-                Storage budget (GB — empty = default 2 GB)
-                <input type="number" min="0.1" max="100" step="0.1" value={storageDraft.budgetGiB} placeholder="2"
+                Storage budget (GB — empty = default 3 GB)
+                <input type="number" min="0.1" max="100" step="0.1" value={storageDraft.budgetGiB} placeholder="3"
                   className="input px-2 py-1 text-sm block mt-1" style={{ width: 90 }}
                   onChange={(e) => setStorageDraft({ ...storageDraft, budgetGiB: e.target.value })} />
               </label>
@@ -754,7 +779,7 @@ export default function AdminSocialScheduler() {
                 )}
                 {a.tokenHealth === 'expiring' && (
                   <span className="text-xs flex items-center gap-1" style={{ color: 'var(--color-warning, #9a6700)' }}>
-                    <AlertTriangle className="w-3.5 h-3.5" /> Token expiring — {a.tokenDaysLeft} days left ({fmtDate(a.tokenExpiresAt)}). Reconnect soon.
+                    <AlertTriangle className="w-3.5 h-3.5" /> Token expiring — {a.tokenDaysLeft} days left ({fmtDate(a.tokenExpiresAt)}). Warning state is ≤2 days: reconnect now.
                   </span>
                 )}
                 {a.tokenHealth === 'expired' && (
@@ -786,6 +811,99 @@ export default function AdminSocialScheduler() {
                 </div>
               ))}
             </div>
+          </div>
+        )}
+
+        {/* ── Dead-queue triage (Phase 4) ─────────────────────── */}
+        {deadTriage.length > 0 && (
+          <div className="border rounded p-4 mb-6" style={{ borderColor: 'var(--color-border)' }}>
+            <h2 className="font-bold">Dead-queue triage — grouped by error class</h2>
+            <p className="text-xs mt-1" style={{ color: 'var(--color-ink-secondary)' }}>
+              The “media-url” class was root-caused in code (Phase 4): the public URL was built for files
+              that were not on disk, so Meta reported them unreachable. Items whose file is still missing
+              need re-ingest, not a blind requeue — check “file on disk” before retrying.
+            </p>
+            {deadTriage.map((g) => (
+              <div key={`${g.platform}-${g.errorClass}`} className="mt-3">
+                <p className="text-sm font-semibold">{g.platform} · {g.errorClass} · {g.count} item(s)</p>
+                <ul className="mt-1 space-y-1">
+                  {g.items.map((it) => (
+                    <li key={it.targetId} className="text-xs flex flex-wrap items-center gap-2">
+                      <span>{it.caption}</span>
+                      {it.fileOnDisk === false && <span style={{ color: 'var(--color-danger)' }}>file MISSING on server</span>}
+                      {it.fileOnDisk === true && <span style={{ color: 'var(--color-success, #1a7f37)' }}>file on disk</span>}
+                      {it.error && <span style={{ color: 'var(--color-ink-secondary)' }}>{String(it.error).slice(0, 140)}</span>}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* ── Queue duplicates (Phase 4 tooling — detection only) ── */}
+        {duplicateQueue.length > 0 && (
+          <div className="border rounded p-4 mb-6" style={{ borderColor: 'var(--color-border)' }}>
+            <h2 className="font-bold">Possible duplicate queue items</h2>
+            <p className="text-xs mt-1" style={{ color: 'var(--color-ink-secondary)' }}>
+              Same title or same media file queued more than once. Detection only — review and delete the
+              extra copy from the queue below; nothing is removed automatically.
+            </p>
+            <ul className="mt-2 space-y-1">
+              {duplicateQueue.map((d, i) => (
+                <li key={i} className="text-xs">
+                  <span className="font-semibold">by {d.matchBy}:</span> {d.key}
+                  <span style={{ color: 'var(--color-ink-secondary)' }}> — {d.posts.map((p) => `${p.postId.slice(0, 8)} (${p.status}${p.scheduledAt ? `, ${fmtDate(p.scheduledAt)}` : ''})`).join(' · ')}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {/* ── Purge preview (Phase 4: pre-purge state per item) ── */}
+        {purgePreview.length > 0 && (
+          <div className="border rounded p-4 mb-6" style={{ borderColor: 'var(--color-border)' }}>
+            <h2 className="font-bold">Purge preview — per-item state before any file is deleted</h2>
+            <p className="text-xs mt-1" style={{ color: 'var(--color-ink-secondary)' }}>
+              A post is purge-eligible only when every non-published target is genuinely unrecoverable
+              (skipped, dead, or failed past its retries). Eligible items purge on the next publisher run.
+            </p>
+            <ul className="mt-2 space-y-1">
+              {purgePreview.slice(0, 20).map((p) => (
+                <li key={p.postId} className="text-xs flex flex-wrap items-center gap-2">
+                  <span className="font-medium">{p.file}</span>
+                  <span style={{ color: 'var(--color-ink-secondary)' }}>{(p.bytes / 1048576).toFixed(1)} MB · post {p.postStatus}{p.fileOnDisk ? '' : ' · file missing'}</span>
+                  <span>{p.targets.map((t) => `${t.platform}:${t.status}${t.hasUrl ? '(url)' : ''}`).join(' · ')}</span>
+                  {p.purgeEligible
+                    ? <span style={{ color: 'var(--color-warning, #9a6700)' }}>eligible ({p.purgeReason})</span>
+                    : <span style={{ color: 'var(--color-success, #1a7f37)' }}>kept</span>}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {/* ── Orphan media (Phase 4 tool) ─────────────────────── */}
+        {orphans && orphans.count > 0 && (
+          <div className="border rounded p-4 mb-6" style={{ borderColor: 'var(--color-border)' }}>
+            <h2 className="font-bold">Orphan media — files no post references</h2>
+            <p className="text-xs mt-1" style={{ color: 'var(--color-ink-secondary)' }}>
+              {orphans.count} file(s), {(orphans.totalBytes / 1048576).toFixed(1)} MB against the storage budget.
+              Listing changes nothing; deletion is the separate button below and re-checks every file is
+              still unreferenced at delete time.
+            </p>
+            <ul className="mt-2 space-y-1">
+              {orphans.orphans.slice(0, 20).map((o) => (
+                <li key={o.file} className="text-xs flex flex-wrap gap-2">
+                  <span className="font-medium">{o.file}</span>
+                  <span style={{ color: 'var(--color-ink-secondary)' }}>{(o.bytes / 1048576).toFixed(1)} MB · modified {fmtDate(o.modifiedAt)}</span>
+                </li>
+              ))}
+            </ul>
+            <button type="button" className="btn px-3 py-1.5 text-sm mt-3 flex items-center gap-2 disabled:opacity-40"
+              disabled={orphanBusy} onClick={deleteOrphans}>
+              <Trash2 className="w-4 h-4" /> {orphanBusy ? 'Deleting…' : `Delete all ${orphans.count} orphan file(s)`}
+            </button>
           </div>
         )}
 
@@ -864,6 +982,12 @@ export default function AdminSocialScheduler() {
 
         {/* ── Queue ──────────────────────────────────────────── */}
         <h2 className="font-bold mb-2">Queue</h2>
+        {heldTotal > 0 && (
+          <p className="mb-2 text-xs" style={{ color: 'var(--color-warning, #9a6700)' }}>
+            {heldTotal} target(s) are <strong>held</strong> — created at ingest while their platform was at its
+            daily cap. They release to pending automatically when the cap has room (next New York day, or a cap raise).
+          </p>
+        )}
         <div className="divide-y" style={{ borderColor: 'var(--color-border)' }}>
           {posts.map((p) => (
             <div key={p.id} className="py-3">

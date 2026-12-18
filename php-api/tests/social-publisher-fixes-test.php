@@ -15,10 +15,13 @@
 //   first line) on the new post. Strictly best-effort: a failure is a
 //   note on the target row, never a failed publish.
 //
-//   FIX 3 — FACEBOOK DAILY-CAP TEST. Max 8 Facebook publishes per
-//   America/New_York calendar day through 2026-11-25, then no cap.
-//   At the cap a target is deferred to the next NY day — pending, not
-//   failed, no watchdog attempt burned. Config lives in social_state.
+//   FIX 3 — ONE DAILY-CAP SYSTEM (Phase 4 rewrite). The old Facebook
+//   test cap (8/day through 2026-11-25) is deleted; all platforms use
+//   the Settings-panel dailyCaps (defaults FB 24 / IG 24 / YT 6),
+//   counted on the NY day at ingest and publish. At the cap a publish
+//   target is deferred to the next NY day — pending, not failed, no
+//   watchdog attempt burned; at ingest the platform gets a 'held'
+//   target instead of no row.
 //
 // Same pattern as the sibling social tests: the pure decision
 // functions are exercised behaviourally, and the DB/network wiring is
@@ -132,23 +135,34 @@ check('note: both failures combine into one note',
 check('note: success persistence writes the shared note builder',
     str_contains($publisher, '$note = socialPublishedNote($result);'));
 
-// ── FIX 3: cap window — active through 2026-11-25, gone after ──────────
-$cfg = ['cap' => 8, 'until' => '2026-11-25'];
-check('cap: active before the window end', socialFacebookCapForDate($cfg, '2026-11-22') === 8);
-check('cap: still active ON the last day (through 2026-11-25 inclusive)', socialFacebookCapForDate($cfg, '2026-11-25') === 8);
-check('cap: EXPIRED the day after — no cap at all', socialFacebookCapForDate($cfg, '2026-11-26') === null);
-check('cap: long after expiry there is still no cap', socialFacebookCapForDate($cfg, '2027-01-01') === null);
-check('cap: a zero cap in config disables the test', socialFacebookCapForDate(['cap' => 0, 'until' => '2026-11-25'], '2026-11-23') === null);
-check('cap: no config means no cap', socialFacebookCapForDate(null, '2026-11-23') === null);
-check('cap: defaults are 8/day through 2026-11-25',
-    SOCIAL_FB_CAP_DEFAULT_CAP === 8 && SOCIAL_FB_CAP_DEFAULT_UNTIL === '2026-11-25');
+// ── FIX 3 (Phase 4 rewrite, 2026-12-17): ONE cap system ───────────────
+// The expired Facebook test cap (8/day through 2026-11-25,
+// fb_daily_cap_test) is DELETED. All three platforms share the
+// Settings-panel dailyCaps, counted on the NY day at ingest AND
+// publish; code defaults = panel defaults (FB 24 / IG 24 / YT 6).
+check('cap: the fb test cap machinery is GONE',
+    !str_contains($publisher, 'SOCIAL_FB_CAP_STATE_KEY')
+    && !str_contains($publisher, 'function socialFacebookCapForDate')
+    && !str_contains($publisher, 'function socialFacebookCapDeferral'));
+check('cap: code defaults are FB 24 / IG 24 / YT 6',
+    socialSettingsMerge(null)['dailyCaps'] === ['facebook' => 24, 'instagram' => 24, 'youtube' => 6]);
+check('cap: a stored 0 keeps the cap value 0 (= off in socialPlatformDailyCap)',
+    socialSettingsMerge(['dailyCaps' => ['facebook' => 0]])['dailyCaps']['facebook'] === 0);
+check('cap: a stored null means explicitly no cap',
+    socialSettingsMerge(['dailyCaps' => ['youtube' => null]])['dailyCaps']['youtube'] === null);
 
-// ── FIX 3: 8 allowed, the 9th is deferred ──────────────────────────────
-check('cap: 0 published today — publish allowed', socialFacebookCapAllows(0, 8) === true);
-check('cap: 7 published today — the 8th is allowed', socialFacebookCapAllows(7, 8) === true);
-check('cap: 8 published today — the 9th is NOT allowed (deferred)', socialFacebookCapAllows(8, 8) === false);
-check('cap: beyond the cap stays deferred', socialFacebookCapAllows(12, 8) === false);
-check('cap: no cap (expired) allows any count', socialFacebookCapAllows(99, null) === true);
+// ── FIX 3: cap allows below, defers at ─────────────────────────────────
+check('cap: 0 published today — publish allowed', socialCapAllows(0, 24) === true);
+check('cap: 23 published today — the 24th is allowed', socialCapAllows(23, 24) === true);
+check('cap: 24 published today — the 25th is NOT allowed (deferred)', socialCapAllows(24, 24) === false);
+check('cap: beyond the cap stays deferred', socialCapAllows(30, 24) === false);
+check('cap: no cap allows any count', socialCapAllows(99, null) === true);
+
+// ── FIX 3: held-release room (Phase 4) ─────────────────────────────────
+check('held: no cap releases everything', socialHeldReleaseCount(null, 0, 0) === PHP_INT_MAX);
+check('held: room = cap - published - active', socialHeldReleaseCount(24, 20, 3) === 1);
+check('held: full day releases none', socialHeldReleaseCount(24, 24, 0) === 0);
+check('held: over-full day releases none (never negative)', socialHeldReleaseCount(6, 9, 2) === 0);
 
 // ── FIX 3: New York day bounds (the cap counts NY calendar days) ───────
 [$d, $s, $e] = socialNyDayBoundsUtc(strtotime('2026-11-23 04:30:00 UTC')); // 23:30 EST on Nov 22
@@ -158,19 +172,10 @@ check('cap: NY day starts 05:00 UTC in standard time', $s === '2026-11-22 05:00:
 check('cap: NY day starts 04:00 UTC in daylight time', $d === '2026-07-01' && $s === '2026-07-01 04:00:00' && $e === '2026-07-02 04:00:00');
 
 // ── FIX 3: deferral wiring — pending, parked, never failed ─────────────
-check('cap: config is stored in social_state under the test key',
-    str_contains($publisher, "SOCIAL_FB_CAP_STATE_KEY = 'fb_daily_cap_test'")
-    && str_contains($publisher, 'socialStateGet(SOCIAL_FB_CAP_STATE_KEY)'));
-check('cap: the count reads Facebook targets published inside the NY day bounds',
-    str_contains($publisher, "WHERE platform = 'facebook' AND status = 'published'")
+check('cap: the published count reads targets published inside the NY day bounds',
+    str_contains($publisher, "WHERE platform = ? AND status = 'published'")
     && str_contains($publisher, 'AND published_at >= ? AND published_at < ?'));
-// 2026-11-23 (Settings panel): the fb_daily_cap_test check is still
-// Facebook-only, but Instagram/YouTube gained their own settings-driven
-// daily caps (Syed: "24/day for all social medias") — the gate is now a
-// per-platform branch instead of the original ternary.
-check('cap: the fb test cap is checked only for Facebook targets',
-    str_contains($publisher, "\$platform === 'facebook'") && str_contains($publisher, 'socialFacebookCapDeferral($pdo, time())'));
-check('cap: instagram/youtube caps come from Settings',
+check('cap: every platform goes through the one settings deferral',
     str_contains($publisher, 'socialSettingsCapDeferral($pdo, $platform, time())'));
 check('cap: a capped target returns a deferred result',
     str_contains($publisher, "'deferred' => true"));
@@ -178,7 +183,7 @@ check('cap: deferral persists the target back to pending (never failed)',
     str_contains($publisher, 'if (empty($result[\'ok\']) && !empty($result[\'deferred\']))')
     && str_contains($publisher, "SET status = 'pending', error = ?, next_retry_at = ?, updated_at = UTC_TIMESTAMP() WHERE id = ?"));
 check('cap: deferral parks the target until the next NY midnight',
-    str_contains($publisher, "'defer_until' => \$endUtc"));
+    str_contains($publisher, "'defer_until' => $endUtc"));
 check('cap: deferral returns before the failure persistence (failure rail untouched)',
     strpos($publisher, "!empty(\$result['deferred'])") < strpos($publisher, "SET status = 'failed', error = ?, updated_at = UTC_TIMESTAMP() WHERE id = ?"));
 check('cap: watchdog leaves deferred targets alone (no retry attempt burned)',

@@ -37,13 +37,12 @@ $autopilot = (string)file_get_contents($root . '/lib/SocialAutopilot.php');
 
 // ── Defaults reproduce the pre-panel behaviour ────────────────────────
 $d = socialSettingsMerge(null);
-check('defaults: instagram cap is null (no publisher cap)', $d['dailyCaps']['instagram'] === null);
-check('defaults: youtube cap is null (no publisher cap)', $d['dailyCaps']['youtube'] === null);
+check('defaults: caps are the panel defaults FB 24 / IG 24 / YT 6 (Phase 4)', $d['dailyCaps'] === ['facebook' => 24, 'instagram' => 24, 'youtube' => 6]);
 check('defaults: nothing paused', $d['paused'] === ['facebook' => false, 'instagram' => false, 'youtube' => false]);
 check('defaults: slots empty (hourly ladder)', $d['slots'] === []);
 check('defaults: first-comment mode is stored', $d['firstCommentMode'] === 'stored');
 check('defaults: retry is 6 attempts / 5 min base', $d['retry'] === ['maxAttempts' => 6, 'backoffMinutes' => 5]);
-check('defaults: storage budget unset (legacy), purge 72h', $d['storage']['budgetGiB'] === null && $d['storage']['purgeHours'] === 72);
+check('defaults: storage budget unset (legacy), purge 4h (operating regime, Phase 4)', $d['storage']['budgetGiB'] === null && $d['storage']['purgeHours'] === 4);
 check('settings storage key', SOCIAL_SETTINGS_KEY === 'social_scheduler_settings');
 
 // ── Merge: stored values applied and clamped ──────────────────────────
@@ -90,25 +89,23 @@ check('retry: settings cap 3 declares dead on the 3rd attempt', $dCap['dead'] ==
 $dScale = socialWatchdogAfterFailure(1, 6, 10);
 check('retry: backoff base 10 doubles the table (900s -> 1800s)', $dScale['dead'] === false && $dScale['delay_seconds'] === 1800);
 
-// ── Facebook cap JSON round-trip (endpoint write -> publisher read) ──
-$cfg = json_decode((string)json_encode(['cap' => 24, 'until' => '2026-11-25']), true);
-check('fb cap: 24 applies on the last window day', socialFacebookCapForDate($cfg, '2026-11-25') === 24);
-check('fb cap: window over the day after', socialFacebookCapForDate($cfg, '2026-11-26') === null);
-check('fb cap: cap 0 switches the cap off', socialFacebookCapForDate(['cap' => 0, 'until' => '2026-11-25'], '2026-11-24') === null);
+// ── Phase 4: the fb test cap is gone; facebook is a dailyCaps entry ──
+check('caps: no fb test-cap code remains in routes', !str_contains($routes, 'SOCIAL_FB_CAP_STATE_KEY') && !str_contains($routes, 'socialFacebookCapConfig'));
+check('caps: facebook edited through dailyCaps', str_contains($routes, "foreach (['facebook', 'instagram', 'youtube'] as \$p)"));
+check('caps: payload exposes facebook under dailyCaps', str_contains($routes, "'cap' => \$settings['dailyCaps']['facebook']"));
 
 // ── Wiring contract strings ───────────────────────────────────────────
 check('routes: settings dispatch registered', str_contains($routes, "\$sub === 'settings'"));
 check('routes: activity dispatch registered', str_contains($routes, "\$sub === 'activity'"));
-check('routes: fb cap written through socialStateSet on the publisher key', str_contains($routes, 'socialStateSet(SOCIAL_FB_CAP_STATE_KEY'));
 check('routes: settings saved via socialSchedulerSettingsSave', str_contains($routes, 'socialSchedulerSettingsSave($settings)'));
 check('routes: cap changes release deferred targets', str_contains($routes, 'socialReleaseCapDeferredTargets'));
 check('publisher: pause gate wired into publish', str_contains($publisher, 'socialPlatformPaused($platform)'));
-check('publisher: settings cap deferral wired for instagram/youtube', str_contains($publisher, 'socialSettingsCapDeferral($pdo, $platform'));
+check('publisher: settings cap deferral wired for every platform', str_contains($publisher, 'socialSettingsCapDeferral($pdo, $platform'));
 check('publisher: first-comment mode honoured', str_contains($publisher, "['firstCommentMode']"));
 check('publisher: watchdog sweep reads settings retry policy', str_contains($publisher, "socialSchedulerSettings()['retry']"));
 check('storage: budget reads settings', str_contains($storage, "socialSchedulerSettings()['storage']['budgetGiB']"));
 check('storage: purge grace passed from settings', str_contains($storage, "socialSchedulerSettings()['storage']['purgeHours']"));
-check('autopilot: slot times read from settings', str_contains($autopilot, "socialSchedulerSettings()['slots']"));
+check('autopilot: slot times read from settings', str_contains($routes, "socialSchedulerSettings()['slots']"));
 check('routes: ingest slot reads settings', str_contains($routes, "socialSchedulerSettings()['slots']"));
 
 echo $failures === 0 ? "\nALL PASS\n" : "\n{$failures} FAILURE(S)\n";

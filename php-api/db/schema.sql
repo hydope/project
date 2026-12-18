@@ -797,9 +797,15 @@ CREATE TABLE IF NOT EXISTS social_post_targets (
   social_account_id CHAR(36)     NOT NULL,
   -- platform: facebook | instagram | youtube
   platform          VARCHAR(16)  NOT NULL,
-  -- status: pending | publishing | published | failed | skipped | dead
+  -- status: pending | publishing | published | failed | skipped | dead | held
   -- ('dead' = the watchdog gave up after 6 backoff retries; the admin
-  -- surfaces it under Needs Attention and a manual Retry revives it)
+  -- surfaces it under Needs Attention and a manual Retry revives it.
+  -- 'held' = Phase 4, 2026-12-17: created at ingest while the
+  -- platform was at its daily cap; released to 'pending' by
+  -- socialReleaseHeldTargets() when the cap has room. The column was
+  -- already VARCHAR(16), so 'held' needs no column change — this
+  -- comment-only edit busts the migration marker digest on purpose,
+  -- per the schema.sql header rule, so the additive pass re-runs.)
   status            VARCHAR(16)  NOT NULL DEFAULT 'pending',
   platform_post_id  VARCHAR(255) DEFAULT NULL,
   platform_url      VARCHAR(1000) DEFAULT NULL,

@@ -228,16 +228,27 @@ function socialAutopilotFallbackImage(): ?string
     return null;
 }
 
-/** Count of autopilot targets (scheduled + published) for a platform today (UTC). */
+/**
+ * Count of autopilot targets for a platform today — the
+ * America/New_York day (Phase 4: this used the UTC date while the
+ * publisher caps used the NY day, so the two systems disagreed for
+ * five hours every night; everything now counts the NY day).
+ * NOTE: the ingest cap decision itself uses the ONE cap system
+ * (socialPlatformDailyCap + socialPublishedTodayCount in
+ * SocialPublisher.php); this count remains for reporting only.
+ */
 function socialAutopilotTodayCount(string $platform): int
 {
+    [, $startUtc, $endUtc] = function_exists('socialNyDayBoundsUtc')
+        ? socialNyDayBoundsUtc(time())
+        : [null, gmdate('Y-m-d 00:00:00'), gmdate('Y-m-d 00:00:00', time() + 86400)];
     $stmt = db()->prepare(
         "SELECT COUNT(*) AS n FROM social_post_targets t
           JOIN social_posts p ON p.id = t.post_id
          WHERE t.platform = ? AND p.source IN ('autopilot', 'autopilot_reel')
-           AND DATE(COALESCE(p.scheduled_at, p.created_at)) = UTC_DATE()"
+           AND COALESCE(p.scheduled_at, p.created_at) >= ? AND COALESCE(p.scheduled_at, p.created_at) < ?"
     );
-    $stmt->execute([$platform]);
+    $stmt->execute([$platform, $startUtc, $endUtc]);
     return (int)($stmt->fetch(PDO::FETCH_ASSOC)['n'] ?? 0);
 }
 

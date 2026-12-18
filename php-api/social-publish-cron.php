@@ -152,6 +152,40 @@ try {
         error_log('[social-publish-cron] purge sweep failed: ' . substr($e->getMessage(), 0, 160));
         $purge = ['error' => 'purge sweep failed'];
     }
+    // Storage watchdog evaluation (Phase 4, 2026-12-17): this used to
+    // live ONLY in social-autopilot-cron.php — a cron the codebase
+    // itself recorded as never wired to any trigger — so the ≥85%
+    // ingest-block flag and ≥95% emergency purge could sit stale
+    // forever behind a green-looking panel. It now rides THIS cron
+    // (the trigger that demonstrably runs), hourly self-gated because
+    // the evaluation walks the account home dir. The autopilot cron
+    // file is deleted: its only other job (the videos-only sweep)
+    // already rides this cron below — no third state.
+    $storageWatchdog = ['skipped' => 'not due'];
+    try {
+        $wdState = socialStorageWatchdogRead();
+        $wdTs = !empty($wdState['evaluatedAt']) ? strtotime((string)$wdState['evaluatedAt']) : false;
+        if ($wdTs === false || time() - $wdTs >= 3300) {
+            $wd = socialStorageWatchdogEvaluate();
+            $storageWatchdog = ['tier' => $wd['tier'], 'pct' => $wd['pct'], 'evaluatedAt' => $wd['evaluatedAt']];
+            if ($wd['tier'] === 'emergency') {
+                $storageWatchdog['emergencyPurge'] = socialPurgeSweep(true);
+            }
+        }
+    } catch (Throwable $e) {
+        error_log('[social-publish-cron] storage watchdog failed: ' . substr($e->getMessage(), 0, 160));
+        $storageWatchdog = ['error' => 'storage watchdog failed'];
+    }
+    // Held-target release (Phase 4): targets created at ingest while
+    // their platform was at its daily cap become pending again when
+    // the cap has room (new NY day, or the cap raised in Settings).
+    $heldReleased = [];
+    try {
+        $heldReleased = socialReleaseHeldTargets();
+    } catch (Throwable $e) {
+        error_log('[social-publish-cron] held release failed: ' . substr($e->getMessage(), 0, 160));
+        $heldReleased = ['error' => 'held release failed'];
+    }
     $processed = count($summary) + (int)($watchdog['retried'] ?? 0);
     // Autopilot videos-only sweep, hourly self-gated (2026-12-15):
     // social-autopilot-cron.php had NO trigger wired anywhere in the
@@ -190,7 +224,7 @@ try {
         'failed' => $tally['failed'],
         'reason' => $hbReason,
     ]);
-    echo json_encode(['ok' => true, 'processed' => $processed, 'posts' => $summary, 'purge' => $purge, 'watchdog' => $watchdog, 'reconcile' => $reconcile, 'autopilot' => $autopilot, 'cancelledNonVideo' => $cancelledNonVideo]) . ($isCli ? "\n" : '');
+    echo json_encode(['ok' => true, 'processed' => $processed, 'posts' => $summary, 'purge' => $purge, 'watchdog' => $watchdog, 'reconcile' => $reconcile, 'autopilot' => $autopilot, 'cancelledNonVideo' => $cancelledNonVideo, 'storageWatchdog' => $storageWatchdog, 'heldReleased' => $heldReleased]) . ($isCli ? "\n" : '');
 } catch (Throwable $e) {
     error_log('[social-publish-cron] ' . $e->getMessage());
     socialRecordHeartbeat(0, false, $isCli ? 'cli' : 'http', ['attempted' => 0, 'succeeded' => 0, 'failed' => 0, 'reason' => 'run_failed']);
