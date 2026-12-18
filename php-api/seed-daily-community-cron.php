@@ -32,6 +32,17 @@ if ($expected === '' || !hash_equals($expected, $provided)) {
     exit;
 }
 
+// STOPPED (2026-12-17, Syed's order — fix-plan Phase 0.2, critic
+// report Finding 2): the community seeder wrote first-person posts
+// under invented people's names. It does not run anymore, whatever
+// the panel toggle says, and the daily workflow's schedule is
+// disabled. The seeder body is preserved (guarded) in
+// lib/seed-daily-community.php for a possible future honest restart
+// — team-authored and marked seeded only. Restarting means removing
+// this block in a deliberate code change; there is no switch.
+echo json_encode(['ok' => true, 'skipped' => 'community seeder stopped 2026-12-17 (Phase 0.2) — see fix-plan-2026-12-17.md']);
+exit;
+
 // Admin settings gate (Admin → Settings → Automations).
 require_once __DIR__ . '/lib/db.php';
 require_once __DIR__ . '/lib/util.php';
@@ -45,7 +56,7 @@ define('SEEDER_INCLUDED', true);
 ob_start();
 $seederExitCode = 0;
 try {
-    require __DIR__ . '/seed-daily-community.php';
+    require __DIR__ . '/lib/seed-daily-community.php';
 } catch (Throwable $e) {
     $seederExitCode = 1;
     echo "ERROR: " . $e->getMessage() . "\n";

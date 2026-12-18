@@ -7,6 +7,14 @@
 
 declare(strict_types=1);
 
+// PHASE0-GUARD (2026-12-17, critic report Finding 31): this worker had
+// no SAPI guard — a web hit on /api/worker.php would process queued
+// jobs. It is a CLI cron tool; refuse every web request.
+if (php_sapi_name() !== 'cli') {
+    http_response_code(403);
+    exit('Forbidden');
+}
+
 require __DIR__ . '/lib/bootstrap.php';
 require __DIR__ . '/lib/logger.php';
 require __DIR__ . '/lib/db.php';
@@ -44,7 +52,14 @@ $handlers = [
         if (!$to || !$subject) {
             throw new RuntimeException('send_email: missing to/subject');
         }
-        sendMail($to, $subject, $body);
+        // mailSend() is the mail adapter (lib/mail.php). The previous
+        // call targeted sendMail(), which does not exist — every
+        // send_email job threw and retried forever (critic report
+        // Finding 31, fixed 2026-12-17).
+        $res = mailSend(['to' => $to, 'subject' => $subject, 'text' => $body]);
+        if (empty($res['sent']) && empty($res['dev'])) {
+            throw new RuntimeException('send_email: delivery failed: ' . (string)($res['error'] ?? 'unknown'));
+        }
     },
     'notify_match' => function (array $payload): void {
         require_once __DIR__ . '/lib/NotificationService.php';

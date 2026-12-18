@@ -12,8 +12,10 @@ name: Daily Community Seeder
 # seeder inserted nothing.
 
 on:
-  schedule:
-    - cron: '30 7 * * *'
+  # Schedule DISABLED 2026-12-17 (Syed's order, fix-plan Phase 0.2):
+  # the community seeder is stopped — it wrote first-person posts under
+  # invented names. The server-side trigger also refuses to run.
+  # Manual dispatch remains for diagnosis; it will report "skipped".
   workflow_dispatch: # Allow manual trigger
 
 jobs:

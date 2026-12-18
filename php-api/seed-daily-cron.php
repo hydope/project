@@ -53,7 +53,7 @@ define('SEEDER_INCLUDED', true);
 ob_start();
 $seederExitCode = 0;
 try {
-    require __DIR__ . '/seed-daily-profiles.php';
+    require __DIR__ . '/lib/seed-daily-profiles.php';
 } catch (Throwable $e) {
     $seederExitCode = 1;
     echo "ERROR: " . $e->getMessage() . "\n";

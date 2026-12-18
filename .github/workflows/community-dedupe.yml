@@ -1,0 +1,34 @@
+name: Community Dedupe Sweep (one-off)
+
+# One-off (2026-12-17, fix-plan Phase 0.2): removes exact duplicate
+# community posts left by the seeder's pool cycling. Run with
+# mode=dry first and read the counts, then mode=apply. The sweep
+# keeps the earliest copy of each post, moves the duplicates'
+# replies onto it, and folds their likes into it — no reply and no
+# member account is deleted. Delete this workflow and
+# php-api/community-dedupe-cron.php after the run.
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'dry = count only, apply = perform the sweep'
+        type: choice
+        options: [dry, apply]
+        default: dry
+        required: true
+
+jobs:
+  dedupe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger community dedupe on production
+        env:
+          SEEDER_CRON_KEY: ${{ secrets.SEEDER_CRON_KEY }}
+          MODE: ${{ inputs.mode }}
+        run: |
+          RESP=$(curl -s --max-time 120 "https://shiarishta.com/api/community-dedupe-cron.php?mode=$MODE" \
+            -H "X-Seeder-Cron-Key: $SEEDER_CRON_KEY")
+          echo "Response: $RESP"
+          echo "$RESP" | grep -q '"ok":true' && { echo "✓ Dedupe ($MODE) done"; exit 0; }
+          echo "✗ Dedupe ($MODE) failed"; exit 1

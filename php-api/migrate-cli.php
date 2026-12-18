@@ -10,6 +10,14 @@
 
 declare(strict_types=1);
 
+// PHASE0-GUARD (2026-12-17, critic report Finding 31): no SAPI guard
+// meant a web hit on /api/migrate-cli.php fell through to `status`
+// and disclosed migration names/state. CLI only.
+if (php_sapi_name() !== 'cli') {
+    http_response_code(403);
+    exit('Forbidden');
+}
+
 require __DIR__ . '/lib/bootstrap.php';
 require __DIR__ . '/lib/db.php';
 require __DIR__ . '/lib/logger.php';

@@ -25,6 +25,32 @@ jobs:
           done < <(find php-api -name '*.php')
           if [ "$fail" = "1" ]; then echo "Failing CI: PHP syntax errors present."; exit 1; fi
           echo "PHP lint clean"
+  php-root-guard:
+    # Phase 0 guard (2026-12-17, critic report Finding 1): every
+    # root-level php-api/*.php file is web-reachable on production
+    # (only subdirectories are .htaccess-blocked), so each one must
+    # fail closed on its own — a SEEDER_CRON_KEY/BLOG_CRON_KEY
+    # hash_equals check, or a PHP CLI SAPI check. index.php is the
+    # front controller and is exempt by name. A new root file without
+    # a guard fails this job instead of shipping an open endpoint.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Every root-level php-api script must carry an auth/SAPI guard
+        run: |
+          fail=0
+          for f in php-api/*.php; do
+            case "$f" in
+              php-api/index.php) continue ;;
+            esac
+            if ! grep -Eq 'hash_equals|php_sapi_name' "$f"; then
+              echo "UNGUARDED ROOT SCRIPT: $f — root-level php-api files execute on web load; add a fail-closed key (hash_equals) or CLI (php_sapi_name) guard."
+              fail=1
+            fi
+          done
+          if [ "$fail" = "1" ]; then exit 1; fi
+          echo "All root-level php-api scripts are guarded"
+
   build-and-unit:
     runs-on: ubuntu-latest
     steps:
