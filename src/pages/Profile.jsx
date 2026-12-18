@@ -124,6 +124,23 @@ export default function Profile() {
   // automated browsers, silently cancelling the block).
   const [confirmBlock, setConfirmBlock] = useState(false);
   const { isLoggedIn, user } = useAuth();
+  // Message gate, known UP FRONT (Dec 18 fix batch, item 5): messaging
+  // requires a verified email (memberGates, D3), but the button used to
+  // render fully enabled for an unverified viewer and only explained
+  // itself in red text AFTER a click. It now follows the fixed Publish
+  // button's pattern — disabled with the reason on the control — using
+  // the server-generated reason from the same gates payload.
+  const [viewerGates, setViewerGates] = useState(null);
+  useEffect(() => {
+    if (!isLoggedIn || user?.emailVerified !== false) return;
+    let cancelled = false;
+    http.get('/api/users/me/completeness')
+      .then(r => { if (!cancelled && r?.gates) setViewerGates(r.gates); })
+      .catch(() => { /* fallback reason below — same substance */ });
+    return () => { cancelled = true; };
+  }, [isLoggedIn, user?.emailVerified]);
+  const messageBlocked = Boolean(isLoggedIn && user?.emailVerified === false);
+  const messageBlockReason = viewerGates?.messageBlockReason || 'Verify your email to message a match.';
   // The viewer is the owner when the signed-in uid is the profile id
   // (profiles are keyed by user id). The server sends no isOwner flag.
   const isOwner = Boolean(isLoggedIn && user?.uid && profile && String(user.uid) === String(profile.id || id));
@@ -564,7 +581,7 @@ export default function Profile() {
                     </button>
                   )}
                   {profile.isDemo !== true && (
-                    <button onClick={handleMessage} disabled={messageBusy} className="button px-4 py-2 text-sm font-semibold flex items-center justify-center gap-1.5 w-full sm:w-auto" style={{ background: 'var(--color-elevated)', color: 'var(--color-ink)', border: '1px solid var(--color-border)' }}>
+                    <button onClick={handleMessage} disabled={messageBusy || messageBlocked} title={messageBlocked ? messageBlockReason : undefined} className="button px-4 py-2 text-sm font-semibold flex items-center justify-center gap-1.5 w-full sm:w-auto disabled:opacity-60" style={{ background: 'var(--color-elevated)', color: 'var(--color-ink)', border: '1px solid var(--color-border)' }}>
                       <MessageCircle className="w-4 h-4" /> Message
                     </button>
                   )}
@@ -591,6 +608,9 @@ export default function Profile() {
                   )}
                 </div>
               </div>
+              {messageBlocked && !isOwner && (
+                <p className="text-xs mt-3" style={{ color: 'var(--color-ink-secondary)' }}>{messageBlockReason}</p>
+              )}
               {actionNote && <p className="text-xs mt-3" style={{ color: actionNote.ok ? 'var(--color-primary)' : 'var(--color-danger, #c0392b)' }}>{actionNote.text}</p>}
               {showPhotoNudge && (
                 <div className="mt-4 p-4 rounded-xl" style={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)' }} role="dialog" aria-label="Add a photo before sending">
