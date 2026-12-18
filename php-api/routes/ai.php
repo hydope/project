@@ -636,7 +636,12 @@ function aiListPosts(): void
                    scheduled_for, published_at
               FROM blog_posts";
     if (!$includeAll) {
-        $sql .= " WHERE status = 'published' AND (scheduled_for IS NULL OR scheduled_for <= UTC_TIMESTAMP())";
+        // Phase 1.3: no future display dates on public lists — a published
+        // post whose publish date is still in the future stays hidden, and
+        // the list date IS the publish date (published_at, falling back to
+        // created_at only when a post was published without one).
+        $sql .= " WHERE status = 'published' AND (scheduled_for IS NULL OR scheduled_for <= UTC_TIMESTAMP())"
+            . " AND COALESCE(published_at, created_at) <= UTC_TIMESTAMP()";
     }
     $sql .= ' ORDER BY COALESCE(published_at, created_at) DESC LIMIT 100';
 
@@ -655,7 +660,10 @@ function aiListPosts(): void
         ), $rows);
     }
 
-    json(['rows' => $rows, 'available' => true]);
+    // Phase 1.3: tab counts on the Blog admin come from the ONE
+    // blogCounts() query, not from counting this (LIMITed) page of rows.
+    json(['rows' => $rows, 'available' => true, 'counts' => blogCounts(),
+        'duplicateScheduledTitles' => blogScheduledDuplicateTitles()]);
 }
 
 /** GET /api/ai/posts/:slug — a single published post with its body. */
@@ -717,6 +725,11 @@ function aiCreatePost(): void
         }
         if (strtotime($schedule) <= time()) {
             je('The publish date must be in the future.', 400);
+        }
+        // Phase 1.3 duplicate guard: the queue may not hold two scheduled
+        // posts with the same normalized title.
+        if (blogScheduledTitleTaken($title)) {
+            je('Another scheduled post already has this title. Retitle it or unschedule the other one first.', 409);
         }
     }
 
@@ -836,6 +849,11 @@ function aiUpdatePost(string $id): void
         }
         if (strtotime($schedule) <= time()) {
             je('The publish date must be in the future.', 400);
+        }
+        // Phase 1.3 duplicate guard (see aiCreatePost).
+        $titleForGuard = array_key_exists('title', $body) ? sanitizeText($body['title'] ?? '', 160) : null;
+        if ($titleForGuard !== null && blogScheduledTitleTaken($titleForGuard, $id)) {
+            je('Another scheduled post already has this title. Retitle it or unschedule the other one first.', 409);
         }
         $sets[] = 'scheduled_for = ?';
         $args[] = $schedule;
@@ -1041,6 +1059,13 @@ function aiQueueRun(): void
         json(['ok' => false, 'reason' => 'empty_body', 'topic' => $topic, 'attempt' => $r['attempts'], 'will_retry' => !$r['permanent']]);
     }
 
+    // Phase 1.3 duplicate guard: never schedule a second post whose
+    // normalized title is already held by a scheduled post.
+    if (blogScheduledTitleTaken($title)) {
+        $r = $fail();
+        json(['ok' => false, 'reason' => 'duplicate_scheduled_title', 'topic' => $topic, 'attempt' => $r['attempts'], 'will_retry' => !$r['permanent']]);
+    }
+
     // Next free day at 09:00 UTC (same rule as the admin auto-scheduler).
     $last = db()->query(
         "SELECT GREATEST(
@@ -1174,6 +1199,12 @@ function aiQueueSave(): void
     if ($title === '' || !$blocks) {
         $r = $release();
         json(['ok' => false, 'reason' => 'invalid_post', 'attempt' => $r['attempts'], 'will_retry' => $r['will_retry']]);
+    }
+
+    // Phase 1.3 duplicate guard (see aiQueueRun).
+    if (blogScheduledTitleTaken($title)) {
+        $r = $release();
+        json(['ok' => false, 'reason' => 'duplicate_scheduled_title', 'attempt' => $r['attempts'], 'will_retry' => $r['will_retry']]);
     }
 
     // Quality gate (2026-11-22): never store a short or templated post,
@@ -1437,13 +1468,18 @@ function aiScheduledCount(): void
         json(['error' => 'Unauthorized'], 401);
     }
 
-    $n = (int)db()->query(
-        "SELECT COUNT(*) AS n FROM blog_posts WHERE status = 'scheduled'"
-    )->fetch()['n'];
+    // Phase 1.3: the scheduled count comes from the ONE blogCounts()
+    // query every surface uses — this endpoint no longer counts its own.
+    $counts = blogCounts();
+    $n = $counts['scheduled'];
     // Queue target is an admin setting (Admin → Settings → Blog); the
     // workflow tops up to whatever this endpoint reports.
     $target = siteSettingInt('blog_queue_target', 90, 0, 300);
-    json(['ok' => true, 'scheduled' => $n, 'target' => $target, 'deficit' => max(0, $target - $n)]);
+    json(['ok' => true, 'scheduled' => $n, 'counts' => $counts, 'target' => $target, 'deficit' => max(0, $target - $n),
+        // Duplicate-title guard (Phase 1.3): two scheduled posts may not
+        // share a normalized title; offenders are surfaced, never silently
+        // retitled or dropped — resolving one is a human admin action.
+        'duplicateScheduledTitles' => blogScheduledDuplicateTitles()]);
 }
 
 /**
@@ -1461,16 +1497,32 @@ function aiSignupStats(): void
         json(['error' => 'Unauthorized'], 401);
     }
 
-    $w = "email NOT LIKE 'seeded-%@shiarishta.com' AND is_admin = 0 AND is_test = 0";
-    $q = fn(string $cond): int => (int)db()->query(
-        "SELECT COUNT(*) AS n FROM users WHERE {$w} AND {$cond}"
-    )->fetch()['n'];
+    // Phase 1.1: the canonical real-member predicate (incl. the is_seeded
+    // profile join the old users-only definition missed) and
+    // America/New_York day bounds — the old CURDATE() version disagreed
+    // with the admin panel between 00:00–05:00 EST every night. The KPI
+    // target is panel-owned (Admin → Settings → Goals, signup_target).
+    $w = realMemberPredicate();
+    $join = realMemberJoin();
+    $q = function (string $cond, array $params = []) use ($w, $join): int {
+        $stmt = db()->prepare("SELECT COUNT(*) AS n FROM users u {$join} WHERE {$w} AND {$cond}");
+        $stmt->execute($params);
+        return (int)($stmt->fetch()['n'] ?? 0);
+    };
+    $ny = new DateTimeZone('America/New_York');
+    $utc = new DateTimeZone('UTC');
+    $asUtc = fn(DateTimeImmutable $d): string => $d->setTimezone($utc)->format('Y-m-d H:i:s');
+    $todayNy = (new DateTimeImmutable('now', $ny))->setTime(0, 0, 0);
+    $todayStart = $asUtc($todayNy);
+    $tomorrowStart = $asUtc($todayNy->modify('+1 day'));
+    $yesterdayStart = $asUtc($todayNy->modify('-1 day'));
+    $nowUtc = $asUtc(new DateTimeImmutable('now', $ny));
 
-    json(['ok' => true, 'kpi_target' => 5, 'signups' => [
-        'today' => $q('created_at >= CURDATE()'),
-        'yesterday' => $q('created_at >= DATE_SUB(CURDATE(), INTERVAL 1 DAY) AND created_at < CURDATE()'),
-        'last_7d' => $q('created_at >= DATE_SUB(CURDATE(), INTERVAL 7 DAY)'),
-        'last_30d' => $q('created_at >= DATE_SUB(CURDATE(), INTERVAL 30 DAY)'),
+    json(['ok' => true, 'kpi_target' => siteSettingInt('signup_target', 10, 1, 50), 'signups' => [
+        'today' => $q('u.created_at >= ? AND u.created_at < ?', [$todayStart, $tomorrowStart]),
+        'yesterday' => $q('u.created_at >= ? AND u.created_at < ?', [$yesterdayStart, $todayStart]),
+        'last_7d' => $q('u.created_at >= DATE_SUB(?, INTERVAL 7 DAY)', [$nowUtc]),
+        'last_30d' => $q('u.created_at >= DATE_SUB(?, INTERVAL 30 DAY)', [$nowUtc]),
         'total_real' => $q('1 = 1'),
     ]]);
 }

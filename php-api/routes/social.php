@@ -101,6 +101,14 @@ function socialLogin(): void
                 'INSERT INTO profiles (user_id, display_name, sect) VALUES (?, ?, ?)'
             )->execute([$userId, $name, 'Ithna Ashari (Twelver)']);
             $pdo->commit();
+            // Phase 1.1: same at-creation is_test flagging as email register.
+            if (!$isAdmin && qaTestAccountMatches($email, (string)$name)) {
+                try {
+                    $pdo->prepare('UPDATE users SET is_test = 1 WHERE id = ?')->execute([$userId]);
+                } catch (Throwable $e) {
+                    error_log('[api] social register is_test flag failed: ' . substr($e->getMessage(), 0, 120));
+                }
+            }
         } catch (Throwable $e) {
             if ($pdo->inTransaction()) $pdo->rollBack();
             throw $e;

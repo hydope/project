@@ -959,6 +959,8 @@ function profilesFilterOptions(): void
               WHERE (p.is_blocked = 0 OR (p.blocked_until IS NOT NULL AND p.blocked_until <= NOW()))
                 AND (p.is_matchmaker = 1 OR (u.id IS NOT NULL AND u.is_admin = 0 AND u.is_test = 0 AND u.email NOT LIKE 'seeded-%@shiarishta.com'))
                 AND p.is_seeded = 0
+                AND p.visibility <> 'private'
+                AND p.block_unverified = 0
                 AND NOT (TRIM(COALESCE(p.city, '')) = '' AND TRIM(COALESCE(p.country, '')) = '' AND TRIM(COALESCE(p.bio, '')) = '' AND TRIM(COALESCE(p.about_family, '')) = '')"
         )->fetchAll();
     } catch (Throwable $e) {
@@ -1105,6 +1107,14 @@ function profilesList(): void
     // QA/test accounts must never appear in the public directory, even when
     // they use a real-looking display name (the critic persona is "Zahra Fatima").
     $where[] = 'p.user_id NOT IN (SELECT id FROM users WHERE is_test = 1)';
+    // Phase 1.5: public rails (homepage Featured Profiles) pass
+    // ?publicRail=1 and get test AND seeded excluded at the QUERY level —
+    // not filtered at render — so a seeded/test profile can never appear
+    // on a public surface even by accident of client code.
+    if (($_GET['publicRail'] ?? '') === '1') {
+        $where[] = 'COALESCE(p.is_seeded, 0) = 0';
+        $where[] = "p.user_id NOT IN (SELECT id FROM users WHERE is_test = 1 OR email LIKE 'seeded-%')";
+    }
 
     $minAge = $_GET['minAge'] ?? null;
     $maxAge = $_GET['maxAge'] ?? null;

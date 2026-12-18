@@ -46,6 +46,33 @@ if (!function_exists('testShellPatterns')) {
     }
 }
 
+if (!function_exists('qaTestAccountMatches')) {
+    /**
+     * Phase 1.1 (preferred option from the fix plan): the register endpoint
+     * flags an account is_test=1 AT CREATION when it matches the same QA
+     * patterns the migrate.php is_test backfill uses — so the flag is right
+     * from birth and no digest-gated backfill is load-bearing. Mirrors the
+     * email patterns at lib/migrate.php (migrateAddUserIsTest) plus the
+     * display-name shell labels from testShellPatterns().
+     */
+    function qaTestAccountMatches(string $email, string $displayName = ''): bool
+    {
+        $email = strtolower(trim($email));
+        $local = strstr($email, '@', true);
+        $local = $local === false ? $email : $local;
+        if (str_contains($local, 'qatest') && str_ends_with($email, '@example.com')) return true;
+        if (str_contains($local, 'qaverify')) return true;
+        foreach (['syedmohammedali1512+e2e', 'syedmohammedali1512+critic'] as $prefix) {
+            if (str_starts_with($email, $prefix)) return true;
+        }
+        foreach (['syedmohammedali1512+b3aafm8hb@gmail.com', 'syedmohammedali1512+b3bafm8hb@gmail.com', 'syedmohammedali1512+retest1111a@gmail.com'] as $exact) {
+            if ($email === $exact) return true;
+        }
+        if ($displayName !== '' && isTestShellRow(['display_name' => $displayName])) return true;
+        return false;
+    }
+}
+
 if (!function_exists('testShellFilterSql')) {
     /**
      * SQL form of the same rule, for the purge script and admin health counts.

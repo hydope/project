@@ -98,7 +98,11 @@ try {
     exit;
 }
 
-$real = "u.email NOT LIKE 'seeded-%@shiarishta.com' AND u.is_admin = 0 AND u.is_test = 0";
+// Phase 1.1: canonical real-member predicate from lib/db.php — including
+// the profiles.is_seeded flag this cron never joined before (it relied on
+// the email prefix alone). Queries below alias users `u` / profiles `p`;
+// any query that does not join profiles must add realMemberJoin().
+$real = realMemberPredicate();
 
 // Member unsubscribe (2026-12-14): every reminder carries a token
 // unsubscribe link (appended in sendReminder) and unsubscribed members
@@ -244,6 +248,7 @@ $verifySkipped = 0;
 $verifyFailed = 0;
 $unverified = db()->query(
     "SELECT u.id, u.email, u.display_name FROM users u
+     LEFT JOIN profiles p ON p.user_id = u.id
      WHERE {$real}{$unsubWhere} AND u.email_verified = 0
      ORDER BY u.created_at ASC"
 )->fetchAll(PDO::FETCH_ASSOC);
@@ -337,7 +342,9 @@ $interestSkipped = 0;
 $interestFailed = 0;
 $waiting = [];
 if (siteSettingBool('interest_nudge_enabled', true)) {
-    $realS = str_replace('u.', 's.', $real);
+    // Sender-side form of the canonical predicate: users alias s,
+    // profiles alias sp (Phase 1.1 — the p. terms must be remapped too).
+    $realS = str_replace(['u.', 'p.'], ['s.', 'sp.'], $real);
     $waiting = db()->query(
         "SELECT u.id, u.email, u.display_name, u.email_verified, p.notification_prefs
          FROM users u
@@ -346,6 +353,7 @@ if (siteSettingBool('interest_nudge_enabled', true)) {
            AND EXISTS (
              SELECT 1 FROM interests i
              JOIN users s ON s.id = i.from_user_id
+             LEFT JOIN profiles sp ON sp.user_id = s.id
              WHERE i.to_user_id = u.id AND {$realS}
                AND NOT EXISTS (SELECT 1 FROM interests m WHERE m.from_user_id = i.to_user_id AND m.to_user_id = i.from_user_id)
                AND NOT EXISTS (SELECT 1 FROM conversations c WHERE (c.user_a = i.from_user_id AND c.user_b = i.to_user_id) OR (c.user_a = i.to_user_id AND c.user_b = i.from_user_id))
@@ -380,7 +388,7 @@ foreach ($waiting as $u) {
         "SELECT sp.display_name FROM interests i
          JOIN users s ON s.id = i.from_user_id
          LEFT JOIN profiles sp ON sp.user_id = s.id
-         WHERE i.to_user_id = ? AND " . str_replace('u.', 's.', $real) . "
+         WHERE i.to_user_id = ? AND " . str_replace(['u.', 'p.'], ['s.', 'sp.'], $real) . "
            AND NOT EXISTS (SELECT 1 FROM interests m WHERE m.from_user_id = i.to_user_id AND m.to_user_id = i.from_user_id)
          ORDER BY i.created_at ASC"
     );

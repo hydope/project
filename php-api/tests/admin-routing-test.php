@@ -191,6 +191,11 @@ final class StubDb
 function fakeResponses(array $rows): void { $GLOBALS['fake_responses'] = $rows; }
 function db(): StubDb { return new StubDb(); }
 
+// Phase 1 canonical helpers (realMemberPredicate, blogCounts,
+// verificationCounts, …) live in lib/member_predicates.php, which
+// production loads via lib/db.php; this harness stubs db(), so it loads
+// the helper file directly — the same pattern as test_shell_patterns.
+require_once __DIR__ . '/../lib/member_predicates.php';
 require_once __DIR__ . '/../routes/admin.php';
 // The admin photo endpoint reuses the member upload pipeline helpers
 // (photoReadUpload, sniffImageMime, photoBaseDir, ...). profiles.php is pure

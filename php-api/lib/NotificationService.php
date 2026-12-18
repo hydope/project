@@ -62,14 +62,22 @@ class NotificationService
         if ($prefKey === null) return;
         try {
             if (empty(self::prefsFor($userId)[$prefKey])) return;
-            $em = db()->prepare('SELECT email, is_test FROM users WHERE id = ? LIMIT 1');
+            $em = db()->prepare(
+                'SELECT u.email, u.is_test, COALESCE(p.is_seeded, 0) AS is_seeded
+                   FROM users u LEFT JOIN profiles p ON p.user_id = u.id
+                  WHERE u.id = ? LIMIT 1'
+            );
             $em->execute([$userId]);
             $row = $em->fetch();
             $to = trim((string)($row['email'] ?? ''));
             if ($to === '' || !filter_var($to, FILTER_VALIDATE_EMAIL)) return;
             // Seeded and test accounts carry fake addresses (seeded-…@…);
-            // mailing them would bounce into the operator's inbox.
-            if (!empty($row['is_test']) || str_starts_with($to, 'seeded-')) return;
+            // mailing them would bounce into the operator's inbox. Phase
+            // 1.1: the exclusion checks the profiles.is_seeded FLAG, not
+            // only the email prefix — a seeded account with a
+            // normal-looking address was previously mailed (the correct
+            // 3-predicate pattern already existed in weekly-digest-cron).
+            if (!empty($row['is_test']) || !empty($row['is_seeded']) || str_starts_with($to, 'seeded-')) return;
             mailSend([
                 'to' => $to,
                 'subject' => $subject,

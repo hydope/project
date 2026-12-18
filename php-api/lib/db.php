@@ -37,6 +37,10 @@ function db(): PDO
 // requiring db.php from a probe is a fatal redeclare. The matching rules are
 // the part with real bug potential, so they get tested directly.
 require_once __DIR__ . '/test_shell_patterns.php';
+// Phase 1 canonical member/blog/verification helpers live in their own
+// file (pure + db()-only functions) so offline test harnesses that stub
+// db() can load them without including this file's request helpers.
+require_once __DIR__ . '/member_predicates.php';
 
 function requestJson(): array
 {
@@ -197,7 +201,15 @@ function profilesStats(): void
     // browse total or the homepage and the directory disagree again
     // (2026-11-09 P0 follow-up: stats said 187, browse said 185 — two
     // lingering is_test accounts with real-looking names).
-    $rows = db()->query("SELECT display_name, city, country, bio, about_family, visibility, block_unverified, is_blocked FROM profiles WHERE (is_blocked = 0 OR (blocked_until IS NOT NULL AND blocked_until <= NOW())) AND user_id NOT IN (SELECT id FROM users WHERE is_test = 1)")->fetchAll();
+    // Phase 1.1: the canonical real-member predicate — seeded, test and
+    // admin accounts no longer count as public "members" (they never did
+    // in the admin panel; the homepage now agrees with it).
+    $rows = db()->query(
+        'SELECT p.display_name, p.city, p.country, p.bio, p.about_family, p.visibility, p.block_unverified, p.is_blocked
+           FROM profiles p JOIN users u ON u.id = p.user_id
+          WHERE (p.is_blocked = 0 OR (p.blocked_until IS NOT NULL AND p.blocked_until <= NOW()))
+            AND ' . realMemberPredicate()
+    )->fetchAll();
     // Negate. array_filter KEEPS rows whose callback returns TRUE, and
     // isTestShellRow() returns true FOR THE SHELLS — so passing it straight
     // through would count 48 QA shells as "members" and report the top cities as
@@ -215,19 +227,11 @@ function profilesStats(): void
     }
     arsort($cities);
 
-    $verified = 0;
-    try {
-        $v = db()->query(
-            'SELECT COUNT(*) AS n FROM verifications v
-               JOIN profiles p ON p.user_id = v.user_id
-              WHERE v.status = \'approved\' AND v.kind IN (\'selfie\', \'id_document\') AND (p.is_blocked = 0 OR (p.blocked_until IS NOT NULL AND p.blocked_until <= NOW()))'
-        )->fetch();
-        $verified = (int)($v['n'] ?? 0);
-    } catch (Throwable $e) {
-        // The verifications table is added by migrate.php; a database that has
-        // not been migrated yet should render the page, not 500 it.
-        $verified = 0;
-    }
+    // Phase 1.2: the one verification-count function (real members only,
+    // named sub-counts). `verified` keeps its historic meaning — members
+    // with an approved identity document (selfie or ID) — now filtered.
+    $vc = verificationCounts();
+    $verified = $vc['documentVerified'];
 
     // Browsable (2026-11-09, P0 batch): the count a signed-out visitor
     // actually sees in /profiles — not private, not unfinished, not
@@ -241,11 +245,7 @@ function profilesStats(): void
     foreach ($real as $r) {
         if ((string)($r['visibility'] ?? 'members') === 'private') continue;
         if (!empty($r['block_unverified'])) continue;
-        $city = trim((string)($r['city'] ?? ''));
-        $country = trim((string)($r['country'] ?? ''));
-        $bio = trim((string)($r['bio'] ?? ''));
-        $about = trim((string)($r['about_family'] ?? ''));
-        if ($city === '' && $country === '' && $bio === '' && $about === '') continue;
+        if (profileIsUnfinished($r)) continue;
         $browsable++;
     }
 
@@ -270,6 +270,9 @@ function profilesStats(): void
         'browsable' => $browsable,
         'cities' => count($cities),
         'verified' => $verified,
+        // Named sub-counts (Phase 1.2) so no surface has to guess what
+        // "verified" means: emailVerified / photoVerified / idVerified.
+        'verification' => $vc,
         // Names only — a city label a member published themselves.
         'topCities' => array_slice(array_keys($cities), 0, 6),
         'testShellsHidden' => $shellsHidden,

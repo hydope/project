@@ -105,6 +105,18 @@ function authRegister(): void
         throw $e;
     }
 
+    // Phase 1.1: QA/test accounts are flagged is_test AT CREATION when the
+    // email (or chosen display name) matches the QA patterns the migration
+    // backfill uses — the flag is right from birth, so no digest-gated
+    // backfill is load-bearing for new test accounts.
+    if (!$isAdmin && qaTestAccountMatches($email, (string)($payload['displayName'] ?? ''))) {
+        try {
+            $pdo->prepare('UPDATE users SET is_test = 1 WHERE id = ?')->execute([$userId]);
+        } catch (Throwable $e) {
+            error_log('[api] register is_test flag failed: ' . substr($e->getMessage(), 0, 120));
+        }
+    }
+
     // Email verification: explicit unverified flag plus a 24h token in the
     // email_verifications table (stored HASHED — a DB leak must not yield
     // usable verify links). The legacy users.email_verify_token columns stay

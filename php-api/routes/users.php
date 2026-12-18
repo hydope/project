@@ -279,15 +279,26 @@ function userCompleteness(): void
     foreach ($labels as $key => $label) {
         $checklist[] = ['key' => $key, 'label' => $label, 'done' => !in_array($key, $missing, true)];
     }
-    // Visible status (2026-12-14): one honest answer. Browse shows finished
-    // non-private profiles; email verification unlocks messaging/publishing.
+    // Visible status: ONE rule, the same predicate browse uses (Phase
+    // 1.4). Browse hides a profile only when it is private OR when city
+    // AND country AND bio AND about_family are ALL empty
+    // (profileIsUnfinished, lib/db.php — the exact rule in
+    // routes/profiles.php). The old completeness rule additionally
+    // required location AND bio separately, so a member with a city but
+    // no bio was told "not visible" while browse was showing them.
     $visibility = (string)($p['visibility'] ?? 'members');
-    $visible = $visibility !== 'private' && !in_array('location', $missing, true) && !in_array('bio', $missing, true);
+    $visible = $visibility !== 'private' && !profileIsUnfinished($p);
+    // The hint is generated from the ACTUAL missing fields under that
+    // rule — never a canned guess.
+    $missingForVisibility = [];
+    foreach (['city' => 'a city', 'country' => 'a country', 'bio' => 'a short bio', 'about_family' => 'a line about your family'] as $f => $label) {
+        if (trim((string)($p[$f] ?? '')) === '') $missingForVisibility[] = $label;
+    }
     $visibleReason = $visible
         ? 'Your profile is visible in browse.'
         : ($visibility === 'private'
             ? 'Your profile is private — only you can see it. Change it in Settings → Privacy.'
-            : 'Your profile is not in browse yet — add your location and a short bio to be seen.');
+            : 'Your profile is not in browse yet — add any one of ' . implode(', ', $missingForVisibility) . ' to be seen.');
     json([
         'ok' => true,
         'percent' => $pct,

@@ -199,6 +199,13 @@ function siteSettingsPayload(): array
         // instantly instead of waiting on the model. Panel-controlled
         // like every other behaviour surface.
         'aiFactsFirstEnabled' => siteSettingBool('ai_facts_first_enabled', true),
+        // Phase 1.3/1.4 (read-only, computed live): the ONE blogCounts()
+        // query feeds the Settings "queued" card — it no longer caches or
+        // computes its own number — and the completeness formula is
+        // published here (Settings → Matching) so the rule is visible.
+        'blogCounts' => blogCounts(),
+        'blogDuplicateScheduledTitles' => blogScheduledDuplicateTitles(),
+        'completenessFormula' => completenessFormulaText(),
     ];
 }
 
@@ -676,7 +683,10 @@ function adminVerificationsList(): void
         $purge['pendingExpired'] = (int)($stmt->fetch()['n'] ?? 0);
     } catch (Throwable) { /* visibility is advisory */ }
 
-    json(['rows' => $rows, 'counts' => $counts, 'purge' => $purge]);
+    // Phase 1.2: the named sub-counts from the ONE verification function
+    // ride along, so this page's "Approved" numbers and every other
+    // surface's verified counts share one source.
+    json(['rows' => $rows, 'counts' => $counts, 'purge' => $purge, 'verification' => verificationCounts()]);
 }
 
 // Delete a reviewed verification document and clear its path (2026-11-10,
@@ -834,8 +844,10 @@ function adminOverview(): void
     // owns. totalMembers is now the real-member total; activeProfiles is
     // the analytics funnel's "visible" step: real members whose finished
     // profile is actually showing in browse.
-    $real = "u.is_admin = 0 AND u.is_test = 0 AND u.email NOT LIKE 'seeded-%@shiarishta.com' AND COALESCE(p.is_seeded, 0) = 0";
-    $joinP = 'LEFT JOIN profiles p ON p.user_id = u.id';
+    // Phase 1.1: the canonical predicate + join from lib/db.php — this
+    // function no longer hand-rolls its own copy.
+    $real = realMemberPredicate();
+    $joinP = realMemberJoin();
     $finished = "TRIM(COALESCE(p.city, '')) <> '' AND TRIM(COALESCE(p.country, '')) <> '' AND TRIM(COALESCE(p.bio, '')) <> '' AND TRIM(COALESCE(p.expectations, '')) <> ''";
     // Avg completeness + response rate (2026-12-14 P1): computed, with
     // labelled denominators, replacing the hard-coded "Not tracked".
@@ -863,26 +875,67 @@ function adminOverview(): void
         . " + ({$prefs}) * 15";
     $compRow = db()->query("SELECT COUNT(*) AS n, AVG({$score}) AS avg_score FROM users u {$joinP} WHERE {$real}")->fetch();
     $compN = (int)($compRow['n'] ?? 0);
-    $realSide = static fn(string $col): string => sprintf(
-        "EXISTS (SELECT 1 FROM users ux LEFT JOIN profiles px ON px.user_id = ux.id WHERE ux.id = %s AND ux.is_admin = 0 AND ux.is_test = 0 AND ux.email NOT LIKE 'seeded-%%@shiarishta.com' AND COALESCE(px.is_seeded, 0) = 0)",
-        $col
-    );
+    $realSide = static fn(string $col): string => realMemberExistsSql($col);
     $respRow = db()->query(
         'SELECT COUNT(*) AS n, SUM(EXISTS (SELECT 1 FROM interests r WHERE r.from_user_id = i.to_user_id AND r.to_user_id = i.from_user_id)) AS responded'
         . ' FROM interests i WHERE ' . $realSide('i.from_user_id') . ' AND ' . $realSide('i.to_user_id')
     )->fetch();
     $respN = (int)($respRow['n'] ?? 0);
     $responded = (int)($respRow['responded'] ?? 0);
+    // Phase 1.1: messagesToday and the community counts get the SAME
+    // both-sides real filter their 7d/30d siblings in adminAnalytics()
+    // already use — the raw messages/posts/replies tables also hold test,
+    // seeded and admin threads. Community rows with author_id NULL are
+    // team/system posts (the Phase 0 honesty rule) and still count.
+    $messagesToday = (int)db()->query(
+        'SELECT COUNT(*) AS n FROM messages m JOIN conversations c ON c.id = m.conversation_id
+          WHERE m.created_at > DATE_SUB(UTC_TIMESTAMP(), INTERVAL 1 DAY)
+            AND ' . $realSide('c.user_a') . ' AND ' . $realSide('c.user_b')
+    )->fetch()['n'];
+    $communityPosts = (int)db()->query(
+        'SELECT COUNT(*) AS n FROM posts po WHERE po.is_hidden = 0
+           AND (po.author_id IS NULL OR ' . $realSide('po.author_id') . ')'
+    )->fetch()['n'];
+    $repliesThisWeek = (int)db()->query(
+        'SELECT COUNT(*) AS n FROM replies r WHERE r.is_hidden = 0
+           AND r.created_at > DATE_SUB(UTC_TIMESTAMP(), INTERVAL 7 DAY)
+           AND (r.author_id IS NULL OR ' . $realSide('r.author_id') . ')'
+    )->fetch()['n'];
+    $blog = blogCounts();
+    // Phase 1.1 reconciliation line: real + seeded + test + admin must
+    // equal total users, so any future definition drift is visible at a
+    // glance on the dashboard instead of being discovered by a member.
+    $recon = ['real' => 0, 'seeded' => 0, 'test' => 0, 'admin' => 0, 'total' => 0, 'balanced' => false];
+    try {
+        $recon['real'] = (int)db()->query("SELECT COUNT(*) AS n FROM users u {$joinP} WHERE {$real}")->fetch()['n'];
+        $recon['seeded'] = (int)db()->query(
+            "SELECT COUNT(*) AS n FROM users u {$joinP} WHERE u.is_admin = 0 AND u.is_test = 0 AND (u.email LIKE 'seeded-%' OR COALESCE(p.is_seeded, 0) = 1)"
+        )->fetch()['n'];
+        $recon['test'] = (int)db()->query('SELECT COUNT(*) AS n FROM users WHERE is_test = 1 AND is_admin = 0')->fetch()['n'];
+        $recon['admin'] = (int)db()->query('SELECT COUNT(*) AS n FROM users WHERE is_admin = 1')->fetch()['n'];
+        $recon['total'] = (int)db()->query('SELECT COUNT(*) AS n FROM users')->fetch()['n'];
+        $recon['balanced'] = ($recon['real'] + $recon['seeded'] + $recon['test'] + $recon['admin']) === $recon['total'];
+    } catch (Throwable) { /* advisory line only */ }
+
     // COUNT(*) comes back as a string from MySQL — cast for numeric parity.
     json([
         'avgCompleteness' => $compN > 0 ? ['pct' => (int)round((float)$compRow['avg_score']), 'n' => $compN] : null,
         'responseRate' => $respN > 0 ? ['pct' => (int)round($responded * 100 / $respN), 'responded' => $responded, 'n' => $respN] : null,
-        'totalMembers' => (int)db()->query("SELECT COUNT(*) AS n FROM users u {$joinP} WHERE {$real}")->fetch()['n'],
+        'totalMembers' => $recon['real'],
         'activeProfiles' => (int)db()->query("SELECT COUNT(*) AS n FROM users u {$joinP} WHERE {$real} AND {$finished} AND p.visibility <> 'private'")->fetch()['n'],
-        'messagesToday' => (int)db()->query('SELECT COUNT(*) AS n FROM messages WHERE created_at > DATE_SUB(UTC_TIMESTAMP(), INTERVAL 1 DAY)')->fetch()['n'],
-        'livePosts' => (int)db()->query('SELECT COUNT(*) AS n FROM posts WHERE is_hidden = 0')->fetch()['n'],
-        'repliesThisWeek' => (int)db()->query('SELECT COUNT(*) AS n FROM replies WHERE created_at > DATE_SUB(UTC_TIMESTAMP(), INTERVAL 7 DAY)')->fetch()['n'],
+        'messagesToday' => $messagesToday,
+        // Phase 1.3: dashboard "Live Posts" is the BLOG count from the one
+        // blogCounts() query (it previously counted community posts while
+        // linking to the blog Content desk). The community count keeps its
+        // own honestly-labelled field.
+        'livePosts' => $blog['published'],
+        'blogCounts' => $blog,
+        'communityPosts' => $communityPosts,
+        'repliesThisWeek' => $repliesThisWeek,
         'openReports' => (int)db()->query("SELECT COUNT(*) AS n FROM reports WHERE status = 'open'")->fetch()['n'],
+        // Phase 1.2: named verification sub-counts from the one function.
+        'verification' => verificationCounts(),
+        'reconciliation' => $recon,
     ]);
 }
 
@@ -937,14 +990,11 @@ function adminHealth(): void
             $incomplete++;
         }
     }
-    try {
-        $v = db()->query(
-            "SELECT COUNT(*) AS n FROM verifications WHERE status = 'approved' AND kind IN ('selfie', 'id_document')"
-        )->fetch();
-        $verified = (int)($v['n'] ?? 0);
-    } catch (Throwable $e) {
-        $verified = 0;
-    }
+    // Phase 1.2: the dashboard banner reads from the ONE verification
+    // count function (real members, named sub-counts) — the same source
+    // as Verify Accounts / ID Verifications / Analytics.
+    $vc = verificationCounts();
+    $verified = $vc['documentVerified'];
 
     // A visible shell is worth an operator's attention; a hidden one is not.
     // Severity is deliberately driven by what a member would actually see.
@@ -980,6 +1030,7 @@ function adminHealth(): void
         'testShellsHidden' => $shells,
         'incompleteProfiles' => $incomplete,
         'verified' => $verified,
+        'verification' => $vc,
         'messages' => $messages,
     ]);
 }
@@ -1029,17 +1080,12 @@ function adminAnalytics(): void
         }
     };
 
-    // REAL member predicate (users alias u, profiles alias p): not an admin,
-    // not a test account, not a seeder account, profile not seeded.
-    $real = "u.is_admin = 0 AND u.is_test = 0 AND u.email NOT LIKE 'seeded-%@shiarishta.com' AND COALESCE(p.is_seeded, 0) = 0";
-    $joinP = 'LEFT JOIN profiles p ON p.user_id = u.id';
+    // REAL member predicate: the canonical one from lib/db.php (Phase 1.1).
+    $real = realMemberPredicate();
+    $joinP = realMemberJoin();
     // Real-member check for the OTHER side of a relationship (interest
     // partner, conversation partner), given that side's user-id column.
-    // Always rendered through sprintf so the LIKE pattern keeps one %.
-    $partnerReal = fn(string $col): string => sprintf(
-        "EXISTS (SELECT 1 FROM users ux LEFT JOIN profiles px ON px.user_id = ux.id WHERE ux.id = %s AND ux.is_admin = 0 AND ux.is_test = 0 AND ux.email NOT LIKE 'seeded-%%@shiarishta.com' AND COALESCE(px.is_seeded, 0) = 0)",
-        $col
-    );
+    $partnerReal = fn(string $col): string => realMemberExistsSql($col);
     // Finished profile = the publish-complete set (same four fields the
     // profile publish gate checks: city, country, bio, expectations).
     $finished = "TRIM(COALESCE(p.city, '')) <> '' AND TRIM(COALESCE(p.country, '')) <> '' AND TRIM(COALESCE(p.bio, '')) <> '' AND TRIM(COALESCE(p.expectations, '')) <> ''";
@@ -1066,7 +1112,14 @@ function adminAnalytics(): void
           WHERE {$real} AND i.created_at >= ? AND i.created_at < ?",
         [$todayStart, $tomorrowStart]
     );
-    $messagesToday = $count('SELECT COUNT(*) AS n FROM messages WHERE created_at >= ? AND created_at < ?', [$todayStart, $tomorrowStart]);
+    // Phase 1.1: messagesToday gets the same both-sides real filter as
+    // messages7d/30d below — the raw messages table also holds test,
+    // seeded and admin threads.
+    $messagesToday = $count('SELECT COUNT(*) AS n FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE m.created_at >= ? AND m.created_at < ? AND ' . $partnerReal('c.user_a') . ' AND ' . $partnerReal('c.user_b'), [$todayStart, $tomorrowStart]);
+    // Community counts, same discipline: author must be a real member
+    // (author_id NULL = team/system post, which still counts).
+    $communityPostsToday = $count('SELECT COUNT(*) AS n FROM posts po WHERE po.is_hidden = 0 AND po.created_at >= ? AND po.created_at < ? AND (po.author_id IS NULL OR ' . $partnerReal('po.author_id') . ')', [$todayStart, $tomorrowStart]);
+    $communityRepliesToday = $count('SELECT COUNT(*) AS n FROM replies r WHERE r.is_hidden = 0 AND r.created_at >= ? AND r.created_at < ? AND (r.author_id IS NULL OR ' . $partnerReal('r.author_id') . ')', [$todayStart, $tomorrowStart]);
 
     // ── Funnel (all time, real members) ───────────────────────────────────
     $stepCount = fn(string $extra): int => $count("SELECT COUNT(*) AS n FROM users u {$joinP} WHERE {$real} AND {$extra}");
@@ -1120,12 +1173,14 @@ function adminAnalytics(): void
     // ── Member quality (real members) ─────────────────────────────────────
     $withPhoto = $stepCount("p.photo_url IS NOT NULL AND TRIM(p.photo_url) <> ''");
     $withBio = $stepCount("TRIM(COALESCE(p.bio, '')) <> ''");
-    $idVerified = $stepCount("p.verified_kind = 'id_document'");
-    $photoVerified = $stepCount("p.verified_kind = 'selfie'");
-    // "Any verified badge" must match what members actually see: the badge
-    // is driven by verified_kind alone. The legacy is_verified flag has
-    // rows the badge logic ignores, so counting it overstates the number.
-    $anyVerified = $stepCount("p.verified_kind IN ('id_document', 'selfie')");
+    // Phase 1.2: badge counts come from the ONE verificationCounts()
+    // function (approved rows in the verifications table over real
+    // members) — the same source as Verify Accounts, the dashboard and
+    // ID Verifications, so the four surfaces can never disagree again.
+    $vc = verificationCounts();
+    $idVerified = $vc['idVerified'];
+    $photoVerified = $vc['photoVerified'];
+    $anyVerified = $vc['documentVerified'];
     $pct = fn(int $n): float => $realMembers > 0 ? round($n * 100 / $realMembers, 1) : 0.0;
     $quality = [
         'finished' => $funnelN['finished'],
@@ -1526,6 +1581,8 @@ function adminAnalytics(): void
             'pageviewsToday' => $pageviewsToday,
             'interestsToday' => $interestsToday,
             'messagesToday' => $messagesToday,
+            'communityPostsToday' => $communityPostsToday,
+            'communityRepliesToday' => $communityRepliesToday,
         ],
         'rangeTotals' => $rangeTotals,
         'insight' => $insight,
@@ -1620,12 +1677,9 @@ function adminEngagement(): void
     // REAL member predicate (users alias u, profiles alias p) — the same
     // definition adminAnalytics() uses, repeated per-function as elsewhere
     // in this file.
-    $real = "u.is_admin = 0 AND u.is_test = 0 AND u.email NOT LIKE 'seeded-%@shiarishta.com' AND COALESCE(p.is_seeded, 0) = 0";
+    $real = realMemberPredicate(); // Phase 1.1 canonical predicate (lib/db.php)
     $joinP = 'LEFT JOIN profiles p ON p.user_id = u.id';
-    $partnerReal = fn(string $col): string => sprintf(
-        "EXISTS (SELECT 1 FROM users ux LEFT JOIN profiles px ON px.user_id = ux.id WHERE ux.id = %s AND ux.is_admin = 0 AND ux.is_test = 0 AND ux.email NOT LIKE 'seeded-%%@shiarishta.com' AND COALESCE(px.is_seeded, 0) = 0)",
-        $col
-    );
+    $partnerReal = fn(string $col): string => realMemberExistsSql($col);
 
     // ── Matches: every current mutual pair, real ↔ real ─────────────────
     $matchRows = $queryRows(
@@ -1815,9 +1869,7 @@ function adminPhotoLift(): void
                     (SELECT COUNT(*) FROM interests i WHERE i.to_user_id = p.user_id) AS interests
                FROM profiles p
                JOIN users u ON u.id = p.user_id
-              WHERE u.is_admin = 0 AND u.is_test = 0
-                AND u.email NOT LIKE 'seeded-%@shiarishta.com'
-                AND p.is_seeded = 0
+              WHERE " . realMemberPredicate() . "
                 AND NOT (TRIM(COALESCE(p.city, '')) = '' AND TRIM(COALESCE(p.country, '')) = '' AND TRIM(COALESCE(p.bio, '')) = '' AND TRIM(COALESCE(p.about_family, '')) = '')"
         )->fetchAll();
     } catch (Throwable $e) {
@@ -1964,9 +2016,11 @@ function adminSeoAnalytics(): void
         foreach ($sets as $d => $set) $visitorCounts[$d] = count($set);
     } catch (Throwable) { $visitorCounts = []; }
 
-    // Per-day real signups (non-seeded, non-admin, non-test) for the KPI chart.
+    // Per-day real signups for the KPI chart — canonical predicate
+    // (Phase 1.1), including the profiles.is_seeded join the old
+    // users-only copy missed.
     $signupCounts = $countsByNyDay(
-        "SELECT created_at FROM users WHERE email NOT LIKE 'seeded-%@shiarishta.com' AND is_admin = 0 AND is_test = 0 AND created_at >= ? AND created_at < ?",
+        'SELECT u.created_at FROM users u ' . realMemberJoin() . ' WHERE ' . realMemberPredicate() . ' AND u.created_at >= ? AND u.created_at < ?',
         [$windowStart, $windowEnd]
     );
 
@@ -1975,12 +2029,17 @@ function adminSeoAnalytics(): void
     $prevVisitors = $scalar('SELECT COUNT(DISTINCT visitor_hash) FROM pageviews WHERE created_at >= ? AND created_at < ?', [$prevStart, $prevEnd]);
     $pageviews = $scalar('SELECT COUNT(*) FROM pageviews WHERE created_at >= ? AND created_at < ?', [$windowStart, $windowEnd]);
     $prevPageviews = $scalar('SELECT COUNT(*) FROM pageviews WHERE created_at >= ? AND created_at < ?', [$prevStart, $prevEnd]);
-    $members = $scalar('SELECT COUNT(*) FROM users WHERE created_at >= ? AND created_at < ?', [$windowStart, $windowEnd]);
-    $prevMembers = $scalar('SELECT COUNT(*) FROM users WHERE created_at >= ? AND created_at < ?', [$prevStart, $prevEnd]);
-    $realWhere = "email NOT LIKE 'seeded-%@shiarishta.com' AND is_admin = 0 AND is_test = 0";
-    $realMembers = $scalar("SELECT COUNT(*) FROM users WHERE {$realWhere} AND created_at >= ? AND created_at < ?", [$windowStart, $windowEnd]);
-    $prevRealMembers = $scalar("SELECT COUNT(*) FROM users WHERE {$realWhere} AND created_at >= ? AND created_at < ?", [$prevStart, $prevEnd]);
-    $realToday = $scalar("SELECT COUNT(*) FROM users WHERE {$realWhere} AND created_at >= ? AND created_at < ?", [$todayStart, $tomorrowStart]);
+    // Phase 1.1: the "New members" series was RAW (admins, test and
+    // seeded accounts included) while sitting directly above the filtered
+    // "Real signups" series in the same panel. Both now use the canonical
+    // predicate, so the two series agree by construction.
+    $realWhere = realMemberPredicate();
+    $realJoin = realMemberJoin();
+    $members = $scalar("SELECT COUNT(*) FROM users u {$realJoin} WHERE {$realWhere} AND u.created_at >= ? AND u.created_at < ?", [$windowStart, $windowEnd]);
+    $prevMembers = $scalar("SELECT COUNT(*) FROM users u {$realJoin} WHERE {$realWhere} AND u.created_at >= ? AND u.created_at < ?", [$prevStart, $prevEnd]);
+    $realMembers = $members;
+    $prevRealMembers = $prevMembers;
+    $realToday = $scalar("SELECT COUNT(*) FROM users u {$realJoin} WHERE {$realWhere} AND u.created_at >= ? AND u.created_at < ?", [$todayStart, $tomorrowStart]);
     $biodatas = $scalar("SELECT COUNT(*) FROM admin_audit WHERE action = 'biodata.created' AND created_at >= ? AND created_at < ?", [$windowStart, $windowEnd]);
     $prevBiodatas = $scalar("SELECT COUNT(*) FROM admin_audit WHERE action = 'biodata.created' AND created_at >= ? AND created_at < ?", [$prevStart, $prevEnd]);
     $messages = $scalar('SELECT COUNT(*) FROM messages WHERE created_at >= ? AND created_at < ?', [$windowStart, $windowEnd]);
@@ -2073,7 +2132,7 @@ function adminSeoAnalytics(): void
         'pageviews15m' => $scalar('SELECT COUNT(*) FROM pageviews WHERE created_at >= DATE_SUB(?, INTERVAL 15 MINUTE)', [$nowUtc]),
         'visitors15m' => $scalar('SELECT COUNT(DISTINCT visitor_hash) FROM pageviews WHERE created_at >= DATE_SUB(?, INTERVAL 15 MINUTE)', [$nowUtc]),
         'pageviews60m' => $scalar('SELECT COUNT(*) FROM pageviews WHERE created_at >= DATE_SUB(?, INTERVAL 60 MINUTE)', [$nowUtc]),
-        'signups60m' => $scalar("SELECT COUNT(*) FROM users WHERE {$realWhere} AND created_at >= DATE_SUB(?, INTERVAL 60 MINUTE)", [$nowUtc]),
+        'signups60m' => $scalar("SELECT COUNT(*) FROM users u {$realJoin} WHERE {$realWhere} AND u.created_at >= DATE_SUB(?, INTERVAL 60 MINUTE)", [$nowUtc]),
         'lastPageviewAt' => null,
     ];
     try {
@@ -2222,15 +2281,18 @@ function adminUsers(): void
         $params[] = (int)$verified;
     }
     if ($seededOnly) {
-        // Synthetic members created by the daily seeder. There is no
-        // is_seeded column — the seeded-%@shiarishta.com email pattern is the
-        // identifier (see php-api/seed-daily-profiles.php).
-        $where[] = "u.email LIKE 'seeded-%@shiarishta.com'";
+        // Synthetic members created by the daily seeder. The seeded flag
+        // is the profiles.is_seeded COLUMN (db/schema.sql — it exists);
+        // the seeded-% email pattern is only a fallback signal for rows
+        // whose profile is missing. (Phase 1.1: the old comment here
+        // claimed "there is no is_seeded column" — false, and it made a
+        // seeded profile with a normal-looking email display as genuine.)
+        $where[] = "(COALESCE(p.is_seeded, 0) = 1 OR u.email LIKE 'seeded-%')";
     }
 
     $sql = 'SELECT u.id, u.email, u.display_name, u.role, u.email_verified, u.created_at,
                    u.verification_status, u.is_test,
-                   (u.email LIKE \'seeded-%@shiarishta.com\') AS is_seeded,
+                   (COALESCE(p.is_seeded, 0) = 1 OR u.email LIKE \'seeded-%\') AS is_seeded,
                    (p.photo_url IS NOT NULL AND p.photo_url <> \'\') AS has_photo,
                    p.is_blocked, p.is_verified AS id_verified, p.city, p.country, p.age
               FROM users u
@@ -2518,6 +2580,8 @@ function adminUserDetail(string $userId): void
         'SELECT u.id, u.email, u.display_name, u.role, u.email_verified, u.is_admin, u.created_at,
                 p.display_name AS profile_name, p.age, p.city, p.country, p.sect, p.profession,
                 p.bio, p.username, p.is_blocked, p.is_verified AS id_verified,
+                p.education_level, p.marital_status, p.height_cm, p.photo_url,
+                p.prayer, p.marja, p.languages,
                 (p.photo_url IS NOT NULL AND p.photo_url <> \'\') AS has_photo,
                 p.visibility, p.photos_visibility
            FROM users u
@@ -2792,12 +2856,17 @@ function adminVerificationQueue(): void
     // can no longer disagree, because the table is the only writer.
     $where = 'u.is_admin = 0';
     $params = [];
+    // Phase 1.2 queue hygiene: a member whose identity document (selfie or
+    // ID) is ALREADY approved is not "awaiting review" — they leave the
+    // unverified queue even if no account-review row exists yet.
+    $docApproved = "NOT EXISTS (SELECT 1 FROM verifications vd WHERE vd.user_id = u.id AND vd.status = 'approved' AND vd.kind IN ('selfie', 'id_document'))";
     if ($status === 'verified') {
         $where .= " AND v.status = 'approved'";
     } elseif ($status === 'rejected') {
         $where .= " AND v.status = 'rejected'";
     } elseif ($status === 'unverified') {
         $where .= " AND (v.id IS NULL OR v.status = 'pending')";
+        $where .= ' AND ' . $docApproved;
         $where .= ' AND (' . $segmentWhere[$segment] . ')';
     }
 
@@ -2897,6 +2966,12 @@ function adminVerificationQueue(): void
 
         $ageDays = (int)floor(($now - strtotime((string)$r['created_at'] . ' UTC')) / 86400);
         if ($ageDays >= 7) $flags[] = 'waiting_7d';
+        // Phase 1.2: the one-click Verify button is disabled with a stated
+        // reason on rows with nothing to verify against (0 photos AND no
+        // bio) — the UI renders this text instead of a live button.
+        $r['verifyBlockReason'] = ($photoN === 0 && trim((string)($r['bio'] ?? '')) === '')
+            ? 'No photo and no bio yet — there is nothing to verify this account against.'
+            : null;
 
         $dupKey = strtolower((string)($r['profile_name'] ?? $r['display_name']) . '|' . strtolower((string)($r['city'] ?? '')));
 
@@ -2917,20 +2992,35 @@ function adminVerificationQueue(): void
     }
     unset($r);
 
-    usort($list, static function ($a, $b) {
+    // Phase 1.2 bulk-review view: ?sort=wait lists oldest first (longest
+    // waiting first) so the 72-day-old rows surface instead of sinking.
+    $sortWait = (string)($_GET['sort'] ?? '') === 'wait';
+    usort($list, static function ($a, $b) use ($sortWait) {
+        if ($sortWait) {
+            return strcmp((string)($a['created_at'] ?? ''), (string)($b['created_at'] ?? ''));
+        }
         if ($a['priority'] !== $b['priority']) return $b['priority'] <=> $a['priority'];
-        return $a['evidence']['accountAgeDays'] <=> $b['evidence']['accountAgeDays'];
+        return $b['evidence']['accountAgeDays'] <=> $a['evidence']['accountAgeDays'];
     });
 
+    // Phase 1.1: headline counts use the canonical real-member predicate
+    // (they were is_admin=0 only, while the segments below separated
+    // test/seeded — two different totals for one queue). Segment counts
+    // remain the triage breakdown of the full queue and are labelled as
+    // such in the UI.
     $counts = ['unverified' => 0, 'verified' => 0, 'rejected' => 0];
     try {
         foreach (db()->query(
             "SELECT CASE WHEN v.status = 'approved' THEN 'verified' WHEN v.status = 'rejected' THEN 'rejected' ELSE 'unverified' END AS s, COUNT(*) AS n
                FROM users u LEFT JOIN verifications v ON v.user_id = u.id AND v.kind = 'account'
-              WHERE u.is_admin = 0 GROUP BY s"
+               " . realMemberJoin() . "
+              WHERE " . realMemberPredicate() . " GROUP BY s"
         )->fetchAll() as $r) {
             $counts[(string)$r['s']] = (int)$r['n'];
         }
+        // Document-approved members are verified in every sense that
+        // matters and are out of the awaiting queue (see $docApproved).
+        $counts['documentVerified'] = verificationCounts()['documentVerified'];
     } catch (Throwable) { /* counts are decorative */ }
 
     // True per-segment counts within the unverified queue (real COUNT,
@@ -2943,13 +3033,17 @@ function adminVerificationQueue(): void
                    LEFT JOIN verifications v ON v.user_id = u.id AND v.kind = 'account'
                    LEFT JOIN profiles p ON p.user_id = u.id
                   WHERE u.is_admin = 0 AND (v.id IS NULL OR v.status = 'pending')
+                    AND {$docApproved}
                     AND ({$segmentWhere[$segKey]})"
             )->fetch();
             $segmentCounts[$segKey] = (int)($row['n'] ?? 0);
         } catch (Throwable) { /* advisory */ }
     }
 
-    json(['rows' => $list, 'available' => true, 'counts' => $counts, 'segment' => $segment, 'segmentCounts' => $segmentCounts]);
+    json(['rows' => $list, 'available' => true, 'counts' => $counts, 'segment' => $segment, 'segmentCounts' => $segmentCounts,
+        // Phase 1.2: named sub-counts from the one function, for the
+        // labelled verified strip on this page.
+        'verification' => verificationCounts()]);
 }
 
 // GET /api/admin/funnel — where members drop out of activation.
@@ -3104,13 +3198,10 @@ function adminFunnel(): void
     // "Registered". The old published step counted profile rows —
     // including orphan rows whose user no longer exists — and reported
     // 208 published out of 206 registered (101%).
-    $real = "u.is_admin = 0 AND u.is_test = 0 AND u.email NOT LIKE 'seeded-%@shiarishta.com' AND COALESCE(p.is_seeded, 0) = 0";
+    $real = realMemberPredicate(); // Phase 1.1 canonical predicate (lib/db.php)
     $joinP = 'LEFT JOIN profiles p ON p.user_id = u.id';
     $finished = "TRIM(COALESCE(p.city, '')) <> '' AND TRIM(COALESCE(p.country, '')) <> '' AND TRIM(COALESCE(p.bio, '')) <> '' AND TRIM(COALESCE(p.expectations, '')) <> ''";
-    $partnerReal = static fn(string $col): string => sprintf(
-        "EXISTS (SELECT 1 FROM users ux LEFT JOIN profiles px ON px.user_id = ux.id WHERE ux.id = %s AND ux.is_admin = 0 AND ux.is_test = 0 AND ux.email NOT LIKE 'seeded-%%@shiarishta.com' AND COALESCE(px.is_seeded, 0) = 0)",
-        $col
-    );
+    $partnerReal = static fn(string $col): string => realMemberExistsSql($col);
 
     $steps = [
         ['key' => 'registered', 'label' => 'Registered', 'n' => $count("SELECT COUNT(*) AS n FROM users u {$joinP} WHERE {$real}")],
@@ -3396,7 +3487,14 @@ function adminUpdateUser(string $userId): void
         je('Member not found.', 404);
     }
     $body = requestJson();
-    // display_name lives on users; everything else on profiles.
+    // display_name lives on BOTH users and profiles (Phase 1 addendum,
+    // 2026-12-17): the public profile, browse search and homepage rails
+    // all read profiles.display_name, while the admin list reads
+    // users.display_name. The admin edit used to write ONLY users, so a
+    // rename "saved" in admin while the public site kept the old name
+    // forever (live-found: "QA Critic Test" renamed to "Hassan Raza" in
+    // admin, public profile unchanged 10 minutes later). One name, both
+    // stores, every write — the same sync userUpdateMe() already does.
     $allowed = [
         'display_name', 'city', 'country', 'age', 'bio', 'profession',
         'education_level', 'marital_status', 'height_cm', 'photo_url',
@@ -3407,6 +3505,14 @@ function adminUpdateUser(string $userId): void
         if (!array_key_exists($field, $body)) continue;
         $val = $body[$field];
         if (is_string($val)) $val = trim($val);
+        // Defence in depth (Phase 1 addendum): a blank city/country (or
+        // display name) on an admin update means "the form did not carry
+        // it" — treat it as no-change, never as a wipe. The edit form
+        // once opened with blank City/Country for a Brooklyn member and
+        // the first save silently erased the location.
+        if (($field === 'city' || $field === 'country' || $field === 'display_name') && ($val === '' || $val === null)) {
+            continue;
+        }
         if (($field === 'age' || $field === 'height_cm') && ($val === '' || $val === null)) $val = null;
         if ($val !== null && ($field === 'age' || $field === 'height_cm')) $val = (int)$val;
         // Same save-time taxonomy canonicalisation as the member save.
@@ -3415,7 +3521,10 @@ function adminUpdateUser(string $userId): void
             ProfileService::normalizeLocation($tmp);
             $val = $tmp[$field];
         }
-        if ($field === 'display_name') { $uSets[] = "$field = ?"; $uVals[] = $val; }
+        if ($field === 'display_name') {
+            $uSets[] = "$field = ?"; $uVals[] = $val;
+            $pSets[] = "$field = ?"; $pVals[] = $val;
+        }
         else { $pSets[] = "$field = ?"; $pVals[] = $val; }
         $changed[] = $field;
     }
@@ -3698,7 +3807,7 @@ function adminPurgeExpiredVerifications(): void
 
 function adminNudgeSegments(): array
 {
-    $real = "u.is_admin = 0 AND u.is_test = 0 AND u.email NOT LIKE 'seeded-%@shiarishta.com' AND COALESCE(p.is_seeded, 0) = 0";
+    $real = realMemberPredicate(); // Phase 1.1 canonical predicate (lib/db.php)
     $finished = "TRIM(COALESCE(p.city, '')) <> '' AND TRIM(COALESCE(p.country, '')) <> '' AND TRIM(COALESCE(p.bio, '')) <> '' AND TRIM(COALESCE(p.expectations, '')) <> ''";
     return [
         'email_unconfirmed' => [
@@ -3854,11 +3963,8 @@ function adminNudgesSend(): void
 
 function adminCostsSummary(): array
 {
-    $real = "u.is_admin = 0 AND u.is_test = 0 AND u.email NOT LIKE 'seeded-%@shiarishta.com' AND COALESCE(p.is_seeded, 0) = 0";
-    $partnerReal = static fn(string $col): string => sprintf(
-        "EXISTS (SELECT 1 FROM users ux LEFT JOIN profiles px ON px.user_id = ux.id WHERE ux.id = %s AND ux.is_admin = 0 AND ux.is_test = 0 AND ux.email NOT LIKE 'seeded-%%@shiarishta.com' AND COALESCE(px.is_seeded, 0) = 0)",
-        $col
-    );
+    $real = realMemberPredicate(); // Phase 1.1 canonical predicate (lib/db.php)
+    $partnerReal = static fn(string $col): string => realMemberExistsSql($col);
     $count = static function (string $sql): int {
         try {
             return (int)(db()->query($sql)->fetch()['n'] ?? 0);
