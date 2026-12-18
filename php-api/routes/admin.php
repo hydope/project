@@ -82,6 +82,10 @@ function adminAiSettingsStatus(): void
         // they are still relying on a (possibly empty) env var.
         'source' => aiApiKeySource(),
         'masked' => aiMaskKey($key),
+        // Phase 3.10: the rotation receipt the AiSettingsPanel renders.
+        // Admin-only surface — the public /api/ai/status no longer
+        // carries the fingerprint (critic §1.12).
+        'keyFingerprint' => aiKeyFingerprint(),
         'model' => aiModel(),
         'modelOverridden' => ($modelRow['value_enc'] ?? null) !== null,
         'baseUrl' => (string)(getenv('NVIDIA_BASE_URL') ?: 'https://integrate.api.nvidia.com/v1'),
