@@ -445,7 +445,7 @@ export default function Dashboard() {
                   {recoveryStatus.nextStep === 'photo' && 'Add a photo — profiles with photos get the most interest.'}
                   {recoveryStatus.nextStep === 'depth' && 'Add more about yourself — education, work and interests help families know you.'}
                   {recoveryStatus.nextStep === 'preferences' && 'Say what you are looking for — your preferences power better matches.'}
-                  {' '}Finish in 2 minutes and start being seen.
+                  {' '}Finish in 2 minutes and complete your profile.
                 </p>
                 <div className="mt-3 h-2 rounded-full overflow-hidden" style={{ background: 'var(--color-border)' }}>
                   <div className="h-full rounded-full" style={{ width: `${recoveryStatus.percent}%`, background: 'var(--color-primary)' }} />

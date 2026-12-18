@@ -11,7 +11,7 @@ import Layout from '../layouts/MainLayout';
 import { useAuth } from '../lib/auth/AuthContext';
 import { api } from '../lib/api/client';
 import { apiUrl, http } from '../lib/api/transport';
-import { saveMyProfile } from '../lib/storage';
+import { getMyProfile, saveMyProfile } from '../lib/storage';
 import { cmToFeetInches, cmToHeightParts, heightPartsToCm, heightStringToParts } from '../lib/height';
 import { addCitizenship, normalizeCitizenship, MAX_CITIZENSHIPS } from '../lib/citizenship';
 import { logSubmit, logValidation, logEvent } from '../lib/eventLog';
@@ -357,6 +357,18 @@ export default function Onboard() {
   const [serverProfile, setServerProfile] = useState(null);
   const [recovery, setRecovery] = useState(null);
   const [editMode, setEditMode] = useState(false);
+  // Live-view publish state (Round-4, 2026-12-18): the entry gate routes
+  // a member to the live view on ROW COMPLETENESS alone — verification
+  // and the publish action play no part in it — so two states land here
+  // with no next action: unverified (dead end: no resend anywhere) and
+  // verified-but-never-published (finished via write-through saves,
+  // never pressed Publish). There is no server-side published flag; the
+  // only record of the publish action is the member-scoped local copy's
+  // publishedAt stamp, read when the live view mounts.
+  const [livePublished, setLivePublished] = useState(false);
+  const [livePublishing, setLivePublishing] = useState(false);
+  const [livePublishError, setLivePublishError] = useState('');
+  const [justPublished, setJustPublished] = useState(false);
   const resendVerification = async () => {
     setVerifySending(true);
     setVerifyMsg('');
@@ -457,6 +469,10 @@ export default function Onboard() {
       if (isPublishedProfile(profile, rec)) {
         setServerProfile(profile);
         setData(profileToWizardData(profile));
+        // Did THIS member complete the publish action (on this device)?
+        // The local copy publish() stamps is the only record — see the
+        // state note at the livePublished declaration.
+        try { setLivePublished(!!getMyProfile()?.publishedAt); } catch { /* no local copy — treat as unpublished */ }
         // Draft hygiene: a published member's stale draft is deleted, not
         // restored — 'Draft restored' can never appear over a live profile.
         try { localStorage.removeItem(scopedDraftKey()); } catch { /* non-fatal */ }
@@ -917,6 +933,63 @@ export default function Onboard() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  // Publish from the live view (Round-4): the SAME publish path the
+  // wizard's final step runs — same guards (DOB, verified email), same
+  // final save, same local publishedAt stamp and draft cleanup — minus
+  // the navigation: the member is already looking at their live
+  // profile, so the result is reflected here instead of on /dashboard.
+  const publishFromLive = async () => {
+    if (user?.needsDob) {
+      logSubmit('onboarding_publish', false, 'blocked: date of birth not confirmed');
+      setLivePublishError('One quick thing first: confirm your date of birth. Your profile can’t save without it.');
+      navigate('/auth/dob', { state: { from: '/onboard' } });
+      return;
+    }
+    if (user?.emailVerified === false) {
+      // Backstop: the button only renders for verified members, but the
+      // gate is the gate — publishing unverified is refused here too.
+      logSubmit('onboarding_publish', false, 'blocked: email not verified');
+      setLivePublishError('Verify your email first — one tap, then publish. Use Resend in the verification box above if the link never arrived.');
+      return;
+    }
+    // Story minimums are the wizard's own validation; a shorter value
+    // can only have arrived via Settings, and the fix belongs in the
+    // editor — route there instead of failing the publish silently.
+    if (Object.keys(validateStep(7, data)).length > 0) {
+      enterEdit(7);
+      return;
+    }
+    setLivePublishing(true);
+    setLivePublishError('');
+    try {
+      const clean = buildProfilePayload(data);
+      await api.updateProfile(user?.uid || 'me', clean);
+      logSubmit('onboarding_publish', true);
+      saveMyProfile({
+        ...data,
+        age: parseInt(data.age, 10),
+        uid: user?.uid || 'self',
+        publishedAt: new Date().toISOString()
+      });
+      try { localStorage.removeItem('shiarishta_my_profile'); } catch { /* legacy bare key */ }
+      localStorage.removeItem(scopedDraftKey());
+      http.del('/api/users/me/draft').catch(() => { /* best-effort */ });
+      setLivePublished(true);
+      setJustPublished(true);
+      // Reflect the save: re-read the profile + completeness verdicts.
+      try {
+        const p = await api.getProfile('me');
+        if (p && !p.error) { setServerProfile(p); setData(profileToWizardData(p)); }
+      } catch { /* keep the last known profile */ }
+      refreshRecovery();
+    } catch (e) {
+      logSubmit('onboarding_publish', false, e?.message || 'publish failed');
+      setLivePublishError(e?.message || 'Could not save your profile. Please try again.');
+    } finally {
+      setLivePublishing(false);
+    }
+  };
+
   const stepProps = { data, update, errors, toggleIn };
 
   // ── Entry gate renders (2026-12-16) ───────────────────────────────────────
@@ -944,6 +1017,17 @@ export default function Onboard() {
         onEdit={enterEdit}
         onView={() => navigate(`/profiles/${serverProfile?.id || user?.uid}`)}
         onDashboard={() => navigate('/dashboard')}
+        emailVerified={recovery ? recovery.emailVerified : user?.emailVerified}
+        onResendVerification={resendVerification}
+        verifySending={verifySending}
+        verifyMsg={verifyMsg}
+        verifyUrl={verifyUrl}
+        onChangeEmail={() => navigate('/verify-pending')}
+        showPublish={!livePublished}
+        onPublish={publishFromLive}
+        livePublishing={livePublishing}
+        livePublishError={livePublishError}
+        justPublished={justPublished}
       />
     );
   }
@@ -1859,9 +1943,20 @@ function StepReview({ data, goTo }) {
 // missing), their profile sections exactly as stored, and per-section Edit
 // actions that enter the wizard at that section in edit mode. "View my
 // profile" opens the public detail page — the profile as members see it.
-function ProfileLiveHome({ data, profile, recovery, completeness, onEdit, onView, onDashboard }) {
+function ProfileLiveHome({ data, profile, recovery, completeness, onEdit, onView, onDashboard,
+  emailVerified, onResendVerification, verifySending, verifyMsg, verifyUrl, onChangeEmail,
+  showPublish, onPublish, livePublishing, livePublishError, justPublished }) {
   const visible = recovery ? recovery.visible === true : (profile && profile.visibility !== 'private');
-  const missing = recovery && Array.isArray(recovery.checklist) ? recovery.checklist.filter(i => !i.done) : [];
+  const missingAll = recovery && Array.isArray(recovery.checklist) ? recovery.checklist.filter(i => !i.done) : [];
+  const unverified = emailVerified === false;
+  // Round-4: for an unverified member the "Verify your email" checklist
+  // item is NOT an inert chip on this view — it becomes the actionable
+  // verify block below, carrying the resend control. (The entry gate
+  // routes here on row completeness alone, so before this fix an
+  // unverified member's return visit was a dead end: the one step that
+  // gates publishing and messaging could not be acted on anywhere on
+  // the page.)
+  const missing = unverified ? missingAll.filter(i => i.key !== 'email') : missingAll;
   return (
     <Layout>
       <main className="max-w-5xl mx-auto px-4 sm:px-6 py-8 sm:py-12">
@@ -1888,6 +1983,61 @@ function ProfileLiveHome({ data, profile, recovery, completeness, onEdit, onView
                   <span key={i.key} className="text-xs font-semibold px-2.5 py-1 rounded-full bg-primary/10 text-primary">{i.label}</span>
                 ))}
               </div>
+            </div>
+          )}
+          {unverified && (
+            <div className="mt-5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3.5">
+              <p className="text-sm font-bold text-ink">Verify your email</p>
+              <p className="text-sm text-muted mt-1">
+                Verify your email to publish your profile and message a match. Check your inbox for the verification link — it may be in spam.
+                {verifyMsg && <span className="block mt-1 text-xs opacity-80">{verifyMsg}</span>}
+                {verifyUrl && (
+                  <a href={verifyUrl} className="block mt-1 text-xs font-semibold underline break-all" style={{ color: 'var(--color-primary)' }}>
+                    {verifyUrl}
+                  </a>
+                )}
+              </p>
+              <div className="flex flex-wrap gap-2 mt-3">
+                <button
+                  onClick={onResendVerification}
+                  disabled={verifySending}
+                  className="px-4 py-2 rounded-lg text-sm font-semibold text-white disabled:opacity-60"
+                  style={{ background: 'var(--color-primary)' }}
+                >
+                  {verifySending ? 'Sending…' : 'Resend email'}
+                </button>
+                <button
+                  onClick={onChangeEmail}
+                  className="px-4 py-2 rounded-lg text-sm font-semibold"
+                  style={{ background: 'var(--color-elevated)', border: '1px solid var(--color-border)', color: 'var(--color-ink)' }}
+                >
+                  Change email
+                </button>
+              </div>
+            </div>
+          )}
+          {!unverified && justPublished && (
+            <div className="mt-5 p-3.5 rounded-xl bg-success/5 border border-success/15 flex items-start gap-2.5">
+              <Check className="w-4 h-4 text-success flex-shrink-0 mt-0.5" />
+              <p className="text-xs text-muted leading-relaxed">
+                <strong className="text-ink">Your profile is published.</strong> You can keep editing any section below — your profile stays live while you edit.
+              </p>
+            </div>
+          )}
+          {!unverified && !justPublished && showPublish && (
+            <div className="mt-5 rounded-xl border border-line/20 bg-elevated px-4 py-3.5">
+              <p className="text-sm text-ink">
+                <strong>One last step:</strong>{' '}
+                <span className="text-muted">your details are saved — publish to complete your profile.</span>
+              </p>
+              {livePublishError && (
+                <p className="mt-2 text-xs text-danger flex items-center gap-1" role="alert">
+                  <AlertCircle className="w-3.5 h-3.5" /> {livePublishError}
+                </p>
+              )}
+              <button onClick={onPublish} disabled={livePublishing} className="button primary px-6 py-3 font-semibold mt-3 disabled:opacity-60">
+                {livePublishing ? 'Publishing…' : 'Publish my profile'}
+              </button>
             </div>
           )}
           <div className="flex flex-wrap gap-3 mt-6">
