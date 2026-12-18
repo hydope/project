@@ -731,7 +731,6 @@ export default function Onboard() {
     return () => clearTimeout(t);
     // buildWriteThroughPayload/publishBlocked derive from data + the
     // gates payload; the deps below cover every input they read.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data, draftReady, entryMode, publishBlocked]);
 
   // Onboarding step instrumentation (2026-11-15, Batch B #5): each step
