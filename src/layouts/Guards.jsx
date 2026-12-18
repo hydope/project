@@ -20,6 +20,22 @@ function LoadingGate() {
   );
 }
 
+/**
+ * /guardians redirect (2026-12-17, fix-plan Phase 0.3): the old page
+ * rendered two invented people as the visitor's own guardians and its
+ * Add Guardian flow never reached the server. The page is deleted.
+ * The real guardian system is the wali links in Settings → Privacy &
+ * Safety, so members land there; guests land on login. No replacement
+ * page, and nothing fabricated is rendered in its place.
+ */
+export function GuardiansRedirect() {
+  const { isLoggedIn, loading } = useAuth();
+  if (loading) return <LoadingGate />;
+  return isLoggedIn
+    ? <Navigate to="/settings?tab=privacy" replace />
+    : <Navigate to="/auth/login" replace />;
+}
+
 /** Blocks logged-out visitors. Preserves the target so login can redirect back. */
 export function RequireAuth() {
   const { isLoggedIn, isAdmin, loading, user } = useAuth();

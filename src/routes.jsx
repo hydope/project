@@ -1,6 +1,6 @@
 import { createBrowserRouter, Navigate, useLocation, useNavigationType } from 'react-router-dom';
 import { lazy, Suspense, useLayoutEffect } from 'react';
-import { RequireAuth, RequireAdmin } from './layouts/Guards';
+import { RequireAuth, RequireAdmin, GuardiansRedirect } from './layouts/Guards';
 import Seo from './components/Seo';
 import { tagLandingSlugs } from './data/tagLandingPages.js';
 
@@ -37,7 +37,6 @@ const Agents = lazy(() => import('./pages/Agents'));
 // Delete pages/Onboard.jsx once this is verified in all flows.
 const Onboard = lazy(() => import('./pages/Onboard'));
 const Settings = lazy(() => import('./pages/Settings'));
-const Guardians = lazy(() => import('./pages/Guardians'));
 const Privacy = lazy(() => import('./pages/Privacy'));
 const Terms = lazy(() => import('./pages/Terms'));
 const SuccessStories = lazy(() => import('./pages/SuccessStories'));
@@ -244,7 +243,9 @@ const router = createBrowserRouter([
   { path: '/profile-guide', element: <LazyRoute component={ProfileGuide} /> },
   { path: '/safety', element: <LazyRoute component={Safety} /> },
   { path: '/support', element: <LazyRoute component={Support} /> },
-  { path: '/guardians', element: <LazyRoute component={Guardians} /> },
+  // /guardians: the fake page (invented guardians, dead add flow) was
+  // deleted 2026-12-17 (Phase 0.3). Redirect to the real wali system.
+  { path: '/guardians', element: <GuardiansRedirect /> },
   { path: '/auth/login', element: <LazyRoute component={Login} /> },
   { path: '/auth/register', element: <LazyRoute component={Register} /> },
   { path: '/login', element: <Navigate to="/auth/login" replace /> },
