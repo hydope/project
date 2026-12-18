@@ -200,6 +200,12 @@ function analyticsEvent(): void
     if (isset($detailIn['status']) && is_numeric($detailIn['status'])) {
         $detail['status'] = (int)$detailIn['status'];
     }
+    // Route watchdog (Round-3, item 2): the estimated milliseconds the
+    // previous page stayed rendered under a new URL. Numeric-only, like
+    // status — it is a duration the client measured, never member text.
+    if (isset($detailIn['staleMs']) && is_numeric($detailIn['staleMs'])) {
+        $detail['staleMs'] = (int)$detailIn['staleMs'];
+    }
 
     $ua = (string)($_SERVER['HTTP_USER_AGENT'] ?? '');
     $visitorHash = hash('sha256', cip() . '|' . $ua);

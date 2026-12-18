@@ -3,7 +3,7 @@ import { Suspense, useLayoutEffect } from 'react';
 import { lazyRetry } from './lib/lazyRetry';
 import { RequireAuth, RequireAdmin, GuardiansRedirect } from './layouts/Guards';
 import Seo from './components/Seo';
-import RouteWatchdog from './components/RouteWatchdog';
+import { watchNavigation } from './lib/routeWatchdog.js';
 import { tagLandingSlugs } from './data/tagLandingPages.js';
 
 // Route-based code splitting — each page loads only when visited,
@@ -145,12 +145,26 @@ class ChunkErrorBoundary extends Component {
 }
 
 function LazyRoute({ component: Component, dark = false }) {
+  const { pathname } = useLocation();
   return (
     <ChunkErrorBoundary>
       <Seo />
       <ScrollToTop />
-      <RouteWatchdog />
-      <Suspense fallback={<PageSkeleton dark={dark} />}>
+      {/* Keyed by pathname (Round-3, item 2): this Suspense boundary sits
+          at the SAME tree position for every route, so React reconciles
+          it as one persistent boundary whose content is already revealed.
+          Router navigations run as React transitions, and a transition
+          that suspends (a lazy route chunk still loading) keeps the
+          boundary's PREVIOUS content on screen instead of showing the
+          fallback — the old page stayed fully rendered and tappable
+          under the new URL for as long as the chunk took (~1.4s in the
+          local harness with a 1.5s chunk delay; ~2s in the live replay).
+          The PageSkeleton below never appeared. Keying the boundary by
+          pathname makes every navigation mount a FRESH boundary with
+          nothing revealed yet, so the transition commits immediately
+          with the neutral skeleton and the previous page can never be
+          presented as the new one. */}
+      <Suspense key={pathname} fallback={<PageSkeleton dark={dark} />}>
         <Component />
       </Suspense>
     </ChunkErrorBoundary>
@@ -327,6 +341,12 @@ const router = createBrowserRouter([
 ]);
 
 export default router;
+
+// Route-transition watchdog (Round-3, item 2): observes navigations
+// from OUTSIDE the React tree — a component inside the tree cannot see
+// a transition that is still retaining the previous page, because the
+// new tree has not mounted yet. See lib/routeWatchdog.js.
+watchNavigation(router);
 
 // Top progress bar for client-side navigations (2026-11-29, Syed's live
 // audit): on this host a lazy route chunk can take a moment, and the old
