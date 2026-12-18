@@ -46,6 +46,11 @@
 -- while the rest of the run was healthy. This comment-only bump
 -- reopens the pass with migrate.php fully live.
 
+-- Marker bump 2026-12-17 (Phase 2.1): bio unification —
+-- migrateUnifyBioField() fills profiles.bio from about_family where
+-- bio is empty (one bio field, one column). Comment-only digest change
+-- so the migration pass actually runs in production.
+
 SET NAMES utf8mb4;
 
 CREATE TABLE IF NOT EXISTS users (

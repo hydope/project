@@ -335,5 +335,6 @@ export const ONBOARDING_STEPS = [
   { id: 4, title: 'Education & career', subtitle: 'Work & study' },
   { id: 5, title: 'Marriage intentions', subtitle: 'Timeline & family' },
   { id: 6, title: 'Privacy & photos', subtitle: 'You control everything' },
-  { id: 7, title: 'Review & publish', subtitle: 'Final check' }
+  { id: 7, title: 'Your story', subtitle: 'About you, in your words' },
+  { id: 8, title: 'Review & publish', subtitle: 'Final check' }
 ];

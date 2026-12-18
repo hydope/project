@@ -277,7 +277,7 @@ function RecentlyActiveCard({ profile }) {
       </span>
       <span className="w-full">
         <span className="block text-sm font-medium truncate" style={{ color: 'var(--color-ink)' }}>{profile.displayName}</span>
-        <span className="block text-xs truncate" style={{ color: 'var(--color-ink-tertiary)' }}>
+        <span className="block text-xs truncate" style={{ color: 'var(--color-ink-secondary)' }}>
           {[profile.age ? String(profile.age) : null, profile.city].filter(Boolean).join(' · ')}
         </span>
       </span>
@@ -326,7 +326,7 @@ function RecentlyActiveRail() {
     <section aria-label="Recently active members" className="mb-6">
       <div className="flex items-baseline gap-2 mb-3">
         <h2 className="text-base font-semibold" style={{ color: 'var(--color-ink)' }}>Recently active</h2>
-        <span className="text-xs" style={{ color: 'var(--color-ink-tertiary)' }}>Members, most recently active first</span>
+        <span className="text-xs" style={{ color: 'var(--color-ink-secondary)' }}>Members, most recently active first</span>
       </div>
       <div className="flex gap-4 overflow-x-auto pb-2">
         {rows.map(p => <RecentlyActiveCard key={p.id} profile={p} />)}

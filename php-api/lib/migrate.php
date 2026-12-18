@@ -78,6 +78,7 @@ function migrateSchema(): void
     migrateAddReportAppealColumns();
     migrateAddMessageSenderIndex();
     migrateRepairSeededPhotoPaths();
+    migrateUnifyBioField();
     migrateAddProfileDepthColumns();
     migrateAddOpenToIntrosColumn();
     migrateAddMutesTable();
@@ -1845,6 +1846,52 @@ function migrateRepairSeededPhotoPaths(): void
         }
     } catch (Throwable $e) {
         error_log('[api] migration (seeded photo repair) issue: ' . substr($e->getMessage(), 0, 120));
+    }
+}
+
+/**
+ * Bio unification (Phase 2.1, 2026-12-17): ONE bio field, ONE column.
+ *
+ * Determination: the wizard's "About you" and Settings' "Bio" both write
+ * profiles.bio through the same endpoint (PUT /api/profiles/me) — there
+ * is no second member bio column. The one real split in stored data:
+ * members whose only story text sits in profiles.about_family (written
+ * by the Biodata Maker / introduction-draft claim flows, which collect
+ * family text but not always a bio) while profiles.bio is empty. The
+ * completeness rule and ProfileCard already treat about_family as the
+ * bio fallback, so those members' stories were effectively their bio —
+ * just stored in the wrong column.
+ *
+ * Merge rule: bio empty + about_family non-empty → bio takes the
+ * about_family text (the longer — only — non-empty value wins).
+ * about_family itself is KEPT (it is also a genuine family field; no
+ * member text is ever deleted or overwritten by this migration). When
+ * BOTH are non-empty they hold distinct facts and nothing is touched.
+ * Guarded + idempotent: after a fill, bio is non-empty, so later passes
+ * find nothing to do. Every fill is counted and logged.
+ */
+function migrateUnifyBioField(): void
+{
+    try {
+        $rows = db()->query(
+            "SELECT user_id FROM profiles
+             WHERE (bio IS NULL OR TRIM(bio) = '')
+               AND about_family IS NOT NULL AND TRIM(about_family) <> ''"
+        )->fetchAll();
+        $filled = 0;
+        foreach ($rows as $row) {
+            $stmt = db()->prepare(
+                "UPDATE profiles SET bio = about_family
+                 WHERE user_id = ? AND (bio IS NULL OR TRIM(bio) = '')"
+            );
+            $stmt->execute([(string)$row['user_id']]);
+            $filled += $stmt->rowCount();
+        }
+        if ($filled > 0) {
+            error_log("[api] migration: bio unification filled profiles.bio from about_family for {$filled} profile(s)");
+        }
+    } catch (Throwable $e) {
+        error_log('[api] migration (bio unification) issue: ' . substr($e->getMessage(), 0, 120));
     }
 }
 

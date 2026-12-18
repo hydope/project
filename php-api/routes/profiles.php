@@ -1071,6 +1071,20 @@ function recentlyActive(): void
             static fn(array $row): bool => !isTestShellRow($row)
         ));
     }
+    // Phase 2.4: Recently Active is a recommendation surface, so for a
+    // signed-in viewer it obeys the SAME opposite-gender rule as First
+    // Connections / New This Week (lib/recommendation_gender.php, fail
+    // closed) — previously it showed every gender to everyone. Guests
+    // (no viewer profile) keep the unfiltered public rail. Applied
+    // before visibleProfile() so ineligible rows never render.
+    if ($viewer !== null) {
+        $raViewerStmt = db()->prepare('SELECT gender, seeking_gender FROM profiles WHERE user_id = ? LIMIT 1');
+        $raViewerStmt->execute([(string)$viewer['uid']]);
+        $raViewerRow = $raViewerStmt->fetch() ?: null;
+        if ($raViewerRow !== null) {
+            $rows = recommendationEligibleRows($rows, $raViewerRow);
+        }
+    }
     $out = [];
     foreach ($rows as $row) {
         $v = visibleProfile($row, $viewer);
@@ -2426,7 +2440,9 @@ function profileUpdate(): void
         'bio' => $eff['bio'] ?? $storedRow['bio'] ?? null,
         'expectations' => $eff['expectations'] ?? $storedRow['expectations'] ?? null,
     ]);
-    if (!$wasComplete && $willBeComplete && !viewerIsEmailVerified($user)) {
+    // Phase 2.2: the publish gate is memberGates()['canPublish'] — the
+    // same function that generates the wizard's disabled-button reason.
+    if (!$wasComplete && $willBeComplete && !memberGatesForViewer($user)['canPublish']) {
         je('Verify your email to publish your profile. You can keep saving a draft until then.', 403);
     }
 
@@ -2551,8 +2567,12 @@ function profileInterest(string $id): void
     // (block_unverified, below), and the per-user spam limits still apply.
     // Admins can restore the old gate from Admin → Settings
     // (interest_require_verified) without a deploy.
-    if (siteSettingBool('interest_require_verified', false) && !viewerIsEmailVerified($user)) {
-        je('Verify your email to express interest.', 403);
+    // Phase 2.2: enforcement reads the SAME gate function the banner /
+    // verify-pending copy is generated from (lib/member_gates.php), so
+    // the words and the behaviour can never drift apart again.
+    $interestGates = memberGatesForViewer($user);
+    if (!$interestGates['canSendInterest']) {
+        je($interestGates['interestBlockReason'], 403);
     }
 
     // Spam limits (2026-11-10, external-audit fixes): per-user, not per-IP

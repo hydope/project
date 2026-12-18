@@ -309,6 +309,11 @@ function userCompleteness(): void
         'checklist' => $checklist,
         'visible' => $visible,
         'visibleReason' => $visibleReason,
+        // Phase 2.2 (D3): capability gates + copy generated from the
+        // same function the API enforces (lib/member_gates.php). The
+        // wizard banner, dashboard banner, verify-pending page and the
+        // Publish button all render THESE strings — no per-page copy.
+        'gates' => memberGates((bool)(int)$u['email_verified'], siteSettingBool('interest_require_verified', false)),
         'trust' => [
             'email' => (bool)(int)$u['email_verified'],
             'photo' => !empty($p['photo_url']),

@@ -67,3 +67,8 @@ jobs:
       - run: npm run build
       - run: node scripts/check-bundle-budget.mjs
       - run: node scripts/test-unit.cjs
+      # Phase 2 structural guards (2026-12-17): fails on any http.* path
+      # in src/ missing the /api prefix (the bug class that killed the
+      # wizard server draft), and on the wizard↔Settings city/bio,
+      # publish-gating and gate-copy contracts regressing.
+      - run: node scripts/test-phase2-contracts.cjs

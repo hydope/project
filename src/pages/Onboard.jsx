@@ -4,7 +4,7 @@ import { motion, AnimatePresence } from '../lib/motion';
 import {
   ChevronRight, ChevronLeft, Check, User, Moon, Landmark, GraduationCap,
   Heart, Shield, ClipboardCheck, Globe, Lock, UserRound,
-  Sparkles, AlertCircle, Save, HeartHandshake, Camera, Loader2
+  Sparkles, AlertCircle, Save, HeartHandshake, Camera, Loader2, PenLine
 } from 'lucide-react';
 import { useAuthedImage } from '../lib/api/useAuthedImage';
 import Layout from '../layouts/MainLayout';
@@ -216,9 +216,13 @@ function validateStep(step, d) {
     }
   }
   if (step === 7) {
+    // Your story (Phase 2.2): bio + looking-for live on their OWN step,
+    // before Final check — the final check is review-only and can never
+    // introduce a new required field.
     if (d.bio.trim().length < 30) e.bio = 'Your bio should be at least 30 characters — introduce yourself sincerely.';
     if (d.lookingFor.trim().length < 20) e.lookingFor = 'Describe what you are looking for (at least 20 characters).';
   }
+  // Step 8 (Final check) validates nothing new — review-only by design.
   return e;
 }
 
@@ -311,7 +315,7 @@ function ChipGroup({ values, onToggle, options }) {
 }
 
 // ── Main wizard ─────────────────────────────────────────────────────────────
-const STEP_ICONS = [User, Moon, Landmark, GraduationCap, Heart, Shield, ClipboardCheck];
+const STEP_ICONS = [User, Moon, Landmark, GraduationCap, Heart, Shield, PenLine, ClipboardCheck];
 
 export default function Onboard() {
   const navigate = useNavigate();
@@ -321,6 +325,11 @@ export default function Onboard() {
   const [errors, setErrors] = useState({});
   const [draftReady, setDraftReady] = useState(false);
   const [draftRestored, setDraftRestored] = useState(false);
+  // Phase 2.1: the draft payload carries the FURTHEST step reached; a
+  // refresh resumes there (not merely the last-rendered step), and the
+  // restored banner names that step.
+  const [restoredStep, setRestoredStep] = useState(null);
+  const furthestStepRef = useRef(1);
   const [publishing, setPublishing] = useState(false);
   const [publishError, setPublishError] = useState('');
   // Verify banner (2026-11-01 stuck-signup fix): the wizard previously had
@@ -373,27 +382,28 @@ export default function Onboard() {
   useEffect(() => {
     let cancelled = false;
     const restoreDraft = () => {
+      const applyRestored = (draft) => {
+        const restored = normalizeRestoredData(draft.data);
+        setData(prev => ({ ...prev, ...restored, languages: restored?.languages || [], citizenships: restored?.citizenships || [] }));
+        // Resume at the furthest step reached, recorded in the payload.
+        const resume = Math.min(Math.max(draft.furthestStep || draft.step || 1, 1), totalSteps);
+        setStep(resume);
+        furthestStepRef.current = resume;
+        setRestoredStep(resume);
+        setDraftRestored(true);
+      };
       const restoreLocal = () => {
         try {
           const raw = localStorage.getItem(scopedDraftKey());
-          if (raw) {
-            const parsed = JSON.parse(raw);
-            const restored = normalizeRestoredData(parsed.data);
-            setData(prev => ({ ...prev, ...restored, languages: restored?.languages || [], citizenships: restored?.citizenships || [] }));
-            setStep(Math.min(Math.max(parsed.step || 1, 1), totalSteps));
-            setDraftRestored(true);
-          }
+          if (raw) applyRestored(JSON.parse(raw));
         } catch { /* corrupted draft — start fresh */ }
         if (!cancelled) { setDraftReady(true); setEntryMode('wizard'); }
       };
-      http.get('/users/me/draft').then(res => {
+      http.get('/api/users/me/draft').then(res => {
         if (cancelled) return;
         const d = res?.draft;
         if (d && d.data) {
-          const restored = normalizeRestoredData(d.data);
-          setData(prev => ({ ...prev, ...restored, languages: restored?.languages || [], citizenships: restored?.citizenships || [] }));
-          setStep(Math.min(Math.max(d.step || 1, 1), totalSteps));
-          setDraftRestored(true);
+          applyRestored(d);
           setDraftReady(true);
           setEntryMode('wizard');
         } else {
@@ -420,7 +430,7 @@ export default function Onboard() {
         // Draft hygiene: a published member's stale draft is deleted, not
         // restored — 'Draft restored' can never appear over a live profile.
         try { localStorage.removeItem(scopedDraftKey()); } catch { /* non-fatal */ }
-        http.del('/users/me/draft').catch(() => { /* best-effort */ });
+        http.del('/api/users/me/draft').catch(() => { /* best-effort */ });
         setEntryMode('live');
         return;
       }
@@ -491,9 +501,12 @@ export default function Onboard() {
   // and debounced; a failure never blocks the wizard.
   useEffect(() => {
     if (!draftReady) return;
-    try { localStorage.setItem(scopedDraftKey(), JSON.stringify({ data, step })); } catch { /* storage full — non-fatal */ }
+    // The payload records BOTH the current step and the furthest step
+    // reached, so a refresh resumes at the furthest point of progress.
+    const payload = { data, step, furthestStep: Math.max(furthestStepRef.current, step) };
+    try { localStorage.setItem(scopedDraftKey(), JSON.stringify(payload)); } catch { /* storage full — non-fatal */ }
     const t = setTimeout(() => {
-      http.put('/users/me/draft', { draft: { data, step } }).catch(() => { /* offline — local draft survives */ });
+      http.put('/api/users/me/draft', { draft: payload }).catch(() => { /* offline — local draft survives */ });
     }, 1500);
     return () => clearTimeout(t);
   }, [data, step, draftReady]);
@@ -525,6 +538,16 @@ export default function Onboard() {
   }, []);
 
   const completeness = typeof recovery?.percent === 'number' ? recovery.percent : null;
+
+  // Phase 2.2 publish gating: the gates payload comes from the SAME
+  // server function the API enforces (lib/member_gates.php, delivered
+  // on the completeness response). When publish cannot succeed, the
+  // Publish button is never rendered as an active green button — it is
+  // disabled with the reason ON the button, Resend beside it. Before
+  // the gates payload lands, the auth flag is the fallback signal.
+  const gates = recovery?.gates || null;
+  const publishBlocked = !editMode && (gates ? !gates.canPublish : user?.emailVerified === false);
+  const publishBlockReason = gates?.publishBlockReason || 'Verify your email to publish';
 
   // Build the server profile payload from wizard data, dropping empty fields.
   // The server 400s on an empty update, and omitting a field leaves its
@@ -618,11 +641,22 @@ export default function Onboard() {
     // Wizard arrivals only — a published member on the live landing never
     // "reaches step 1" (2026-12-16 entry gate).
     if (entryMode !== 'wizard') return;
+    if (step > furthestStepRef.current) furthestStepRef.current = step;
     logEvent('onboarding', `step_${step}`, { form: 'onboarding', message: `reached step ${step} of ${totalSteps}` });
     // Intentionally [step, entryMode] — this logs step arrivals, not data edits.
   }, [step, entryMode]);
 
   const publish = async () => {
+    // Backstop (Phase 2.2): the Story step owns bio/lookingFor
+    // validation; if a restored draft reaches Final check short, Publish
+    // routes back to that step instead of failing silently.
+    const storyErrors = validateStep(7, data);
+    if (Object.keys(storyErrors).length > 0) {
+      setErrors(storyErrors);
+      setStep(7);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
     setPublishing(true);
     setPublishError('');
     try {
@@ -672,7 +706,7 @@ export default function Onboard() {
       localStorage.removeItem(scopedDraftKey());
       // The server draft goes too (2026-12-16): a published member must
       // never meet their own stale draft again on the next /profile visit.
-      http.del('/users/me/draft').catch(() => { /* best-effort */ });
+      http.del('/api/users/me/draft').catch(() => { /* best-effort */ });
       navigate('/dashboard');
     } catch (e) {
       logSubmit('onboarding_publish', false, e?.message || 'publish failed');
@@ -700,8 +734,9 @@ export default function Onboard() {
   // (Syed's order 2026-10-24). The draft autosaves, so the member can finish
   // later from the dashboard banner. Their account is fully usable now.
   const skipOnboarding = () => {
-    try { localStorage.setItem(scopedDraftKey(), JSON.stringify({ data, step })); } catch { /* ignore */ }
-    http.put('/users/me/draft', { draft: { data, step } }).catch(() => { /* ignore */ });
+    const payload = { data, step, furthestStep: Math.max(furthestStepRef.current, step) };
+    try { localStorage.setItem(scopedDraftKey(), JSON.stringify(payload)); } catch { /* ignore */ }
+    http.put('/api/users/me/draft', { draft: payload }).catch(() => { /* ignore */ });
     // Save whatever they filled as a real profile too — skipping must not
     // leave them invisible (2026-11-01 stuck-signup fix).
     saveProgress();
@@ -831,7 +866,9 @@ export default function Onboard() {
         {user && user.emailVerified === false && (
           <div className="mb-6 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 flex flex-col sm:flex-row sm:items-center gap-3">
             <p className="text-sm flex-1" style={{ color: 'var(--color-ink)' }}>
-              <strong>Verify your email</strong> to unlock messaging and publishing. Check your inbox for the verification link — it may be in spam.
+              {/* Copy generated server-side from the gate function
+                  (gates.copy.banner) — never hand-written per page. */}
+              {gates?.copy?.banner || 'Verify your email to unlock messaging and publishing. Check your inbox for the verification link — it may be in spam.'}
               {verifyMsg && <span className="block mt-1 text-xs opacity-80">{verifyMsg}</span>}
               {verifyUrl && (
                 <a href={verifyUrl} className="block mt-1 text-xs font-semibold underline break-all" style={{ color: 'var(--color-primary)' }}>
@@ -876,7 +913,7 @@ export default function Onboard() {
               )}
               {draftRestored && !editMode && (
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary bg-primary/10 px-3 py-1.5 rounded-full">
-                  <Save className="w-3 h-3" /> Draft restored
+                  <Save className="w-3 h-3" /> Draft restored{restoredStep ? ` — back at Step ${restoredStep}: ${ONBOARDING_STEPS[restoredStep - 1]?.title || ''}` : ''}
                 </span>
               )}
               <CompletenessRing value={completeness} />
@@ -927,7 +964,8 @@ export default function Onboard() {
                   {step === 4 && <StepCareer {...stepProps} />}
                   {step === 5 && <StepIntentions {...stepProps} />}
                   {step === 6 && <StepPrivacy {...stepProps} />}
-                  {step === 7 && <StepReview data={data} goTo={goTo} update={update} errors={errors} />}
+                  {step === 7 && <StepStory {...stepProps} />}
+                  {step === 8 && <StepReview data={data} goTo={goTo} />}
                 </motion.div>
               </AnimatePresence>
             </div>
@@ -940,13 +978,13 @@ export default function Onboard() {
               </button>
               <div className="flex items-center gap-3">
                 <span className="hidden sm:inline text-xs text-muted">Progress autosaves automatically</span>
-                {/* No Skip on the final step (Syed's order 2026-11-09: "Looking for"
-                    is mandatory). The Story step is where lookingFor is collected,
-                    and skipping from here would save a live profile without it —
-                    bypassing the step-7 validation that Publish enforces. Skip stays
-                    on steps 1–6, so signup is never blocked by onboarding, and the
+                {/* No Skip on the Story step or the final step (Syed's order
+                    2026-11-09: "Looking for" is mandatory). The Story step is
+                    where lookingFor is collected, and skipping from there
+                    would reach Publish without it. Skip stays on steps 1–6,
+                    so signup is never blocked by onboarding, and the
                     dashboard "Create my profile" action resumes the draft. */}
-                {step < totalSteps && !editMode && (
+                {step < totalSteps - 1 && !editMode && (
                   <button onClick={skipOnboarding} className="text-sm font-semibold text-muted hover:text-ink px-2 py-2 underline underline-offset-2">
                     Skip for now
                   </button>
@@ -954,15 +992,30 @@ export default function Onboard() {
                 {publishError && (
                   <span className="text-xs font-medium" style={{ color: 'var(--color-danger)' }}>{publishError}</span>
                 )}
-                <button onClick={goNext} disabled={publishing} className="button primary px-7 py-3 font-semibold flex items-center gap-2 disabled:opacity-70">
-                  {publishing ? (
-                    <><span className="w-4 h-4 border-2 border-white/40 border-t-white rounded-full animate-spin" /> Publishing…</>
-                  ) : step === totalSteps ? (
-                    <><Check className="w-4 h-4" /> {editMode ? 'Save changes' : 'Publish profile'}</>
-                  ) : (
-                    <>Continue <ChevronRight className="w-4 h-4" /></>
-                  )}
-                </button>
+                {step === totalSteps && publishBlocked ? (
+                  /* Phase 2.2: Publish is NEVER an active green button when
+                     it cannot succeed. Disabled, with the reason ON the
+                     button, and the Resend control beside it. */
+                  <>
+                    <button disabled aria-disabled="true" className="px-7 py-3 font-semibold flex items-center gap-2 rounded-xl opacity-60 cursor-not-allowed"
+                      style={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)', color: 'var(--color-ink)' }}>
+                      <Lock className="w-4 h-4" /> {publishBlockReason}
+                    </button>
+                    <button onClick={resendVerification} disabled={verifySending} className="button primary px-5 py-3 font-semibold disabled:opacity-60">
+                      {verifySending ? 'Sending…' : 'Resend email'}
+                    </button>
+                  </>
+                ) : (
+                  <button onClick={goNext} disabled={publishing} className="button primary px-7 py-3 font-semibold flex items-center gap-2 disabled:opacity-70">
+                    {publishing ? (
+                      <><span className="w-4 h-4 border-2 border-white/40 border-t-white rounded-full animate-spin" /> Publishing…</>
+                    ) : step === totalSteps ? (
+                      <><Check className="w-4 h-4" /> {editMode ? 'Save changes' : 'Publish profile'}</>
+                    ) : (
+                      <>Continue <ChevronRight className="w-4 h-4" /></>
+                    )}
+                  </button>
+                )}
               </div>
             </div>
           </div>
@@ -1281,6 +1334,15 @@ function StepPhotoUpload() {
     const file = e.target.files?.[0];
     if (!file) return;
     setError('');
+    // Client-side type validation with the server's own wording
+    // (Phase 2.3): the server sniffs the real bytes and answers
+    // "Photo must be a JPEG, PNG or WebP image." — say it here first
+    // instead of after a wasted upload. Server failure reasons are
+    // surfaced verbatim below (err.message), never paraphrased.
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+      setError('Photo must be a JPEG, PNG or WebP image.');
+      return;
+    }
     // Fast feedback, same cap as the server (5 MB): without this an
     // oversize file is sent, the POST exceeds post_max_size, and the
     // server can only say the body never arrived.
@@ -1319,7 +1381,7 @@ function StepPhotoUpload() {
 
   return (
     <Field label="Your photo" hint="A photo helps families recognise you — optional, and you control who sees it. Add one now or later from Settings; it follows the visibility rules you pick below.">
-      <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={onFile} aria-label="Upload a profile photo" />
+      <input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={onFile} aria-label="Upload a profile photo" />
       {photo ? (
         <div className="flex items-center gap-4">
           <img src={apiUrl(photo)} alt="Your profile photo" className="w-20 h-20 rounded-xl object-cover"
@@ -1569,7 +1631,41 @@ function fmt(field, value) {
   return FIELD_LABELS[value] || value;
 }
 
-function StepReview({ data, goTo, update, errors }) {
+// ── Step 7: Your story (Phase 2.2) ────────────────────────────────────
+// "About you" and "What you're looking for" are their OWN step, before
+// Final check, with the character minimums stated here — Final check
+// never introduces a required field a member hasn't already seen.
+function StepStory({ data, update, errors }) {
+  return (
+    <div className="space-y-6">
+      <div>
+        <h2 className="text-xl font-bold text-ink">Your story</h2>
+        <p className="text-sm text-muted mt-1">Two short pieces of writing — this is what families actually read. Minimums: 30 characters about you, 20 about what you are looking for.</p>
+      </div>
+      <Field label="About you" required error={errors.bio} hint={`${data.bio.trim().length}/30 characters minimum`}>
+        <textarea rows={4} value={data.bio} onChange={e => update('bio', e.target.value)}
+          placeholder="Tell others about yourself, your values, and what a peaceful home looks like to you…"
+          className={`${inputCls} resize-none ${errors.bio ? 'border-danger' : 'border-line/30'}`} maxLength={1200} aria-label="About you" />
+      </Field>
+      <Field label="What you're looking for" required error={errors.lookingFor} hint={`${data.lookingFor.trim().length}/20 characters minimum`}>
+        <textarea rows={3} value={data.lookingFor} onChange={e => update('lookingFor', e.target.value)}
+          placeholder="Describe the partner and marriage you're hoping for…"
+          className={`${inputCls} resize-none ${errors.lookingFor ? 'border-danger' : 'border-line/30'}`} maxLength={800} aria-label="What you are looking for" />
+      </Field>
+    </div>
+  );
+}
+
+// ── Step 8: Final check — REVIEW ONLY (Phase 2.2) ─────────────────────
+// No editors live here: every field was collected on its own step, and
+// this screen can never introduce a new required field. Editing happens
+// via the per-section Edit jumps.
+const REVIEW_SECTIONS_WITH_STORY = [
+  ...REVIEW_SECTIONS,
+  { step: 7, title: 'Your story', fields: [['bio', 'About you'], ['lookingFor', "What you're looking for"]] }
+];
+
+function StepReview({ data, goTo }) {
   return (
     <div className="space-y-6">
       <div>
@@ -1577,7 +1673,7 @@ function StepReview({ data, goTo, update, errors }) {
         <p className="text-sm text-muted mt-1">Review everything, then publish. Tap "Edit" on any section to jump back.</p>
       </div>
 
-      {REVIEW_SECTIONS.map(section => (
+      {REVIEW_SECTIONS_WITH_STORY.map(section => (
         <div key={section.step} className="rounded-xl border border-line/20 overflow-hidden">
           <div className="flex items-center justify-between px-4 py-2.5 bg-primary/5 border-b border-line/15">
             <h3 className="text-sm font-bold text-ink">{section.title}</h3>
@@ -1593,17 +1689,6 @@ function StepReview({ data, goTo, update, errors }) {
           </dl>
         </div>
       ))}
-
-      <Field label="About you" required error={errors.bio} hint={`${data.bio.trim().length}/30 characters minimum`}>
-        <textarea rows={4} value={data.bio} onChange={e => update('bio', e.target.value)}
-          placeholder="Tell others about yourself, your values, and what a peaceful home looks like to you…"
-          className={`${inputCls} resize-none ${errors.bio ? 'border-danger' : 'border-line/30'}`} maxLength={1200} aria-label="About you" />
-      </Field>
-      <Field label="What you're looking for" required error={errors.lookingFor} hint={`${data.lookingFor.trim().length}/20 characters minimum`}>
-        <textarea rows={3} value={data.lookingFor} onChange={e => update('lookingFor', e.target.value)}
-          placeholder="Describe the partner and marriage you're hoping for…"
-          className={`${inputCls} resize-none ${errors.lookingFor ? 'border-danger' : 'border-line/30'}`} maxLength={800} aria-label="What you are looking for" />
-      </Field>
 
       <div className="p-3.5 rounded-xl bg-success/5 border border-success/15 flex items-start gap-2.5">
         <Check className="w-4 h-4 text-success flex-shrink-0 mt-0.5" />

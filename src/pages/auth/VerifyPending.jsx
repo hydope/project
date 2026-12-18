@@ -19,6 +19,19 @@ export default function VerifyPending() {
   // The interest gate is an admin-panel setting (2026-11-30): copy below
   // follows it, so this screen never promises what the server won't do.
   const display = useDisplaySettings();
+  // Phase 2.2 (D3): the gate copy below is GENERATED server-side from
+  // the same memberGates() function the API enforces and arrives on
+  // the completeness payload — this page renders those strings, so its
+  // promises can never drift from the server's behaviour. The display
+  // flag remains only as a pre-load fallback.
+  const [gates, setGates] = useState(null);
+  useEffect(() => {
+    let cancelled = false;
+    http.get('/api/users/me/completeness')
+      .then(r => { if (!cancelled && r?.gates) setGates(r.gates); })
+      .catch(() => { /* fallback copy below */ });
+    return () => { cancelled = true; };
+  }, []);
   const [sending, setSending] = useState(false);
   const [msg, setMsg] = useState('');
   const [verifyUrl, setVerifyUrl] = useState('');
@@ -113,12 +126,12 @@ export default function VerifyPending() {
         <div className="mt-6 text-left rounded-xl p-4 space-y-2 text-sm leading-relaxed" style={{ background: 'var(--color-elevated)', border: '1px solid var(--color-border)', color: 'var(--color-ink-secondary)' }}>
           <p>
             <strong style={{ color: 'var(--color-ink)' }}>Right now you can:</strong>{' '}
-            finish your profile, browse members, be found by other families
-            {display.interestRequireVerified ? '.' : ', and send interests.'}
+            {gates?.copy?.canNow || ('finish your profile, browse members and be found by other families'
+              + (display.interestRequireVerified ? '' : ', and send interests'))}.
           </p>
           <p>
             <strong style={{ color: 'var(--color-ink)' }}>After you verify:</strong>{' '}
-            {display.interestRequireVerified ? 'send interests and message your matches.' : 'message your matches.'}
+            {gates?.copy?.afterVerify || (display.interestRequireVerified ? 'Verification unlocks sending interests, messaging a match, and publishing your profile.' : 'Verification unlocks messaging a match and publishing your profile.')}
           </p>
         </div>
 

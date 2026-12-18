@@ -822,7 +822,7 @@ export default function Settings() {
                     <p className="text-sm mt-2" style={{ color: 'var(--color-ink-secondary)' }}>{usernameNote}</p>
                   )}
                 </div>
-                <div><label htmlFor="settings-bio" className="text-sm font-medium text-muted mb-1.5 block">Bio</label>
+                <div><label htmlFor="settings-bio" className="text-sm font-medium text-muted mb-1.5 block">About you (bio)</label>
                   <textarea id="settings-bio" rows={4} value={profile.bio} onChange={e => setProfile(pp => ({ ...pp, bio: e.target.value }))} placeholder="Tell others about yourself..." className="input w-full resize-none" aria-label="Bio" />
                 </div>
                 {/* Location and phone (2026-11-09, P0 batch): these fields

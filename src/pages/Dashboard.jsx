@@ -128,13 +128,21 @@ function ConnectionRow({ p, showReason }) {
 // server only ever sends real, finished, visible members, and an empty
 // card would be filler.
 function ConnectionsCard({ title, subtitle, profiles, showReason }) {
-  if (!profiles.length) return null;
+  // Phase 2.4: dedupe by user id — a member never appears twice in a list.
+  const seen = new Set();
+  const rows = (profiles || []).filter(p => {
+    const id = String(p?.id ?? '');
+    if (!id || seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  });
+  if (!rows.length) return null;
   return (
     <div className="card p-4 sm:p-5 mb-8">
       <h2 className="text-base font-semibold" style={{ color: 'var(--color-ink)' }}>{title}</h2>
       <p className="text-xs mt-0.5" style={{ color: 'var(--color-ink-secondary)' }}>{subtitle}</p>
       <div>
-        {profiles.map(p => <ConnectionRow key={p.id} p={p} showReason={showReason} />)}
+        {rows.map(p => <ConnectionRow key={p.id} p={p} showReason={showReason} />)}
       </div>
     </div>
   );
@@ -165,6 +173,20 @@ export default function Dashboard() {
   // waiting_interests_banner_enabled, default on.
   const display = useDisplaySettings();
   const [waitingCount, setWaitingCount] = useState(0);
+  // Phase 2.4 greeting: "Welcome" on the member's first dashboard
+  // session on this device, "Welcome back" only on a return. The flag
+  // is per-account so a shared device doesn't inherit a greeting.
+  const [firstSession, setFirstSession] = useState(false);
+  useEffect(() => {
+    if (!user?.uid) return;
+    try {
+      const key = `shiarishta_dash_seen::${user.uid}`;
+      if (!localStorage.getItem(key)) {
+        localStorage.setItem(key, new Date().toISOString());
+        setFirstSession(true);
+      }
+    } catch { /* storage unavailable — default to the return greeting */ }
+  }, [user?.uid]);
 
   useEffect(() => {
     // NOTE: the /api prefix is required. Production builds set VITE_API_URL
@@ -189,15 +211,24 @@ export default function Dashboard() {
       api.getConversations().catch(() => []),
       api.getProfile('me').catch(() => null),
     ]).then(([p, c, me]) => {
-      setProfiles(p);
+      // Phase 2.4: dedupe by user id — the same member must never
+      // appear twice in a list the counts are computed from.
+      const seen = new Set();
+      const deduped = (Array.isArray(p) ? p : []).filter(row => {
+        const id = String(row?.id ?? row?.user_id ?? '');
+        if (!id || seen.has(id)) return false;
+        seen.add(id);
+        return true;
+      });
+      setProfiles(deduped);
       setConversations(c);
       setServerProfile(me);
       setLoading(false);
     }).catch(() => setLoading(false));
   }, []);
 
-  const rankedMatches = useMemo(() => {
-    if (!profiles.length) return [];
+  const ranked = useMemo(() => {
+    if (!profiles.length) return { list: [], survivors: 0, ageRangeStated: false };
     // Never show the member their own profile as a match.
     const me = String(user?.uid || '');
     const myProfile = serverProfile || (typeof getMyProfile === 'function' ? getMyProfile() : null);
@@ -216,7 +247,25 @@ export default function Dashboard() {
     let targetGender = '';
     if (ownGender && seekingGender) targetGender = seekingGender === oppositeGender ? seekingGender : '';
     else targetGender = seekingGender || oppositeGender;
-    return profiles
+    // Phase 2.4: HARD-filter by the member's stated preferred age range
+    // BEFORE scoring — an out-of-range profile can never be scored into
+    // the rail, no matter how compatible. A candidate with no recorded
+    // age cannot be confirmed in-range and is excluded while a range is
+    // stated (same fail-closed discipline as the gender rule).
+    const prefMin = parseInt(myProfile?.prefAgeMin ?? myProfile?.pref_age_min, 10);
+    const prefMax = parseInt(myProfile?.prefAgeMax ?? myProfile?.pref_age_max, 10);
+    const hasMin = Number.isFinite(prefMin);
+    const hasMax = Number.isFinite(prefMax);
+    const ageRangeStated = hasMin || hasMax;
+    const inAgeRange = (p) => {
+      if (!ageRangeStated) return true;
+      const age = parseInt(p.age, 10);
+      if (!Number.isFinite(age)) return false;
+      if (hasMin && age < prefMin) return false;
+      if (hasMax && age > prefMax) return false;
+      return true;
+    };
+    const eligible = profiles
       .filter(p => String(p.id ?? p.user_id ?? p.uid ?? '') !== me)
       // Matching batch (2026-12-09): already-contacted members are not
       // a fresh "top match" — the browse payload carries the viewer's
@@ -224,6 +273,8 @@ export default function Dashboard() {
       // out and the slot goes to someone new.
       .filter(p => !p.interestSent)
       .filter(p => targetGender !== '' && normGender(p.gender) === targetGender)
+      .filter(inAgeRange);
+    const list = eligible
       .map(p => {
         // Honest score only when the viewer has onboarded; otherwise null.
         let score = null;
@@ -241,8 +292,13 @@ export default function Dashboard() {
       // state instead of mislabeling a poor fit.
       .filter(p => p.score >= 30)
       .slice(0, 4);
+    // survivors = how many profiles passed EVERY hard filter (gender +
+    // stated age range) before scoring/slicing — the rail reports this
+    // honestly instead of padding with out-of-range profiles (2.4).
+    return { list, survivors: eligible.length, ageRangeStated };
   }, [profiles, user, serverProfile]);
 
+  const rankedMatches = ranked.list;
   const topMatch = rankedMatches[0];
   // Completeness: ONE number on this page — the server's activation
   // percent (email 20 / location 20 / bio 20 / photo 10 / depth 15 /
@@ -345,7 +401,10 @@ export default function Dashboard() {
         {user && user.emailVerified === false && (
           <div className="mb-6 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 flex flex-col sm:flex-row sm:items-center gap-3">
             <p className="text-sm flex-1" style={{ color: 'var(--color-ink)' }}>
-              <strong>Verify your email</strong> to unlock messaging and publishing. Check your inbox for the verification link.
+              {/* Gate copy generated server-side from the gate function
+                  (recoveryStatus.gates.copy.banner) — the same function
+                  the API enforces, so the words cannot drift (2.2/D3). */}
+              {recoveryStatus?.gates?.copy?.banner || 'Verify your email to unlock messaging and publishing. Check your inbox for the verification link.'}
               {verifyMsg && <span className="block mt-1 text-xs opacity-80">{verifyMsg}</span>}
               {verifyUrl && (
                 <a href={verifyUrl} className="block mt-1 text-xs font-semibold underline break-all" style={{ color: 'var(--color-primary)' }}>
@@ -432,7 +491,7 @@ export default function Dashboard() {
         )}
         <div className="mb-8">
           <h1 className="text-2xl sm:text-3xl font-bold" style={{ color: 'var(--color-ink)' }}>
-            Welcome back, {user?.displayName || 'there'}
+            {firstSession ? 'Welcome' : 'Welcome back'}, {user?.displayName || 'there'}
           </h1>
           <p className="mt-1 text-sm" style={{ color: 'var(--color-ink-secondary)' }}>
             Your matchmaking journey at a glance.
@@ -540,6 +599,14 @@ export default function Dashboard() {
               <h2 className="text-heading" style={{ color: 'var(--color-ink)' }}>Top matches for you</h2>
               <Link to="/profiles/" className="link-primary text-sm font-semibold">View all</Link>
             </div>
+            {/* Phase 2.4: when fewer than a full rail of profiles survive
+                the member's own hard filters, the rail SAYS SO — it never
+                pads with out-of-range profiles to look fuller. */}
+            {!loading && ranked.ageRangeStated && ranked.survivors < 4 && (
+              <p className="text-xs mb-4" style={{ color: 'var(--color-ink-secondary)' }}>
+                Only {ranked.survivors} {ranked.survivors === 1 ? 'profile matches' : 'profiles match'} your stated age range right now — we show only those, never out-of-range profiles. Widen your preferred age range in your profile to see more.
+              </p>
+            )}
             {loading ? (
               <div className="grid grid-cols-2 gap-4">
                 {[...Array(4)].map((_, i) => <div key={i} className="h-48 rounded-xl skeleton" />)}

@@ -41,6 +41,9 @@ require_once __DIR__ . '/test_shell_patterns.php';
 // file (pure + db()-only functions) so offline test harnesses that stub
 // db() can load them without including this file's request helpers.
 require_once __DIR__ . '/member_predicates.php';
+// Phase 2.2 (D3): the capability gates + their generated copy. Pure
+// function file, same harness-loadable pattern as member_predicates.
+require_once __DIR__ . '/member_gates.php';
 
 function requestJson(): array
 {
