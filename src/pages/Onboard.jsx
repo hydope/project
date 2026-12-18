@@ -333,6 +333,15 @@ export default function Onboard() {
   // restored banner names that step.
   const [restoredStep, setRestoredStep] = useState(null);
   const furthestStepRef = useRef(1);
+  // Round-2 fix (item 4): the furthest step is ALSO state — the step
+  // rail and goTo() read it during render, and a ref alone left the
+  // rail keyed on the CURRENT step, so jumping back from the review to
+  // edit Step 1 rendered Steps 3–8 disabled and stranded the member
+  // into re-walking every step to get back to the review.
+  const [furthestStep, setFurthestStep] = useState(1);
+  // Set when the member arrives at a step via the review's Edit button:
+  // a "Back to review" action shows until they return to the final step.
+  const [returnToReview, setReturnToReview] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [publishError, setPublishError] = useState('');
   // Verify banner (2026-11-01 stuck-signup fix): the wizard previously had
@@ -392,6 +401,7 @@ export default function Onboard() {
         const resume = Math.min(Math.max(draft.furthestStep || draft.step || 1, 1), totalSteps);
         setStep(resume);
         furthestStepRef.current = resume;
+        setFurthestStep(resume);
         setRestoredStep(resume);
         setDraftRestored(true);
         // Item 7: a draft only exists because the member already passed
@@ -681,13 +691,15 @@ export default function Onboard() {
     // The server enforces name sanity when the name CHANGES; a name
     // being mid-typed into an invalid state must not 400 every save.
     if (clean.displayName && displayNameError(clean.displayName)) delete clean.displayName;
-    // Publish-gate mirror: while publish is blocked (unverified), never
-    // send `expectations` — it is the field whose arrival can complete
-    // the profile, and the server answers that completing save with a
-    // 403 for the WHOLE PUT, taking city and bio down with it. The
-    // text stays in the draft and publishes after verification; the
-    // gate itself is untouched.
-    if (publishBlocked) delete clean.expectations;
+    // Round-2 (item 2): the client no longer withholds `expectations`
+    // while unverified. The old publish-gate mirror deleted it here
+    // because the server answered a completing save with a 403 for the
+    // WHOLE PUT — but deleting it client-side guaranteed the member's
+    // words never reached the server at all (Settings showed "What I'm
+    // looking for" blank after every wizard run). The server now holds
+    // only the completing field itself — into the draft, answering 200
+    // + heldFields — so every wizard field is sent and the server, one
+    // predicate, decides what is held. Publishing stays gated there.
     return clean;
   };
 
@@ -696,13 +708,16 @@ export default function Onboard() {
   // the draft until the full 7-step publish — anyone who quit at step 3 had
   // no profile row at all and was invisible in browse/search. Partial PUT is
   // a safe upsert server-side (profiles.php validates only provided fields).
-  // Never blocks the wizard: failures are swallowed.
+  // Never blocks the wizard — but failures are LOGGED, not swallowed
+  // (Round-2, item 2): a silent catch is how a lost save stayed
+  // invisible through a full verification replay. The member is never
+  // interrupted; the failure lands in User Logs with its message.
   const saveProgress = () => {
     const clean = buildWriteThroughPayload(data);
     if (Object.keys(clean).length === 0) return;
     api.updateProfile(user?.uid || 'me', clean)
       .then(() => refreshRecovery())
-      .catch(() => {});
+      .catch((e) => { logEvent('error', 'wizard_save_failed', { form: 'onboarding', message: String(e?.message || 'save failed').slice(0, 200) }); });
   };
 
   // Continuous write-through (item 1): saveProgress used to fire only on
@@ -726,7 +741,7 @@ export default function Onboard() {
       lastWriteThroughRef.current = key;
       api.updateProfile(user?.uid || 'me', clean)
         .then(() => refreshRecovery())
-        .catch(() => { lastWriteThroughRef.current = ''; });
+        .catch((e) => { lastWriteThroughRef.current = ''; logEvent('error', 'wizard_write_through_failed', { form: 'onboarding', message: String(e?.message || 'save failed').slice(0, 200) }); });
     }, 1200);
     return () => clearTimeout(t);
     // buildWriteThroughPayload/publishBlocked derive from data + the
@@ -741,7 +756,8 @@ export default function Onboard() {
     // Wizard arrivals only — a published member on the live landing never
     // "reaches step 1" (2026-12-16 entry gate).
     if (entryMode !== 'wizard') return;
-    if (step > furthestStepRef.current) furthestStepRef.current = step;
+    if (step > furthestStepRef.current) { furthestStepRef.current = step; setFurthestStep(step); }
+    if (step === totalSteps) setReturnToReview(false);
     logEvent('onboarding', `step_${step}`, { form: 'onboarding', message: `reached step ${step} of ${totalSteps}` });
     // Intentionally [step, entryMode] — this logs step arrivals, not data edits.
   }, [step, entryMode]);
@@ -843,10 +859,32 @@ export default function Onboard() {
     navigate('/dashboard');
   };
 
-  const goTo = (id) => { // jump back only — moving forward requires validation
-    // Edit mode (from the live profile) may jump freely: the profile is
-    // already published, so no step gates another (2026-12-16).
-    if (editMode || id < step) { setErrors({}); setStep(id); window.scrollTo({ top: 0, behavior: 'smooth' }); }
+  const goTo = (id, fromReview = false) => {
+    // Movement is free BACKWARD, and forward up to the furthest step
+    // already reached (Round-2 fix, item 4): those steps were completed
+    // and validated on the way through, so forcing a Continue re-walk
+    // to return to the review was a trap, not a check. Beyond the
+    // furthest step, forward still requires Continue (validation),
+    // exactly as before. Edit mode (from the live profile) may jump
+    // freely: the profile is already published, so no step gates
+    // another (2026-12-16).
+    if (editMode || id < step || id <= furthestStepRef.current) {
+      if (fromReview && id < totalSteps) setReturnToReview(true);
+      setErrors({}); setStep(id); window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
+  // "Back to review" (Round-2 fix, item 4): validate the step being
+  // edited (the same gate Continue applies), save, and jump straight
+  // back to the review step — no re-walk through the steps in between.
+  const backToReview = () => {
+    const e = validateStep(step, data);
+    setErrors(e);
+    if (Object.keys(e).length > 0) { logValidation(`onboarding_step_${step}`, e); return; }
+    saveProgress();
+    setReturnToReview(false);
+    setStep(totalSteps);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   // Live → wizard in edit mode, at the section the member tapped. The
@@ -1033,10 +1071,13 @@ export default function Onboard() {
             <div className="hidden lg:block sticky top-24 space-y-1">
               {ONBOARDING_STEPS.map(s => {
                 const Icon = STEP_ICONS[s.id - 1];
-                const done = s.id < step;
+                // Round-2 fix (item 4): "done" and the disabled state key
+                // on the FURTHEST step reached, not the current step —
+                // a completed step stays reachable after jumping back.
+                const done = s.id !== step && s.id <= furthestStep;
                 const active = s.id === step;
                 return (
-                  <button key={s.id} onClick={() => goTo(s.id)} disabled={s.id > step}
+                  <button key={s.id} onClick={() => goTo(s.id)} disabled={s.id > furthestStep && !editMode}
                     className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-left transition-all ${active ? 'bg-primary/10 ring-1 ring-primary/20' : done ? 'hover:bg-paper-dark cursor-pointer' : 'opacity-50 cursor-not-allowed'}`}>
                     <span className={`w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0 transition-colors ${active ? 'bg-primary text-white' : done ? 'bg-success/15 text-success' : 'bg-line/20 text-muted'}`}>
                       {done ? <Check className="w-4 h-4" strokeWidth={3} /> : <Icon className="w-4 h-4" />}
@@ -1091,6 +1132,13 @@ export default function Onboard() {
                 )}
                 {publishError && (
                   <span className="text-xs font-medium" style={{ color: 'var(--color-danger)' }}>{publishError}</span>
+                )}
+                {/* Round-2 fix (item 4): arrived here from the review's
+                    Edit — one tap back to the review, no re-walk. */}
+                {returnToReview && step < totalSteps && (
+                  <button onClick={backToReview} className="button primary px-5 py-3 font-semibold flex items-center gap-2">
+                    <Check className="w-4 h-4" /> Back to review
+                  </button>
                 )}
                 {step === totalSteps && publishBlocked ? (
                   /* Phase 2.2: Publish is NEVER an active green button when
@@ -1777,7 +1825,7 @@ function StepReview({ data, goTo }) {
         <div key={section.step} className="rounded-xl border border-line/20 overflow-hidden">
           <div className="flex items-center justify-between px-4 py-2.5 bg-primary/5 border-b border-line/15">
             <h3 className="text-sm font-bold text-ink">{section.title}</h3>
-            <button onClick={() => goTo(section.step)} className="text-xs font-semibold text-primary hover:underline">Edit</button>
+            <button onClick={() => goTo(section.step, true)} className="text-xs font-semibold text-primary hover:underline">Edit</button>
           </div>
           <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1 p-4">
             {section.fields.map(([key, label]) => (
@@ -1793,7 +1841,7 @@ function StepReview({ data, goTo }) {
       <div className="p-3.5 rounded-xl bg-success/5 border border-success/15 flex items-start gap-2.5">
         <Check className="w-4 h-4 text-success flex-shrink-0 mt-0.5" />
         <p className="text-xs text-muted leading-relaxed">
-          By publishing you confirm your details are truthful. Profiles are reviewed for community safety — misrepresentation may result in removal. Your <strong className="text-ink">photo and contact details stay protected</strong> under the privacy settings above.
+          By publishing you confirm your details are truthful. Profiles are reviewed for community safety — misrepresentation may result in removal. Your <strong className="text-ink">photo and contact details stay protected</strong> under the privacy settings above. How browse works: your profile appears in browse as soon as any one of your city, country, bio or family line is saved — publishing completes your profile; it is not what makes it visible.
         </p>
       </div>
     </div>
