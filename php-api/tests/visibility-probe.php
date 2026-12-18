@@ -131,6 +131,21 @@ foreach (['employer', 'incomeRange', 'incomeCurrency', 'educationInstitution', '
     emit('authed_has_' . $k, is_array($authedFull) && array_key_exists($k, $authedFull) && $authedFull[$k] !== null && $authedFull[$k] !== '');
 }
 
+// ── Matches-only presence (2026-12-17, Syed's order) ───────────────────────
+// Online status / last seen travel only to the owner and mutual matches.
+// The signed-in NON-match above (probe_rows empty at that point) must have
+// received neither lastActiveAt nor a presence object; a two-way match
+// receives both.
+emit('nonmatch_presence', is_array($authedFull) && ($authedFull['presence'] ?? null) !== null);
+$GLOBALS['probe_rows'] = [
+    ['from_user_id' => 'u1', 'to_user_id' => 'u2'],
+    ['from_user_id' => 'u2', 'to_user_id' => 'u1'],
+];
+$matchFull = visibleProfile($fullRow, ['uid' => 'u1']);
+emit('match_has_lastActiveAt', is_array($matchFull) && ($matchFull['lastActiveAt'] ?? null) !== null);
+emit('match_presence', is_array($matchFull) && is_array($matchFull['presence'] ?? null) && !empty($matchFull['presence']['lastActiveAt']));
+$GLOBALS['probe_rows'] = [];
+
 // ── Location normalisation (2026-11-24 audit E-01a, Phase 4B) ───────────────
 // Country variants members actually type must store in ONE canonical form
 // (the onboarding list's spellings), or exact-match country filters miss

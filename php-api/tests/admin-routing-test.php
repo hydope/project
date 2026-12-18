@@ -988,7 +988,10 @@ check(
 // Guest payload trim (2026-11-24, Phase 4): the sensitive depth fields and
 // the exact last-active instant are absent — keys, not just values — from
 // the anonymous payload, while a signed-in viewer still receives them.
-foreach (['employer', 'incomeRange', 'incomeCurrency', 'educationInstitution', 'citizenships', 'lastActiveAt'] as $trimmedKey) {
+// lastActiveAt left this list on 2026-12-17: matches-only presence (Syed's
+// order) means a signed-in NON-match no longer receives the exact instant
+// either — it travels only inside 'presence', to the owner and matches.
+foreach (['employer', 'incomeRange', 'incomeCurrency', 'educationInstitution', 'citizenships'] as $trimmedKey) {
     check(
         "an anonymous visitor does not receive {$trimmedKey}",
         ($probe['anon_has_' . $trimmedKey] ?? true) === false,
@@ -1000,6 +1003,31 @@ foreach (['employer', 'incomeRange', 'incomeCurrency', 'educationInstitution', '
         "{$trimmedKey} went missing for a signed-in viewer"
     );
 }
+check(
+    'an anonymous visitor does not receive lastActiveAt',
+    ($probe['anon_has_lastActiveAt'] ?? true) === false,
+    'lastActiveAt was present in the anonymous payload'
+);
+check(
+    'a signed-in NON-match does not receive lastActiveAt (matches-only presence)',
+    ($probe['authed_has_lastActiveAt'] ?? true) === false,
+    'lastActiveAt leaked to a signed-in viewer who is not a match'
+);
+check(
+    'a signed-in NON-match receives no presence object',
+    ($probe['nonmatch_presence'] ?? true) === false,
+    'presence leaked to a signed-in viewer who is not a match'
+);
+check(
+    'a mutual match receives lastActiveAt',
+    ($probe['match_has_lastActiveAt'] ?? false) === true,
+    'lastActiveAt went missing for a mutual match'
+);
+check(
+    'a mutual match receives a presence object with the instant',
+    ($probe['match_presence'] ?? false) === true,
+    'presence missing or empty for a mutual match'
+);
 check(
     'an anonymous visitor still gets the coarse lastActive label',
     ($probe['anon_last_active_label'] ?? false) === true,
