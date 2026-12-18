@@ -171,10 +171,10 @@ export const messagesRepo = {
 };
 
 export const matchesRepo = {
-  async suggestions(limit = 6) {
-    const list = await profilesRepo.all();
-    return [...list].sort((a, b) => (b.matchScore ?? 0) - (a.matchScore ?? 0)).slice(0, limit);
-  },
+  // suggestions() was removed in Phase 7.2 (2026-12-17): defined here and
+  // in client.js as api.getSuggestions, called by no page — a local-only
+  // ranking over profilesRepo.all() that would have silently disagreed
+  // with the server's recommendation rules if ever wired in.
   // Deterministic: idempotent, no Math.random() — mutual match resolved server-side later.
   async expressInterest(profileId) {
     if (useRemote) return http.post(`/api/profiles/${encodeURIComponent(profileId)}/interest`, {});
@@ -256,19 +256,9 @@ export const matchesRepo = {
   },
 };
 
-export const ticketsRepo = {
-  async all() {
-    return read('tickets', []);
-  },
-  async create(ticket) {
-    const list = read('tickets', []);
-    const created = {
-      ...ticket,
-      id: `t${Date.now()}`,
-      status: 'open',
-      createdAt: new Date().toISOString(),
-    };
-    write('tickets', [...list, created]);
-    return created;
-  },
-};
+// ticketsRepo was removed in Phase 7.2 (2026-12-17): a localStorage-only
+// facade (all()/create() never went remote in any mode) that no page
+// called — Support.jsx posts to /api/contact directly. A facade that
+// advertises ticket creation but silently keeps tickets in the browser
+// is a data-loss trap for whoever wires it in next, so it is gone, along
+// with api.getTickets / api.createTicket / useTickets in client.js.

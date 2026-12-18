@@ -78,6 +78,12 @@ jobs:
           VITE_FACEBOOK_APP_ID=${{ secrets.FACEBOOK_APP_ID }} \
           npm run build
 
+          # Phase 7.2 guard: the emitted bundle must not contain the
+          # localhost API base (transport.js falls back to 127.0.0.1:8888
+          # when VITE_API_URL is unset — a bundle built that way deploys
+          # "successfully" with every API call going nowhere).
+          node scripts/check-no-localhost-api.mjs
+
           # The prerender rewrites every route's <head> and <body>. A silently failing
           # regex would ship 15 identical documents that all claim to be the homepage -
           # every route still returns 200, so nothing else would notice. Verify the real

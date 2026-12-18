@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { pool } from '../db.js';
+import { JWT_SECRET } from '../middleware/auth.js';
 
 const router = Router();
 
@@ -9,7 +10,7 @@ router.use((req, _res, next) => {
   const token = header.startsWith('Bearer ') ? header.slice(7) : null;
   if (!token) return next();
   import('jsonwebtoken').then(({ default: jwt }) => {
-    try { req.user = jwt.verify(token, process.env.JWT_SECRET || 'dev-only-secret-change-me'); }
+    try { req.user = jwt.verify(token, JWT_SECRET); }
     catch { /* treat as signed out */ }
     next();
   }).catch(next);

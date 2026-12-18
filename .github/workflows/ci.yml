@@ -70,7 +70,14 @@ jobs:
       # no-use-before-define is an error on purpose — that shape crashed
       # /profiles for a day in Nov 2026.
       - run: npm run lint
+      # Build with the production API base, exactly like deploy.yml: a
+      # build without VITE_API_URL compiles the localhost fallback into
+      # the bundle (transport.js), and the guard below then fails —
+      # which is the point (Phase 7.2, frontend audit D7).
       - run: npm run build
+        env:
+          VITE_API_URL: https://shiarishta.com
+      - run: node scripts/check-no-localhost-api.mjs
       - run: node scripts/check-bundle-budget.mjs
       - run: node scripts/test-unit.cjs
       # Phase 2 structural guards (2026-12-17): fails on any http.* path

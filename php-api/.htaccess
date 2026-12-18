@@ -31,7 +31,11 @@ RewriteRule ^/?uploads/blog-covers/ - [L]
 RewriteRule ^/?(?:lib|db|routes|tests|storage|uploads)/ - [F,L]
 
 # Non-PHP source/data files must never be served either.
-<FilesMatch "\.(sql|md|log|ini|lock|example|bak|old|dist|map)$">
+# (Phase 7.2, 2026-12-17: yaml/yml added — the stale openapi.yaml that
+# used to sit in this directory was downloadable in production because
+# .yaml was not in this deny list. The file is deleted; the extension
+# stays blocked so no API map can quietly come back.)
+<FilesMatch "\.(sql|md|log|ini|lock|example|bak|old|dist|map|ya?ml)$">
     Require all denied
 </FilesMatch>
 

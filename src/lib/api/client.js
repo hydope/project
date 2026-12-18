@@ -3,7 +3,7 @@
 // SWR-ready: every getter returns a promise; use `api.getProfiles` as SWR fetcher.
 import useSWR from 'swr';
 import { auth } from './authService';
-import { profilesRepo, messagesRepo, matchesRepo, ticketsRepo } from './repository';
+import { profilesRepo, messagesRepo, matchesRepo } from './repository';
 
 async function unwrap(promise, message) {
   try {
@@ -59,7 +59,6 @@ export const api = {
   unmatchConversation: (cid, note) => unwrap(messagesRepo.unmatch(cid, note), 'Could not end this match.'),
 
   // ── Matches ──
-  getSuggestions: () => unwrap(matchesRepo.suggestions(), 'Could not load suggestions.'),
   expressInterest: (pid) => unwrap(matchesRepo.expressInterest(pid), 'Could not send interest.'),
   withdrawInterest: (pid) => unwrap(matchesRepo.withdrawInterest(pid), 'Could not withdraw interest.'),
   declineInterest: (pid) => unwrap(matchesRepo.declineInterest(pid), 'Could not decline this request.'),
@@ -79,13 +78,9 @@ export const api = {
   submitVerification: (payload) => unwrap(matchesRepo.submitVerification(payload), 'Could not submit for verification.'),
   myVerifications: () => unwrap(matchesRepo.myVerifications(), 'Could not load your submissions.'),
   createWaliLink: () => unwrap(matchesRepo.createWaliLink(), 'Could not create the wali link.'),
-
-  // ── Support ──
-  getTickets: () => unwrap(ticketsRepo.all(), 'Could not load tickets.'),
-  createTicket: async (ticket) => {
-    await unwrap(ticketsRepo.create(ticket), 'Could not create your ticket.');
-    return { ok: true };
-  },
+  // Support tickets are NOT here: they post to /api/contact directly from
+  // Support.jsx. The localStorage-only ticketsRepo facade that used to
+  // sit behind api.getTickets/createTicket was removed in Phase 7.2.
 };
 
 // ── SWR hooks — drop-in caching/dedup for any page ──
@@ -94,8 +89,6 @@ export const keys = {
   profile: (id) => ['profile', id],
   conversations: () => ['conversations'],
   messages: (cid) => ['messages', cid],
-  suggestions: () => ['suggestions'],
-  tickets: () => ['tickets'],
   stats: () => ['profiles', 'stats'],
 };
 
@@ -103,8 +96,6 @@ export const useProfiles = (filters) => useSWR(keys.profiles(filters), () => api
 export const useProfile = (id) => useSWR(id ? keys.profile(id) : null, () => api.getProfile(id));
 export const useConversations = () => useSWR(keys.conversations(), api.getConversations);
 export const useMessages = (cid) => useSWR(cid ? keys.messages(cid) : null, () => api.getMessages(cid));
-export const useSuggestions = () => useSWR(keys.suggestions(), api.getSuggestions);
-export const useTickets = () => useSWR(keys.tickets(), api.getTickets);
 // Public community counts. Cached for 10 minutes: these numbers move slowly, and
 // they sit above the fold, so a visitor scrolling back up should not re-fetch.
 // The homepage's prerendered HTML carries the same counts as

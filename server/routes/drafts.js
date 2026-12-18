@@ -14,7 +14,7 @@ import { Router } from 'express';
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import { pool } from '../db.js';
-import { authRequired } from '../middleware/auth.js';
+import { authRequired, JWT_SECRET } from '../middleware/auth.js';
 import { sendMail } from '../mailer.js';
 
 const router = Router();
@@ -272,7 +272,7 @@ router.post('/claim/:token', async (req, res, next) => {
     if (header.startsWith('Bearer ')) {
       try {
         const jwt = (await import('jsonwebtoken')).default;
-        me = jwt.verify(header.slice(7), process.env.JWT_SECRET || 'dev-only-secret-change-me');
+        me = jwt.verify(header.slice(7), JWT_SECRET);
       } catch { me = null; }
     }
     let userId;

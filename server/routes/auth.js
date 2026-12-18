@@ -2,7 +2,7 @@ import { Router } from 'express';
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import { pool } from '../db.js';
-import { signSession } from '../middleware/auth.js';
+import { signSession, JWT_SECRET } from '../middleware/auth.js';
 import { sendMail } from '../mailer.js';
 
 const router = Router();
@@ -157,7 +157,7 @@ router.post('/resend-verification', async (req, res, next) => {
     let me;
     try {
       const jwt = (await import('jsonwebtoken')).default;
-      me = jwt.verify(header.slice(7), process.env.JWT_SECRET || 'dev-only-secret-change-me');
+      me = jwt.verify(header.slice(7), JWT_SECRET);
     } catch {
       return res.status(401).json({ error: 'Session expired. Please log in again.' });
     }

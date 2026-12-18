@@ -9,7 +9,6 @@
     "preview": "vite preview --host 0.0.0.0 --port 4173",
     "lint": "eslint . --ext .js,.jsx",
     "db:dev": "node scripts/dev-db.mjs",
-    "server": "node server/index.js",
     "php:api": "php -S 127.0.0.1:8888 -t php-api",
     "php:api:dev": "node scripts/start-local-stack.mjs",
     "smoke": "node scripts/smoke-api.mjs",

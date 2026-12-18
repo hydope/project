@@ -33,8 +33,10 @@ const WaliView = lazy(() => import('./pages/WaliView'));
 const ClaimDraft = lazy(() => import('./pages/ClaimDraft'));
 const Drafts = lazy(() => import('./pages/Drafts'));
 const Agents = lazy(() => import('./pages/Agents'));
-// Phase-2 exemplar: onboarding rebuilt as a feature module (features/onboarding/).
-// Delete pages/Onboard.jsx once this is verified in all flows.
+// Onboarding is pages/Onboard.jsx — the live wizard. (The TSX rebuild
+// under features/onboarding/ was never wired in and was deleted in
+// Phase 7.2, 2026-12-17; an earlier comment here claimed the opposite
+// migration was pending. It wasn't — this file is the real thing.)
 const Onboard = lazy(() => import('./pages/Onboard'));
 const Settings = lazy(() => import('./pages/Settings'));
 const Privacy = lazy(() => import('./pages/Privacy'));

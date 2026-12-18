@@ -51,7 +51,7 @@ src/
   lib/        # analytics queue · theme · per-member storage · API client
 scripts/      # Playwright suites + unit tests (all runnable, no dead probes)
 php-api/      # PHP API entry point, routes, JWT, database and uploads
-server/       # Legacy Node API retained as the contract reference
+server/       # Legacy Node API — ARCHIVED, do not run (see server/README.md)
 ```
 
 ## Honesty policy
