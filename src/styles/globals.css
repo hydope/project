@@ -788,6 +788,23 @@ select.input {
   cursor: pointer;
 }
 
+/* iOS focus zoom (2026-12-18): Safari auto-zooms the whole page when a
+   focused form control renders below 16px, and the zoom sticks after the
+   keyboard closes — the chat screen came back clipped on the right
+   (bubbles cut, send button half off-screen, the composer's own text
+   scrolled a character sideways) in Syed's screenshot of his live match
+   conversation. The desktop design size stays 0.875rem; on phone and
+   tablet widths every form control renders at 1rem so focus never
+   zooms again — composer, wizard, settings, search, all of them. */
+@media (max-width: 1024px) {
+  .input,
+  input.input,
+  select.input,
+  textarea.input {
+    font-size: 1rem;
+  }
+}
+
 /* Segmented DOB selects (Phase 6.2): in the three-column Day/Month/Year
    grid the Day column is ~80px wide, and select.input's 0.875rem left
    padding + 2.25rem chevron reserve left ~46px for text — the "Day"
