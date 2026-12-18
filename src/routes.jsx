@@ -1,79 +1,80 @@
 import { createBrowserRouter, Navigate, useLocation, useNavigationType } from 'react-router-dom';
-import { lazy, Suspense, useLayoutEffect } from 'react';
+import { Suspense, useLayoutEffect } from 'react';
+import { lazyRetry } from './lib/lazyRetry';
 import { RequireAuth, RequireAdmin, GuardiansRedirect } from './layouts/Guards';
 import Seo from './components/Seo';
 import { tagLandingSlugs } from './data/tagLandingPages.js';
 
 // Route-based code splitting — each page loads only when visited,
 // keeping the first paint tiny and the app fast on every device.
-const Home = lazy(() => import('./pages/Home'));
-const CityPage = lazy(() => import('./pages/CityPage'));
-const Locations = lazy(() => import('./pages/Locations'));
-const Profiles = lazy(() => import('./pages/Profiles').then((m) => ({ default: m.BrowseProfiles })));
-const Favourites = lazy(() => import('./pages/Profiles').then((m) => ({ default: m.Favourites })));
-const Profile = lazy(() => import('./pages/Profile'));
-const Blog = lazy(() => import('./pages/Blog'));
-const BlogPost = lazy(() => import('./pages/BlogPost'));
-const LandingPage = lazy(() => import('./pages/landing/LandingPage'));
-const Community = lazy(() => import('./pages/Community'));
-const CommunityPost = lazy(() => import('./pages/CommunityPost'));
-const Contact = lazy(() => import('./pages/Contact'));
-const Dashboard = lazy(() => import('./pages/Dashboard'));
-const Messages = lazy(() => import('./pages/Messages'));
-const Support = lazy(() => import('./pages/Support'));
-const Login = lazy(() => import('./pages/auth/Login'));
-const Register = lazy(() => import('./pages/auth/Register'));
-const VerifyEmail = lazy(() => import('./pages/auth/VerifyEmail'));
-const VerifyToken = lazy(() => import('./pages/auth/VerifyToken'));
-const VerifyPending = lazy(() => import('./pages/auth/VerifyPending'));
-const AuthDob = lazy(() => import('./pages/auth/AuthDob'));
-const ForgotPassword = lazy(() => import('./pages/auth/ForgotPassword'));
-const ResetPassword = lazy(() => import('./pages/auth/ResetPassword'));
-const WaliView = lazy(() => import('./pages/WaliView'));
-const ClaimDraft = lazy(() => import('./pages/ClaimDraft'));
-const Drafts = lazy(() => import('./pages/Drafts'));
-const Agents = lazy(() => import('./pages/Agents'));
+const Home = lazyRetry(() => import('./pages/Home'));
+const CityPage = lazyRetry(() => import('./pages/CityPage'));
+const Locations = lazyRetry(() => import('./pages/Locations'));
+const Profiles = lazyRetry(() => import('./pages/Profiles').then((m) => ({ default: m.BrowseProfiles })));
+const Favourites = lazyRetry(() => import('./pages/Profiles').then((m) => ({ default: m.Favourites })));
+const Profile = lazyRetry(() => import('./pages/Profile'));
+const Blog = lazyRetry(() => import('./pages/Blog'));
+const BlogPost = lazyRetry(() => import('./pages/BlogPost'));
+const LandingPage = lazyRetry(() => import('./pages/landing/LandingPage'));
+const Community = lazyRetry(() => import('./pages/Community'));
+const CommunityPost = lazyRetry(() => import('./pages/CommunityPost'));
+const Contact = lazyRetry(() => import('./pages/Contact'));
+const Dashboard = lazyRetry(() => import('./pages/Dashboard'));
+const Messages = lazyRetry(() => import('./pages/Messages'));
+const Support = lazyRetry(() => import('./pages/Support'));
+const Login = lazyRetry(() => import('./pages/auth/Login'));
+const Register = lazyRetry(() => import('./pages/auth/Register'));
+const VerifyEmail = lazyRetry(() => import('./pages/auth/VerifyEmail'));
+const VerifyToken = lazyRetry(() => import('./pages/auth/VerifyToken'));
+const VerifyPending = lazyRetry(() => import('./pages/auth/VerifyPending'));
+const AuthDob = lazyRetry(() => import('./pages/auth/AuthDob'));
+const ForgotPassword = lazyRetry(() => import('./pages/auth/ForgotPassword'));
+const ResetPassword = lazyRetry(() => import('./pages/auth/ResetPassword'));
+const WaliView = lazyRetry(() => import('./pages/WaliView'));
+const ClaimDraft = lazyRetry(() => import('./pages/ClaimDraft'));
+const Drafts = lazyRetry(() => import('./pages/Drafts'));
+const Agents = lazyRetry(() => import('./pages/Agents'));
 // Onboarding is pages/Onboard.jsx — the live wizard. (The TSX rebuild
 // under features/onboarding/ was never wired in and was deleted in
 // Phase 7.2, 2026-12-17; an earlier comment here claimed the opposite
 // migration was pending. It wasn't — this file is the real thing.)
-const Onboard = lazy(() => import('./pages/Onboard'));
-const Settings = lazy(() => import('./pages/Settings'));
-const Privacy = lazy(() => import('./pages/Privacy'));
-const Terms = lazy(() => import('./pages/Terms'));
-const SuccessStories = lazy(() => import('./pages/SuccessStories'));
-const About = lazy(() => import('./pages/About'));
+const Onboard = lazyRetry(() => import('./pages/Onboard'));
+const Settings = lazyRetry(() => import('./pages/Settings'));
+const Privacy = lazyRetry(() => import('./pages/Privacy'));
+const Terms = lazyRetry(() => import('./pages/Terms'));
+const SuccessStories = lazyRetry(() => import('./pages/SuccessStories'));
+const About = lazyRetry(() => import('./pages/About'));
 // Teaches members how to write a strong profile. Doubles as the honest answer to
 // "the browse page looks empty" — a good example beats invented people.
-const ProfileGuide = lazy(() => import('./pages/ProfileGuide'));
-const Safety = lazy(() => import('./pages/Safety'));
+const ProfileGuide = lazyRetry(() => import('./pages/ProfileGuide'));
+const Safety = lazyRetry(() => import('./pages/Safety'));
 // Admin subpages
-const AdminLogin = lazy(() => import('./pages/admin/AdminLogin'));
-const AdminDashboard = lazy(() => import('./pages/admin/AdminDashboard'));
-const AdminSupport = lazy(() => import('./pages/admin/AdminSupport'));
-const AdminQueue = lazy(() => import('./pages/admin/AdminQueue'));
-const AdminMembers = lazy(() => import('./pages/admin/AdminMembers'));
-const AdminDeletedProfiles = lazy(() => import('./pages/admin/AdminDeletedProfiles'));
-const AdminJunkProfiles = lazy(() => import('./pages/admin/AdminJunkProfiles'));
-const AdminLeads = lazy(() => import('./pages/admin/AdminLeads'));
-const AdminAudit = lazy(() => import('./pages/admin/AdminAudit'));
-const AdminEvents = lazy(() => import('./pages/admin/AdminEvents'));
-const AdminMail = lazy(() => import('./pages/admin/AdminMail'));
-const AdminSettings = lazy(() => import('./pages/admin/AdminSettings'));
-const AdminVerifyAccounts = lazy(() => import('./pages/admin/AdminVerifyAccounts'));
-const AdminContent = lazy(() => import('./pages/admin/AdminContent'));
-const AdminBiodata = lazy(() => import('./pages/admin/AdminBiodata'));
-const AdminVerifications = lazy(() => import('./pages/admin/AdminVerifications'));
-const AdminRoles = lazy(() => import('./pages/admin/AdminRoles'));
-const AdminGuardians = lazy(() => import('./pages/admin/AdminGuardians'));
-const AdminAnalytics = lazy(() => import('./pages/admin/AdminAnalytics'));
-const AdminMatchmaker = lazy(() => import('./pages/admin/AdminMatchmaker'));
-const AdminSocialScheduler = lazy(() => import('./pages/admin/AdminSocialScheduler'));
-const Matchmaker = lazy(() => import('./pages/Matchmaker'));
-const MatchmakerConfirm = lazy(() => import('./pages/MatchmakerConfirm'));
-const BiodataMaker = lazy(() => import('./pages/BiodataMaker'));
-const BiodataSharedView = lazy(() => import('./pages/BiodataSharedView'));
-const NotFound = lazy(() => import('./pages/NotFound'));
+const AdminLogin = lazyRetry(() => import('./pages/admin/AdminLogin'));
+const AdminDashboard = lazyRetry(() => import('./pages/admin/AdminDashboard'));
+const AdminSupport = lazyRetry(() => import('./pages/admin/AdminSupport'));
+const AdminQueue = lazyRetry(() => import('./pages/admin/AdminQueue'));
+const AdminMembers = lazyRetry(() => import('./pages/admin/AdminMembers'));
+const AdminDeletedProfiles = lazyRetry(() => import('./pages/admin/AdminDeletedProfiles'));
+const AdminJunkProfiles = lazyRetry(() => import('./pages/admin/AdminJunkProfiles'));
+const AdminLeads = lazyRetry(() => import('./pages/admin/AdminLeads'));
+const AdminAudit = lazyRetry(() => import('./pages/admin/AdminAudit'));
+const AdminEvents = lazyRetry(() => import('./pages/admin/AdminEvents'));
+const AdminMail = lazyRetry(() => import('./pages/admin/AdminMail'));
+const AdminSettings = lazyRetry(() => import('./pages/admin/AdminSettings'));
+const AdminVerifyAccounts = lazyRetry(() => import('./pages/admin/AdminVerifyAccounts'));
+const AdminContent = lazyRetry(() => import('./pages/admin/AdminContent'));
+const AdminBiodata = lazyRetry(() => import('./pages/admin/AdminBiodata'));
+const AdminVerifications = lazyRetry(() => import('./pages/admin/AdminVerifications'));
+const AdminRoles = lazyRetry(() => import('./pages/admin/AdminRoles'));
+const AdminGuardians = lazyRetry(() => import('./pages/admin/AdminGuardians'));
+const AdminAnalytics = lazyRetry(() => import('./pages/admin/AdminAnalytics'));
+const AdminMatchmaker = lazyRetry(() => import('./pages/admin/AdminMatchmaker'));
+const AdminSocialScheduler = lazyRetry(() => import('./pages/admin/AdminSocialScheduler'));
+const Matchmaker = lazyRetry(() => import('./pages/Matchmaker'));
+const MatchmakerConfirm = lazyRetry(() => import('./pages/MatchmakerConfirm'));
+const BiodataMaker = lazyRetry(() => import('./pages/BiodataMaker'));
+const BiodataSharedView = lazyRetry(() => import('./pages/BiodataSharedView'));
+const NotFound = lazyRetry(() => import('./pages/NotFound'));
 
 function PageSkeleton({ dark = false }) {
   // Admin routes get a dark full-screen skeleton: the transparent

@@ -26,12 +26,27 @@ function send(payload) {
   } catch { /* logging is best-effort by design */ }
 }
 
+// The build namespace this page was served from (assets/b-<id>/),
+// read off the entry script tag. Error reports carry it so a crash can
+// be tied to the exact build the visitor was holding — the 2026-12-18
+// chunk-failure incident was undiagnosable for an hour because the log
+// had the error text and the page, but not the build.
+function buildTag() {
+  try {
+    const src = document.querySelector('script[src*="/assets/b-"]')?.src || '';
+    const match = src.match(/\/assets\/(b-[^/]+)\//);
+    return match ? match[1] : '';
+  } catch {
+    return '';
+  }
+}
+
 export function logEvent(kind, name, detail) {
   send({
     kind,
     name: String(name || '').slice(0, 80),
     page: typeof window !== 'undefined' ? window.location.pathname : '/',
-    detail: detail || {},
+    detail: kind === 'error' ? { ...(detail || {}), build: buildTag() } : (detail || {}),
   });
 }
 

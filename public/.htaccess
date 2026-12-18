@@ -279,6 +279,19 @@ ErrorDocument 404 /index.html
 # segment and is untouched.
 RewriteRule ^profiles/([^/]+)/?$ api/profile-ssr/$1 [L]
 
+# ── Missing build assets are TRUE 404s, never the SPA shell (2026-12-18) ──
+# A chunk URL whose file is not on disk used to fall through to the SPA
+# fallback below and return index.html with a 200 and a cacheable HTML
+# policy (measured live: max-age=14400) — the browser cached the HTML as
+# if it were the module, so one missing chunk poisoned that URL for up
+# to 4 hours and every retry and reload re-served the same HTML: the
+# "Importing a module script failed" dead end members kept hitting.
+# A missing asset is now a real 404: the import fails fast and honestly,
+# the client's import retries and chunk self-heal engage against the
+# live build, and nothing poisoned is ever cached under an asset URL.
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteRule ^assets/ - [R=404,L]
+
 # 3) ShiaRishta SPA — Apache fallback for client-side routes.
 #    Every non-file request serves index.html so React Router can take over.
 #    /blog/ is a real directory on disk (article images), so the !-d guard
