@@ -185,6 +185,9 @@ function siteSettingsPayload(): array
         // Matches & interests (2026-11-30): the interest gate and the
         // interest-waiting reminder drip are panel-controlled too.
         'interestRequireVerified' => siteSettingBool('interest_require_verified', false),
+        // Phase 3.8: per-user cap on PENDING verification submissions
+        // (selfie / ID document) — enforced in routes/verifications.php.
+        'verificationPendingCap' => siteSettingInt('verification_pending_cap', 3, 1, 20),
         'presenceMatchesEnabled' => siteSettingBool('presence_matches_enabled', true),
         'interestNudgeEnabled' => siteSettingBool('interest_nudge_enabled', true),
         // Matching batch (2026-12-09): the waiting-interests banner, the
@@ -278,6 +281,7 @@ function adminSiteSettingsUpdate(): void
     $intField('blogPostsPerDay', 'blog_posts_per_day', 1, 3);
     $intField('blogQueueTarget', 'blog_queue_target', 0, 300);
     $intField('matchmakerRetentionDays', 'matchmaker_retention_days', 1, 365);
+    $intField('verificationPendingCap', 'verification_pending_cap', 1, 20);
     $boolField('weeklyDigestEnabled', 'weekly_digest_enabled');
     $boolField('communitySeederEnabled', 'community_seeder_enabled');
     $boolField('heroSearchEnabled', 'hero_search_enabled');

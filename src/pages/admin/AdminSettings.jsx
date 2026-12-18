@@ -6,6 +6,7 @@ import AiSettingsPanel from './AiSettingsPanel';
 import {
   Settings, Users, Target, Sprout, BookOpen, Zap, Share2,
   Loader2, CheckCircle2, AlertCircle, ArrowRight, TrendingUp, Heart, HeartHandshake,
+  ShieldCheck,
 } from 'lucide-react';
 
 /**
@@ -33,7 +34,7 @@ const ORDER_OPTIONS = [
   },
 ];
 
-const NUMERIC_FIELDS = ['signupTarget', 'seederDailyCount', 'seederFemaleCount', 'blogPostsPerDay', 'blogQueueTarget', 'matchmakerRetentionDays'];
+const NUMERIC_FIELDS = ['signupTarget', 'seederDailyCount', 'seederFemaleCount', 'blogPostsPerDay', 'blogQueueTarget', 'matchmakerRetentionDays', 'verificationPendingCap'];
 
 function fmtWhen(s) {
   if (!s) return null;
@@ -122,6 +123,7 @@ export default function AdminSettings() {
         profileListingOrder: res?.profileListingOrder === 'real_first' ? 'real_first' : 'latest',
         signupTarget: String(res?.signupTarget ?? 10),
         matchmakerRetentionDays: String(res?.matchmakerRetentionDays ?? 60),
+        verificationPendingCap: String(res?.verificationPendingCap ?? 3),
         seederEnabled: !!res?.seederEnabled,
         seederDailyCount: String(res?.seederDailyCount ?? 5),
         seederFemaleCount: String(res?.seederFemaleCount ?? 4),
@@ -346,6 +348,24 @@ export default function AdminSettings() {
                 min={1}
                 max={365}
                 hint="Covers unconfirmed submissions and confirmed ones still awaiting review. The subject's confirmation email states this number."
+              />
+            </Card>
+
+            <Card
+              icon={ShieldCheck}
+              title="Verification uploads"
+              blurb="How many selfie / ID submissions one member may have waiting for review at once. Reviewed submissions free their slot. Uploads are also byte-checked server-side — only real JPEG, PNG or WebP images are accepted."
+              onSave={() => saveCard('verification', ['verificationPendingCap'])}
+              saving={cs('verification').saving}
+              msg={cs('verification').msg}
+            >
+              <NumberField
+                label="Max pending submissions per member"
+                value={s.verificationPendingCap}
+                onChange={(v) => set('verificationPendingCap', v)}
+                min={1}
+                max={20}
+                hint="Default 3. A member at the cap is told politely to wait for a review before sending more."
               />
             </Card>
 

@@ -33,6 +33,33 @@ function verificationSubmit(): void
         je('Photo must be under 1.5 MB.', 400);
     }
 
+    // Phase 3.8 (critic §1.11): sniff the ACTUAL bytes, exactly like
+    // photoUpload() (routes/profiles.php) — before this, any arbitrary
+    // bytes (a renamed executable, a text file) were accepted and stored
+    // as a "verification photo". The data: prefix and the member's word
+    // are attacker-controlled; the magic bytes are not. A polyglot that
+    // passes the sniff must still decode as a real image.
+    $mime = sniffImageMime($bytes);
+    if (!isset(PHOTO_ALLOWED[$mime])) {
+        je('Photo must be a JPEG, PNG or WebP image.', 400);
+    }
+    $info = @getimagesizefromstring($bytes);
+    if ($info === false || (int)$info[0] < 1 || (int)$info[1] < 1) {
+        je('That file is not a readable image.', 400);
+    }
+
+    // Phase 3.8: per-user cap on PENDING submissions (Admin → Settings,
+    // verification_pending_cap, default 3). Without it a member could
+    // accumulate unbounded 1.5 MB encrypted rows/files awaiting review.
+    // Reviewed rows free their slot — the cap is on the review queue the
+    // member can create, not on lifetime submissions.
+    $cap = function_exists('siteSettingInt') ? siteSettingInt('verification_pending_cap', 3, 1, 20) : 3;
+    $pending = db()->prepare("SELECT COUNT(*) AS n FROM verifications WHERE user_id = ? AND status = 'pending' AND kind IN ('selfie', 'id_document')");
+    $pending->execute([$user['uid']]);
+    if ((int)($pending->fetch()['n'] ?? 0) >= $cap) {
+        je("You already have {$cap} verification submissions awaiting review. Please wait for those to be reviewed before sending more.", 429);
+    }
+
     $uploadDir = trim((string)(getenv('UPLOAD_DIR') ?: (__DIR__ . '/../uploads')));
     if (!is_dir($uploadDir) && !mkdir($uploadDir, 0775, true) && !is_dir($uploadDir)) {
         throw new RuntimeException('Unable to create uploads directory.');
