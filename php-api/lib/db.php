@@ -549,13 +549,29 @@ function touchLastActive(string $uid): void
     }
 }
 
+// Stored datetimes are UTC ('Y-m-d H:i:s', written by UTC_TIMESTAMP()),
+// but this host's PHP default timezone is not UTC — a bare strtotime()
+// reads them as local wall time and shifts the instant by the offset
+// (2026-12-18: presence showed a member "online" ~5h after her real last
+// activity, and lastActiveIso re-emitted the shifted instant). Parse
+// naive stored strings as UTC, explicitly.
+function utcStrtotime($ts)
+{
+    if ($ts === null || $ts === '') return false;
+    $s = trim((string)$ts);
+    if (preg_match('/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2})?$/', $s)) {
+        $s = str_replace('T', ' ', $s) . ' UTC';
+    }
+    return strtotime($s);
+}
+
 // Honest activity bucket — never an exact timestamp, never fake precision.
 // NULL (never recorded) returns null so the UI shows nothing rather than
 // claiming a member is inactive.
 function lastActiveLabel($ts): ?string
 {
     if ($ts === null || $ts === '') return null;
-    $t = strtotime((string)$ts);
+    $t = utcStrtotime($ts);
     if ($t === false) return null;
     $age = time() - $t;
     if ($age < 0) $age = 0; // clock skew — never claim the future
@@ -571,7 +587,7 @@ function lastActiveLabel($ts): ?string
 function lastActiveIso($ts): ?string
 {
     if ($ts === null || $ts === '') return null;
-    $t = strtotime((string)$ts);
+    $t = utcStrtotime($ts);
     if ($t === false) return null;
     return gmdate('Y-m-d\TH:i:s\Z', $t);
 }
@@ -589,7 +605,7 @@ function presenceFor(?array $viewer, string $ownerId, $lastActiveAt, bool $owner
     $viewerId = (string)$viewer['uid'];
     if ($viewerId !== $ownerId && !mutualInterest($viewerId, $ownerId)) return null;
     if ($lastActiveAt === null || $lastActiveAt === '') return null;
-    $t = strtotime((string)$lastActiveAt);
+    $t = utcStrtotime($lastActiveAt);
     if ($t === false) return null;
     $age = max(0, time() - $t);
     $state = $age < 300 ? 'online' : ($age < 86400 ? 'today' : ($age < 7 * 86400 ? 'week' : 'earlier'));
