@@ -33,7 +33,6 @@ import { ROUTE_SEO, SHARED_NAV, SITE_URL } from '../src/data/routeSeo.js';
 import { landingRouteSeo } from '../src/data/landingRouteSeo.js';
 import { CITIES, COUNTRIES, locationRouteSeo, buildLocationSections, buildLocationFaq, locationMetaDesc, locationCountryTitle } from '../src/data/locationSeo.js';
 import { placeWithArticle } from '../src/data/placeGrammar.js';
-import { readFileSync } from 'fs';
 import { fileURLToPath as __f2u } from 'url';
 import { LANDING_PAGE_META } from '../src/pages/landing/landingPageMeta.js';
 import { tagLandingSeo, tagPagesForPlace, placeForTagSlug, TAG_PLACES } from '../src/data/tagLandingPages.js';
@@ -80,26 +79,21 @@ function richText(text) {
 // document, canonical tag included, which told Google to index each of them AS the
 // homepage - so none of the 14 could rank for their own keywords.
 // Location pages: ALL curated locations in locationSeo.js (~143 cities + ~37
-// countries), each with a unique community note. Member counts come from a
-// committed snapshot (scripts/snapshot-locations.mjs); locations with no
-// members yet get count 0 and a "be the first" CTA. Curated list, not
-// member free-text — a spammer cannot manufacture a page by typing a city.
-const SNAP = JSON.parse(
-  readFileSync(join(__dirname, '..', 'src', 'data', 'locationSnapshot.json'), 'utf8'),
-);
-const ALL_LOCATIONS = {
-  cities: CITIES.map((c) => ({ ...c, count: SNAP.cities[c.slug] || 0 })),
-  countries: COUNTRIES.map((c) => ({ ...c, count: SNAP.countries[c.slug] || 0 })),
-};
+// countries), each with a unique community note. Member counts are LIVE:
+// ALL_LOCATIONS is built below from GET /api/profiles/locations — the same
+// endpoint the /locations hub renders (Phase 5.1 retired the committed
+// locationSnapshot.json; a build must never bake a stale file's numbers
+// into served pages). Locations with no members yet get count 0 and a
+// "be the first" CTA. Curated list, not member free-text — a spammer
+// cannot manufacture a page by typing a city.
 
 // Dynamic location pages (2026-11-09, Syed's call): cities/countries with
 // real profiles that are NOT in the curated list get a page too, prerendered
 // like curated ones. CI has no database access, so the source is the PUBLIC
-// /api/profiles endpoint — the same pattern scripts/snapshot-locations.mjs
-// uses (its snapshot is committed; this fetch is live at build time, so a
-// new city is prerendered on the very next deploy). A fetch failure must NOT
-// fail the build: dynamic pages fall back to client-rendered (still
-// indexable at runtime) and the next deploy retries.
+// /api/profiles endpoint, fetched live at build time — a new city is
+// prerendered on the very next deploy. A fetch failure must NOT fail the
+// build: dynamic pages fall back to client-rendered (still indexable at
+// runtime) and the next deploy retries.
 const DYNAMIC_API = process.env.DYNAMIC_LOCATIONS_API || 'https://shiarishta.com/api/profiles';
 
 const SLUG_CHAR_MAP = { 'ß': 'ss', 'æ': 'ae', 'œ': 'oe', 'ø': 'o', 'đ': 'd', 'ł': 'l', 'þ': 'th', 'ð': 'd' };
@@ -267,6 +261,57 @@ async function fetchDynamicLocations() {
 
 const DYNAMIC_LOCATIONS = await fetchDynamicLocations();
 
+// Curated location counts, LIVE (2026-12-18): GET /api/profiles/locations —
+// the Phase 5.1 canonical-predicate endpoint the /locations hub renders —
+// fetched at build time so the prerendered shell and the runtime page read
+// the same numbers from the same source. The committed locationSnapshot.json
+// this used to read was deleted by Phase 5.1; a stale file must never come
+// back as a build input. Fallback chain, all live data: the roster sweep's
+// counts (same public API, bucketed over the whole browsable roster) when
+// the endpoint is unreachable or misshapen, then zeros when the API is down
+// entirely — in which case zero-count pages ship noindex (below) and the
+// runtime page corrects the numbers on load. A failed fetch must NOT fail
+// the build, exactly like the dynamic sweep above.
+async function fetchLocationCounts() {
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 20000);
+    try {
+      const res = await fetch(`${DYNAMIC_API}/locations`, {
+        headers: { Accept: 'application/json' },
+        signal: ctrl.signal,
+      });
+      if (!res.ok) throw new Error(`${DYNAMIC_API}/locations returned ${res.status}`);
+      const d = await res.json();
+      if (!d || typeof d.cities !== 'object' || typeof d.countries !== 'object') {
+        throw new Error('locations endpoint returned an unexpected shape');
+      }
+      return { cities: d.cities, countries: d.countries, source: 'endpoint' };
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch (err) {
+    console.warn(`location counts: live endpoint fetch failed (${err.message}) — falling back to the roster sweep counts.`);
+    if (DYNAMIC_LOCATIONS.live) {
+      return {
+        cities: Object.fromEntries(DYNAMIC_LOCATIONS.liveCounts.cities),
+        countries: Object.fromEntries(DYNAMIC_LOCATIONS.liveCounts.countries),
+        source: 'roster-sweep',
+      };
+    }
+    return { cities: {}, countries: {}, source: 'none' };
+  }
+}
+const LOCATION_COUNTS = await fetchLocationCounts();
+console.log(
+  `location counts: source=${LOCATION_COUNTS.source}, ` +
+  `${Object.keys(LOCATION_COUNTS.cities).length} cities / ${Object.keys(LOCATION_COUNTS.countries).length} countries with members`,
+);
+const ALL_LOCATIONS = {
+  cities: CITIES.map((c) => ({ ...c, count: LOCATION_COUNTS.cities[c.slug] || 0 })),
+  countries: COUNTRIES.map((c) => ({ ...c, count: LOCATION_COUNTS.countries[c.slug] || 0 })),
+};
+
 // Live community totals for the homepage hero (2026-11-11 sweep fix): the
 // member count used to exist only in the React render, so the served HTML
 // showed crawlers and first paint NO number at all. Same source the client
@@ -316,8 +361,9 @@ const ALL = {
 // "index, follow" here — the audit's noindex never reached the raw HTML.
 // Counts come from the SAME live roster fetch as the dynamic pages
 // (bucketed over the whole browsable roster, curated slugs included);
-// the committed snapshot is only a fallback when that fetch failed, and
-// dynamic routes have profiles by construction. Countries are counted
+// the curated counts above (live locations endpoint) are the fallback
+// when that fetch failed, and dynamic routes have profiles by
+// construction. Countries are counted
 // through the alias groups, so "UK" profiles keep the united-kingdom
 // page indexable exactly as the merged filter sees them.
 for (const [route, meta] of Object.entries(ALL)) {

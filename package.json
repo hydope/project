@@ -22,7 +22,6 @@
     "measure:vitals": "node scripts/measure-vitals.mjs",
     "build:llms": "node scripts/build-llms-txt.mjs",
     "verify:landing-seo": "node scripts/verify-landing-seo.mjs",
-    "snapshot:locations": "node scripts/snapshot-locations.mjs",
     "verify:locations": "node scripts/verify-location-pages.mjs"
   },
   "engines": {

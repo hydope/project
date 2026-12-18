@@ -1,4 +1,4 @@
-// Unit tests: analytics queue + profile completeness scoring.
+// Unit tests: analytics queue, segmented-input helpers, SEO resolution.
 // Pure Node — no browser, no server, no network.
 const assert = require('node:assert/strict');
 const path = require('node:path');
@@ -45,7 +45,7 @@ fs.writeFileSync(path.join(seoTmp, 'package.json'), JSON.stringify({ type: 'modu
 
 (async () => {
   const { createAnalytics, captureFirstTouch, signupAttribution } = await import('file:///' + path.join(tmp, 'analytics.mjs').replace(/\\/g, '/'));
-  const { computeProfileCompleteness } = await import('file:///' + path.join(tmp, 'onboardingData.mjs').replace(/\\/g, '/'));
+  const onboardingData = await import('file:///' + path.join(tmp, 'onboardingData.mjs').replace(/\\/g, '/'));
   const { daysInMonth, applyDobPart, dobIso, splitDobParts, dobPartsFromDraft, emptyDobParts } = await import('file:///' + path.join(tmp, 'dobParts.mjs').replace(/\\/g, '/'));
   const { parseHeightToCm, heightPartsToCm, cmToHeightParts, heightStringToParts } = await import('file:///' + path.join(tmp, 'height.mjs').replace(/\\/g, '/'));
   const { normalizeCitizenship, addCitizenship } = await import('file:///' + path.join(tmp, 'citizenship.mjs').replace(/\\/g, '/'));
@@ -164,17 +164,15 @@ fs.writeFileSync(path.join(seoTmp, 'package.json'), JSON.stringify({ type: 'modu
   delete globalThis.document;
   pass('signupAttribution sends first-touch host and landing path');
 
-  // 4. Completeness scoring is ordered, bounded, and numeric.
-  const empty = computeProfileCompleteness({});
-  const full = computeProfileCompleteness({
-    displayName: 'Aaliyah', bio: 'Salam', city: 'Chicago', country: 'US',
-    sect: 'shia', religiosity: 'devout', prayer: 'five', education: 'masters',
-    maritalStatus: 'never', children: 'none', intentions: 'marriage',
-  });
-  assert.equal(typeof empty, 'number');
-  assert.ok(empty < full, `empty (${empty}) should score below filled (${full})`);
-  assert.ok(full > 0 && full <= 100);
-  pass(`completeness scoring: empty=${empty}, filled=${full}`);
+  // 4. Completeness is SERVER-ONLY (Phase 1.4, 2026-12-17): the client
+  // formula computeProfileCompleteness was deleted because it scored the
+  // same profile differently from the server percent in the same minute.
+  // The invariant this test now guards is the deletion itself — a locally
+  // computed rival number must never come back. The one completeness
+  // number is GET /api/users/me/completeness.
+  assert.equal(onboardingData.computeProfileCompleteness, undefined,
+    'client completeness formula must not exist — server percent only');
+  pass('completeness is server-only: no client formula in onboardingData');
 
   // 5. Segmented DOB: a PARTIAL pick must survive (2026-11-13 P0 regression
   // guard — the first segmented picker derived the parts from the assembled

@@ -53,12 +53,13 @@ if (existsSync(sitemapPath)) {
   // manifest the prerenderer and the sitemap generator use, rather than
   // re-deriving the route set from strings — that is how 14 location pages were
   // reported as "stale" while genuinely existing.
-  const SNAP = JSON.parse(
-    await readFile(join(ROOT, 'src', 'data', 'locationSnapshot.json'), 'utf8'),
-  );
+  // Only the route SET matters here, and locationRouteSeo ships every curated
+  // location regardless of its member count — so counts are 0 placeholders.
+  // (The prerenderer's counts are live API data since Phase 5.1 retired the
+  // committed locationSnapshot.json; this check never needed them.)
   const ALL_LOCATIONS = {
-    cities: CITIES.map((c) => ({ ...c, count: SNAP.cities[c.slug] || 0 })),
-    countries: COUNTRIES.map((c) => ({ ...c, count: SNAP.countries[c.slug] || 0 })),
+    cities: CITIES.map((c) => ({ ...c, count: 0 })),
+    countries: COUNTRIES.map((c) => ({ ...c, count: 0 })),
   };
   const SHIPPED = new Set([
     ...Object.keys({ ...ROUTE_SEO, ...landingRouteSeo(LANDING_PAGE_META), ...locationRouteSeo(ALL_LOCATIONS) })

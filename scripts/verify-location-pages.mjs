@@ -7,11 +7,24 @@
  * location with zero members would publish an empty one. Google scaled exactly
  * this down in the March 2024 core update.
  *
- * So pages exist only for REAL locations in the committed snapshot, and each
- * page must link to a LIVE filtered listing. These assertions fail if that
- * guarantee is ever weakened back into "any string a member types".
+ * So an INDEXABLE page exists only for a location with live members behind
+ * it, and each page must link to a LIVE filtered listing. "Live members" is
+ * read from GET /api/profiles/locations — the Phase 5.1 canonical-predicate
+ * endpoint the /locations hub renders. (Until 2026-12-18 this script read a
+ * committed locationSnapshot.json; Phase 5.1 deleted that file, and a stale
+ * committed count must never again be the thing this guard trusts.) These
+ * assertions fail if the guarantee is ever weakened back into "any string a
+ * member types".
+ *
+ * Curated locations with no members still get a prerendered shell — by
+ * design (2026-11-11) it carries noindex and a "be the first" CTA, and the
+ * runtime page takes over for JS visitors. The guard below asserts the
+ * shell stays noindex rather than asserting it does not exist.
+ *
+ * Run after a build:  npm run verify:locations
+ * Endpoint override:   LOCATIONS_API=https://…/api/profiles/locations
  */
-import { readFile } from 'fs/promises';
+import { readFile, readdir } from 'fs/promises';
 import { existsSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
@@ -20,9 +33,7 @@ import { CITIES, COUNTRIES, findCity, findCountry } from '../src/data/locationSe
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, '..');
 const DIST = join(__dirname, '..', 'dist');
-const SNAP = JSON.parse(
-  await readFile(join(__dirname, '..', 'src', 'data', 'locationSnapshot.json'), 'utf8'),
-);
+const LOCATIONS_API = process.env.LOCATIONS_API || 'https://shiarishta.com/api/profiles/locations';
 
 let pass = 0;
 let fail = 0;
@@ -42,20 +53,61 @@ check('an unknown country never resolves',
   findCountry('Wakanda') === null && findCountry('united kingdom')?.slug === 'united-kingdom',
   'country lookup is wrong');
 
-// Only snapshotted locations may be published.
+// Live member counts — the same source the hub and the prerender read.
+// This is a manual verification tool, so an unreachable or misshapen
+// endpoint fails LOUDLY (exit 1) instead of silently verifying nothing.
+let counts;
+try {
+  const res = await fetch(LOCATIONS_API, { headers: { Accept: 'application/json' } });
+  if (!res.ok) throw new Error(`${LOCATIONS_API} returned ${res.status}`);
+  const d = await res.json();
+  if (!d || typeof d.cities !== 'object' || typeof d.countries !== 'object') {
+    throw new Error('unexpected response shape');
+  }
+  counts = d;
+} catch (err) {
+  console.error(`FAIL  live location counts unavailable (${err.message}) — cannot verify location pages against live data.`);
+  process.exit(1);
+}
+const liveCount = (kind, slug) => Number(counts[kind]?.[slug] || 0);
+
+// Only locations with live members may be published as indexable pages.
 const expected = [
-  ...Object.keys(SNAP.cities).map((s) => `/city/${s}`),
-  ...Object.keys(SNAP.countries).map((s) => `/country/${s}`),
+  ...CITIES.filter((c) => liveCount('cities', c.slug) > 0).map((c) => `/city/${c.slug}`),
+  ...COUNTRIES.filter((k) => liveCount('countries', k.slug) > 0).map((k) => `/country/${k.slug}`),
 ];
 const missing = expected.filter((r) => !existsSync(join(DIST, r.slice(1), 'index.html')));
 check('every location with members has a page', missing.length === 0, missing.join(', '));
 
-// And nothing else may be published.
-const allowed = new Set(expected.map((r) => r.slice(1)));
-const orphans = ['city', 'country']
-  .flatMap((kind) => CITIES.concat(COUNTRIES).map((x) => `${kind}/${x.slug}`))
-  .filter((d) => !allowed.has(d) && existsSync(join(DIST, d, 'index.html')));
-check('no location page exists without members behind it', orphans.length === 0, orphans.join(', '));
+// Zero-member shells: a curated page with nobody behind it may exist ONLY
+// as a noindex shell. An indexable empty page is the doorway shape.
+const indexableEmpty = [];
+for (const [kind, list, map] of [['city', CITIES, 'cities'], ['country', COUNTRIES, 'countries']]) {
+  for (const loc of list) {
+    if (liveCount(map, loc.slug) > 0) continue;
+    const file = join(DIST, kind, loc.slug, 'index.html');
+    if (!existsSync(file)) continue;
+    const html = await readFile(file, 'utf8');
+    if (!/noindex/.test(html)) indexableEmpty.push(`/${kind}/${loc.slug}`);
+  }
+}
+check('no indexable location page exists without members behind it',
+  indexableEmpty.length === 0, indexableEmpty.join(', '));
+
+// Dynamic (non-curated) pages exist only where a member profile created
+// them — every such directory in dist must have live members behind it.
+const curatedSlugs = { city: new Set(CITIES.map((c) => c.slug)), country: new Set(COUNTRIES.map((k) => k.slug)) };
+const memberlessDynamic = [];
+for (const [kind, map] of [['city', 'cities'], ['country', 'countries']]) {
+  const dir = join(DIST, kind);
+  if (!existsSync(dir)) continue;
+  for (const slug of await readdir(dir)) {
+    if (curatedSlugs[kind].has(slug)) continue;
+    if (liveCount(map, slug) <= 0) memberlessDynamic.push(`/${kind}/${slug}`);
+  }
+}
+check('no dynamic location page exists without members behind it',
+  memberlessDynamic.length === 0, memberlessDynamic.join(', '));
 
 // Each page must canonicalise to itself and link to a live filtered listing.
 const badCanonical = [];
@@ -99,8 +151,8 @@ if (existsSync(hubPath)) {
 // Every page must be reachable from the hub, the homepage, or the sitemap.
 // The static public/sitemap.xml was retired 2026-11-15 (G10); the only
 // sitemap served is the dynamic API one, which lists every city/country
-// with a qualifying member profile — exactly this snapshot's set — so
-// snapshot places are sitemap-covered by construction.
+// with a qualifying member profile — exactly the live endpoint's set — so
+// those places are sitemap-covered by construction.
 const sitemapPath = join(ROOT, 'public', 'sitemap.xml');
 const sitemap = existsSync(sitemapPath)
   ? await readFile(sitemapPath, 'utf8')
