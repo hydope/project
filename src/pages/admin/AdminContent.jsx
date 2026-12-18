@@ -350,7 +350,7 @@ export default function AdminContent() {
                   className="input flex-1 min-w-[200px]" placeholder="Cover image URL (https://…)" aria-label="Cover image URL" />
                 <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold border border-line/30 text-muted cursor-pointer hover:border-primary">
                   <ImageIcon className="w-3.5 h-3.5" /> Upload
-                  <input type="file" accept="image/*" className="hidden" onChange={(e) => {
+                  <input type="file" accept="image/*" className="sr-file-input" onChange={(e) => {
                     const f = e.target.files?.[0];
                     if (!f) return;
                     const rd = new FileReader();

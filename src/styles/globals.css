@@ -4391,3 +4391,22 @@ button, a, input, select, textarea {
   .hp-stats-note { margin-top: 0.75rem; }
   .hp-section { padding-inline: 1rem; }
 }
+
+/* ── Programmatic file inputs (Dec 18 fix batch, item 8) ──────────────
+   Every upload control on the site pairs a visible button with a file
+   input the button opens via ref.click(). Those inputs used Tailwind's
+   `hidden` (display:none) — and iOS Safari / WKWebView silently ignore
+   a programmatic click on a display:none file input, so "Upload a
+   photo" did nothing at all on phones: no picker, no dialog, no error.
+   Desktop Chrome tolerates it, which is why it survived two audits.
+   This class keeps the input rendered (1×1, transparent, off-flow) so
+   the click is honoured everywhere. NEVER put display:none (or the
+   `hidden` class) on a file input a button opens programmatically —
+   scripts/test-phase2-contracts.cjs enforces it. */
+.sr-file-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  overflow: hidden;
+}

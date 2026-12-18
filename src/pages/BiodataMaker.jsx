@@ -706,7 +706,7 @@ export default function BiodataMaker() {
                     className="btn btn-primary btn-sm flex items-center gap-2">
                     <Upload className="w-4 h-4" /> {photo ? 'Change photo' : 'Upload photo'}
                   </button>
-                  <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={onPhoto} />
+                  <input ref={fileRef} type="file" accept="image/*" className="sr-file-input" onChange={onPhoto} />
                   <p className="text-[11px] mt-1.5 leading-relaxed" style={{ color: 'var(--color-ink-tertiary)' }}>
                     Optional. Fits automatically into your biodata design.
                     {isLoggedIn ? ' Saved securely to your account.' : ' Stored only in this browser.'}

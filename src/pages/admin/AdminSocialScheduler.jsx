@@ -932,7 +932,7 @@ export default function AdminSocialScheduler() {
           <div className="flex flex-wrap items-center gap-3 mt-3">
             <label className="btn px-3 py-1.5 text-sm cursor-pointer">
               {uploading ? 'Uploading…' : media ? `Media: ${media.mediaType} attached` : 'Attach video (videos only)'}
-              <input type="file" accept="video/mp4,video/quicktime,video/webm" className="hidden" onChange={onMedia} />
+              <input type="file" accept="video/mp4,video/quicktime,video/webm" className="sr-file-input" onChange={onMedia} />
             </label>
             {media && (
               <button type="button" className="text-xs underline" onClick={() => setMedia(null)}>Remove media</button>

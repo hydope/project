@@ -150,7 +150,7 @@ export default function VideoUpload() {
         {err && <p className="text-sm font-medium" style={{ color: 'var(--color-danger, #dc2626)' }} role="alert">{err}</p>}
       </div>
 
-      <input ref={inputRef} type="file" accept="video/mp4,video/webm" onChange={onPick} className="hidden" />
+      <input ref={inputRef} type="file" accept="video/mp4,video/webm" onChange={onPick} className="sr-file-input" />
     </div>
   );
 }

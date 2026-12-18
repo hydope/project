@@ -297,7 +297,7 @@ export default function PhotoUpload() {
         </div>
       )}
 
-      <input ref={inputRef} type="file" accept="image/jpeg,image/png,image/webp" onChange={onPick} className="hidden" />
+      <input ref={inputRef} type="file" accept="image/jpeg,image/png,image/webp" onChange={onPick} className="sr-file-input" />
     </div>
   );
 }

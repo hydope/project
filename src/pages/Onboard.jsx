@@ -1482,7 +1482,7 @@ function StepPhotoUpload() {
 
   return (
     <Field label="Your photo" hint="A photo helps families recognise you — optional, and you control who sees it. Add one now or later from Settings; it follows the visibility rules you pick below.">
-      <input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={onFile} aria-label="Upload a profile photo" />
+      <input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp" className="sr-file-input" onChange={onFile} aria-label="Upload a profile photo" />
       {photo ? (
         <div className="flex items-center gap-4">
           <img src={apiUrl(photo)} alt="Your profile photo" className="w-20 h-20 rounded-xl object-cover"
@@ -1578,7 +1578,7 @@ function StepVideoUpload() {
 
   return (
     <Field label="A short video (optional)" hint="Up to 30 seconds — a hello, a few words about yourself. Same privacy as your photo: it follows the visibility rules you pick below. One video per profile; uploading a new one replaces it.">
-      <input ref={fileRef} type="file" accept="video/mp4,video/webm" className="hidden" onChange={onFile} aria-label="Upload a profile video" />
+      <input ref={fileRef} type="file" accept="video/mp4,video/webm" className="sr-file-input" onChange={onFile} aria-label="Upload a profile video" />
       {video ? (
         <div className="flex items-start gap-4">
           <video src={videoUrl || undefined} controls playsInline preload="metadata"

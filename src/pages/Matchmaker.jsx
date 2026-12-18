@@ -276,7 +276,7 @@ export default function Matchmaker() {
                         </div>
                         {photoErr && <p className="text-xs font-medium" style={{ color: 'var(--color-danger, #dc2626)' }} role="alert">{photoErr}</p>}
                       </div>
-                      <input ref={photoInputRef} type="file" accept="image/jpeg,image/png,image/webp" onChange={onPickPhoto} className="hidden" />
+                      <input ref={photoInputRef} type="file" accept="image/jpeg,image/png,image/webp" onChange={onPickPhoto} className="sr-file-input" />
                     </div>
                   </>
                 )}

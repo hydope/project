@@ -951,7 +951,7 @@ function ChatPane({ convo, messages, onBack, onSend, onSendImage, onBlock, onUnm
       {/* Composer */}
       <form onSubmit={e => { e.preventDefault(); if (draft.trim() && !sending) { onSend(draft); setDraft(''); } }}
         className="flex items-end gap-2 p-3 flex-shrink-0" style={{ borderTop: '1px solid var(--color-border)', background: 'var(--color-surface)' }}>
-        <input ref={imageRef} type="file" accept="image/jpeg,image/png,image/webp" className="hidden" aria-label="Attach a photo"
+        <input ref={imageRef} type="file" accept="image/jpeg,image/png,image/webp" className="sr-file-input" aria-label="Attach a photo"
           onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) onSendImage?.(f); }} />
         <button type="button" onClick={() => imageRef.current?.click()} disabled={sending} aria-label="Send a photo"
           className="btn btn-ghost flex-shrink-0" title="Send a photo">
