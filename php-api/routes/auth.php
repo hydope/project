@@ -476,6 +476,20 @@ function authReset(): void
     db()->prepare('UPDATE users SET password_hash = ?, password_reset_token = NULL, password_reset_expires = NULL WHERE id = ?')
         ->execute([$hash, $user['id']]);
 
+    // Phase 3.4 (critic §1.8): a password RESET must revoke every existing
+    // session/token, mirroring authChangePassword() — otherwise a stolen
+    // session survives the victim's reset for the token's remaining life
+    // (JWT TTL 7d / cookie 30d). Reset keeps NO session, not even a
+    // caller's: the reset flow is used precisely when the account may be
+    // compromised, so every recorded token is denylisted (keepHash=null).
+    $revoked = 0;
+    if (function_exists('revokeUsersOtherTokens')) {
+        $revoked = revokeUsersOtherTokens((string)$user['id'], null);
+    }
+    if (function_exists('auditLog')) {
+        auditLog('user.password_reset', 'user', (string)$user['id'], ['sessionsRevoked' => $revoked]);
+    }
+
     json(['ok' => true, 'message' => 'Password updated. You can sign in with your new password.']);
 }
 
