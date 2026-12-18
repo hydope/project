@@ -63,6 +63,9 @@ ignore_user_abort(true);
 set_time_limit(0);
 
 try {
+    // Run start (UTC, MySQL format) — the heartbeat tally counts only
+    // targets whose rows this run actually touched (Phase 0.4).
+    $runStartedAt = gmdate('Y-m-d H:i:s');
     // VIDEOS ONLY (2026-12-15): cancel queued image/text first.
     $cancelledNonVideo = socialCancelNonVideoQueued();
     // Due = scheduled time reached AND the post still has work: fresh
@@ -150,19 +153,20 @@ try {
         $purge = ['error' => 'purge sweep failed'];
     }
     $processed = count($summary) + (int)($watchdog['retried'] ?? 0);
-    // Autopilot fallback generation, hourly self-gated (2026-12-15):
+    // Autopilot videos-only sweep, hourly self-gated (2026-12-15):
     // social-autopilot-cron.php had NO trigger wired anywhere in the
-    // repo, so fallback generation + the storage watchdog silently
-    // never ran. Riding the publish cron (which demonstrably fires)
-    // fixes that without a new workflow; socialAutopilotRun() itself
-    // no-ops when autopilot is OFF.
+    // repo, so the sweep silently never ran. Riding the publish cron
+    // (which demonstrably fires) fixes that without a new workflow.
+    // Phase 0.4 (2026-12-17): the last-run stamp is written AFTER the
+    // sweep succeeds — stamping it before the run meant even a
+    // throwing run suppressed the next hour's attempt.
     $autopilot = ['skipped' => 'not due'];
     try {
         $lastAuto = socialStateGet('autopilot_last_run_at');
         $lastTs = $lastAuto ? strtotime($lastAuto . ' UTC') : false;
         if ($lastTs === false || time() - $lastTs >= 3300) {
+            $autopilot = socialAutopilotVideosOnlySweep();
             socialStateSet('autopilot_last_run_at', gmdate('Y-m-d H:i:s'));
-            $autopilot = socialAutopilotRun();
         }
     } catch (Throwable $e) {
         error_log('[social-publish-cron] autopilot failed: ' . substr($e->getMessage(), 0, 160));
@@ -170,11 +174,26 @@ try {
     }
     // Heartbeat LAST: the admin's "publisher last ran" reads this row,
     // so it is written only once the run's real work is done.
-    socialRecordHeartbeat($processed, true, $isCli ? 'cli' : 'http');
+    // Phase 0.4 (2026-12-17, critic report Finding 8): the heartbeat
+    // used to hardcode ok=true and count attempts as successes. It now
+    // tallies this run's actual target outcomes: ok only when at
+    // least one target was attempted and none failed; a run that
+    // attempted nothing is ok=false with reason=queue_empty, so the
+    // admin panel can tell "cron alive, queue empty" from "publishing
+    // is working" — and from a run full of failures.
+    $tally = socialRunTally($runStartedAt);
+    $hbOk = $tally['attempted'] > 0 && $tally['failed'] === 0;
+    $hbReason = $tally['attempted'] === 0 ? 'queue_empty' : ($tally['failed'] > 0 ? 'target_failures' : null);
+    socialRecordHeartbeat($processed, $hbOk, $isCli ? 'cli' : 'http', [
+        'attempted' => $tally['attempted'],
+        'succeeded' => $tally['succeeded'],
+        'failed' => $tally['failed'],
+        'reason' => $hbReason,
+    ]);
     echo json_encode(['ok' => true, 'processed' => $processed, 'posts' => $summary, 'purge' => $purge, 'watchdog' => $watchdog, 'reconcile' => $reconcile, 'autopilot' => $autopilot, 'cancelledNonVideo' => $cancelledNonVideo]) . ($isCli ? "\n" : '');
 } catch (Throwable $e) {
     error_log('[social-publish-cron] ' . $e->getMessage());
-    socialRecordHeartbeat(0, false, $isCli ? 'cli' : 'http');
+    socialRecordHeartbeat(0, false, $isCli ? 'cli' : 'http', ['attempted' => 0, 'succeeded' => 0, 'failed' => 0, 'reason' => 'run_failed']);
     http_response_code(500);
     echo json_encode(['ok' => false, 'error' => 'publish run failed']) . ($isCli ? "\n" : '');
 }

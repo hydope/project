@@ -815,6 +815,9 @@ function socialPostsList(): void
         'ok' => true,
         'posts' => $out,
         'publisher' => socialHeartbeatPayload(socialPublisherHeartbeat(), time()),
+        // Last-24h per-platform truth (Phase 0.4, 2026-12-17): read
+        // from the same target rows the heartbeat tally uses.
+        'publisherLastDay' => function_exists('socialLastDayByPlatform') ? socialLastDayByPlatform() : [],
         'deadTargets' => $dead,
         'deadTotal' => (int)(db()->query("SELECT COUNT(*) FROM social_post_targets WHERE status = 'dead'")->fetchColumn() ?: 0),
         'failureSummary' => socialFailureSummary(),
@@ -1494,6 +1497,7 @@ function socialRetryAllFailed(): void
 function socialRunPublisherNow(): void
 {
     requireAdminUser();
+    $runStartedAt = gmdate('Y-m-d H:i:s');
     $deadline = time() + 55;
     $due = db()->query(
         "SELECT id FROM social_posts
@@ -1518,7 +1522,22 @@ function socialRunPublisherNow(): void
         error_log('[social] run-publisher watchdog failed: ' . substr($e->getMessage(), 0, 120));
     }
     $processed += (int)($watchdog['retried'] ?? 0);
-    if (function_exists('socialRecordHeartbeat')) socialRecordHeartbeat($processed, true, 'admin');
-    auditLog('social.run_publisher', 'social_post', '', ['processed' => $processed]);
-    json(['ok' => true, 'processed' => $processed, 'watchdog' => $watchdog]);
+    // Phase 0.4 (2026-12-17): same heartbeat truth as the cron — ok
+    // only when this run attempted targets and none failed; a run
+    // that attempted nothing records reason=queue_empty.
+    $tally = function_exists('socialRunTally')
+        ? socialRunTally($runStartedAt)
+        : ['attempted' => $processed, 'succeeded' => $processed, 'failed' => 0];
+    $hbOk = $tally['attempted'] > 0 && $tally['failed'] === 0;
+    $hbReason = $tally['attempted'] === 0 ? 'queue_empty' : ($tally['failed'] > 0 ? 'target_failures' : null);
+    if (function_exists('socialRecordHeartbeat')) {
+        socialRecordHeartbeat($processed, $hbOk, 'admin', [
+            'attempted' => $tally['attempted'],
+            'succeeded' => $tally['succeeded'],
+            'failed' => $tally['failed'],
+            'reason' => $hbReason,
+        ]);
+    }
+    auditLog('social.run_publisher', 'social_post', '', ['processed' => $processed, 'attempted' => $tally['attempted'], 'succeeded' => $tally['succeeded'], 'failed' => $tally['failed']]);
+    json(['ok' => true, 'processed' => $processed, 'attempted' => $tally['attempted'], 'succeeded' => $tally['succeeded'], 'failed' => $tally['failed'], 'watchdog' => $watchdog]);
 }

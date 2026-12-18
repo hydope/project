@@ -45,7 +45,7 @@ try {
     // renders/ingest (flag persisted; publishing continues), ≥95%
     // emergency-purge published media regardless of the 72h grace.
     $watchdog = socialStorageWatchdogEvaluate();
-    $out = socialAutopilotRun();
+    $out = socialAutopilotVideosOnlySweep();
     $out['storageWatchdog'] = [
         'tier' => $watchdog['tier'],
         'pct' => $watchdog['pct'],

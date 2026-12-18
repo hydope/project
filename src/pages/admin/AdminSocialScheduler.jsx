@@ -51,6 +51,7 @@ export default function AdminSocialScheduler() {
   const [config, setConfig] = useState({});
   const [posts, setPosts] = useState([]);
   const [publisher, setPublisher] = useState(null);
+  const [publisherLastDay, setPublisherLastDay] = useState([]);
   const [deadTargets, setDeadTargets] = useState([]);
   const [deadTotal, setDeadTotal] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -106,6 +107,7 @@ export default function AdminSocialScheduler() {
     if (list.status === 'fulfilled') {
       setPosts(list.value.posts || []);
       setPublisher(list.value.publisher || null);
+      setPublisherLastDay(list.value.publisherLastDay || []);
       setDeadTargets(list.value.deadTargets || []);
       setDeadTotal(list.value.deadTotal ?? (list.value.deadTargets || []).length);
       setFailureSummary(list.value.failureSummary || null);
@@ -338,9 +340,33 @@ export default function AdminSocialScheduler() {
           ) : (
             <p className="mb-4 text-xs" style={{ color: 'var(--color-ink-secondary)' }}>
               Publisher last ran {publisher.ageSeconds < 60 ? 'just now' : `${Math.floor(publisher.ageSeconds / 60)} min ago`}
-              {publisher.ok ? '' : ' (that run reported an error)'} · {publisher.processed} target(s) processed.
+              {publisher.ok ? '' : publisher.reason === 'queue_empty'
+                ? ' (nothing was due — queue empty, that is not a successful publish)'
+                : publisher.reason === 'target_failures'
+                  ? ` (that run had ${publisher.failed ?? 0} failed target(s))`
+                  : ' (that run reported an error)'}
+              {publisher.attempted != null
+                ? ` · Last run: ${publisher.attempted} attempted, ${publisher.succeeded ?? 0} published, ${publisher.failed ?? 0} failed.`
+                : ` · ${publisher.processed} target(s) processed.`}
             </p>
           )
+        )}
+
+        {/* ── Last-24h truth (Phase 0.4, 2026-12-17) ─────────────
+            Per-platform attempted / published / failed for the last
+            24 hours, read from the same target rows the heartbeat
+            tally uses — so this line and the heartbeat can never
+            tell different stories. */}
+        {publisherLastDay.length > 0 && (
+          <p className="mb-4 text-xs" style={{ color: 'var(--color-ink-secondary)' }}>
+            Last 24 hours:{' '}
+            {publisherLastDay.map((p) => (
+              <span key={p.platform}>
+                {p.platform}: {p.attempted} attempted, {p.published} published, {p.failed} failed{p.skipped ? `, ${p.skipped} skipped` : ''}
+                {' · '}
+              </span>
+            ))}
+          </p>
         )}
 
         {videoFeed && videoFeed.starved && (

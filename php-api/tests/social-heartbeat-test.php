@@ -53,8 +53,24 @@ check('publisher: heartbeat records last_run_at + processed + ok + source',
     && str_contains($publisher, "'processed' => \$processed") && str_contains($publisher, "'source' => \$source"));
 check('publisher: heartbeat write can never fail the run it describes',
     str_contains($publisher, 'The heartbeat must never fail the run it describes.'));
-check('cron: a successful run records an ok heartbeat', str_contains($cron, "socialRecordHeartbeat(\$processed, true,"));
 check('cron: a failed run records a not-ok heartbeat', str_contains($cron, "socialRecordHeartbeat(0, false,"));
+// Phase 0.4 (2026-12-17): ok is no longer hardcoded — the cron derives
+// it from the run's real target tally, and a zero-attempt run records
+// reason=queue_empty instead of a green heartbeat.
+check('cron: heartbeat ok is derived from the run tally, never hardcoded',
+    str_contains($cron, 'socialRunTally($runStartedAt)')
+    && str_contains($cron, "\$hbOk = \$tally['attempted'] > 0 && \$tally['failed'] === 0")
+    && !str_contains($cron, 'socialRecordHeartbeat($processed, true,'));
+check('cron: zero-attempt runs record reason=queue_empty',
+    str_contains($cron, "'queue_empty'") && str_contains($cron, "'target_failures'"));
+check('publisher: tally + last-day helpers exist and read target rows',
+    str_contains($publisher, 'function socialRunTally')
+    && str_contains($publisher, 'function socialLastDayByPlatform')
+    && str_contains($publisher, 'FROM social_post_targets'));
+check('routes: GET /posts exposes the last-24h per-platform truth',
+    str_contains($routes, "'publisherLastDay' =>"));
+check('ui: last-24h truth line is rendered',
+    str_contains($ui, 'publisherLastDay') && str_contains($ui, 'Last 24 hours:'));
 check('routes: GET /posts exposes the publisher heartbeat',
     str_contains($routes, "'publisher' => socialHeartbeatPayload(socialPublisherHeartbeat(), time())"));
 check('routes: GET /posts exposes the dead-letter list',
@@ -64,7 +80,7 @@ check('routes: target payload carries the watchdog counters',
 
 // ── UI contracts ───────────────────────────────────────────────────────
 check('ui: heartbeat state is loaded from the posts response',
-    str_contains($ui, 'setPublisher(list.publisher || null)') && str_contains($ui, 'setDeadTargets(list.deadTargets || [])'));
+    str_contains($ui, 'setPublisher(list.value.publisher || null)') && str_contains($ui, 'setDeadTargets(list.value.deadTargets || [])'));
 check('ui: shows "Publisher last ran … min ago"', str_contains($ui, 'Publisher last ran'));
 check('ui: stale heartbeat renders a red alert', str_contains($ui, 'publisher.stale') && str_contains($ui, 'publishing may be stalled'));
 check('ui: Needs Attention banner lists dead targets', str_contains($ui, 'Needs attention:') && str_contains($ui, 'deadTargets.map('));

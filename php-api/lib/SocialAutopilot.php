@@ -242,108 +242,26 @@ function socialAutopilotTodayCount(string $platform): int
 }
 
 /**
- * One autopilot run: fill the NEXT hour's slot if it is empty.
- * Returns a summary array for the cron log/response.
+ * Videos-only sweep (2026-12-17, fix-plan Phase 0.4).
+ *
+ * This replaces socialAutopilotRun(). That function opened with an
+ * unconditional `return ['ok' => true, …]`, leaving ~90 lines of
+ * image/text fallback generation unreachable below it — dead code
+ * that reported success (critic report Finding 8). The generation
+ * itself stays OFF by Syed's VIDEOS ONLY order (2026-12-15): reels
+ * arrive via /api/social-ingest, and this sweep's only job is to
+ * cancel any non-video posts still queued so nothing image/text can
+ * publish from an earlier queueing. It returns exactly what it did —
+ * no ok is claimed for work that does not exist.
  */
-function socialAutopilotRun(): array
+function socialAutopilotVideosOnlySweep(): array
 {
-    // VIDEOS ONLY (2026-12-15): never generate image/text fallback
-    // posts. Also cancel any non-video posts still queued so nothing
-    // image/text can publish from an earlier queueing.
-    $cancelled = function_exists('socialCancelNonVideoQueued') ? socialCancelNonVideoQueued() : ['posts' => 0, 'targets' => 0];
-    return ['ok' => true, 'skipped' => 'videos only — image/text fallback disabled', 'cancelledNonVideo' => $cancelled];
-    $settings = socialAutopilotSettings();
-    if (empty($settings['enabled'])) {
-        return ['ok' => true, 'skipped' => 'autopilot is OFF'];
-    }
-
-    // Storage watchdog (≥85% of account quota): generation pauses so the
-    // scheduler can never fill the disk; publishing of what's already
-    // queued continues via the publish cron, which ignores this flag.
-    if (function_exists('socialStorageIngestBlocked') && socialStorageIngestBlocked()) {
-        return ['ok' => true, 'skipped' => 'storage watchdog: account usage at/over 85% of quota — generation paused, publishing continues'];
-    }
-
-    // Next hour boundary (UTC) is the slot we fill — unless the admin
-    // Settings panel defines posting slot times, in which case the
-    // next configured slot is the one filled.
-    $slotTs = (int)(floor(time() / 3600) * 3600) + 3600;
-    if (function_exists('socialSchedulerSettings') && function_exists('socialNextSlotTs')) {
-        $slotTimes = socialSchedulerSettings()['slots'] ?? [];
-        if ($slotTimes !== []) {
-            $next = socialNextSlotTs(time(), $slotTimes);
-            if ($next !== null) $slotTs = $next;
-        }
-    }
-    $slot = gmdate('Y-m-d H:i:s', $slotTs);
-
-    // A reel already waiting for this slot wins — reels are the main
-    // format; the fallback generator must not crowd them out.
-    $stmt = db()->prepare("SELECT id FROM social_posts WHERE source = 'autopilot_reel' AND scheduled_at >= ? AND scheduled_at < ? AND status IN ('scheduled','publishing') LIMIT 1");
-    $stmt->execute([$slot, gmdate('Y-m-d H:i:s', $slotTs + 3600)]);
-    if ($stmt->fetch()) {
-        return ['ok' => true, 'skipped' => 'reel already queued for this slot', 'slot' => $slot];
-    }
-    // A fallback post already queued for this slot — idempotent re-runs.
-    $stmt = db()->prepare("SELECT id FROM social_posts WHERE source = 'autopilot' AND scheduled_at = ? AND status IN ('scheduled','publishing') LIMIT 1");
-    $stmt->execute([$slot]);
-    if ($stmt->fetch()) {
-        return ['ok' => true, 'skipped' => 'slot already filled', 'slot' => $slot];
-    }
-
-    // Eligible accounts: platform enabled, under cap, connected, healthy.
-    $targets = [];
-    foreach (['facebook', 'instagram', 'youtube'] as $platform) {
-        $cfg = $settings['platforms'][$platform];
-        if (empty($cfg['enabled'])) continue;
-        if (socialAutopilotTodayCount($platform) >= (int)$cfg['dailyCap']) continue;
-        $stmt = db()->prepare("SELECT * FROM social_accounts WHERE platform = ? AND status = 'connected' ORDER BY created_at ASC LIMIT 1");
-        $stmt->execute([$platform]);
-        $account = $stmt->fetch(PDO::FETCH_ASSOC);
-        if ($account) $targets[$platform] = $account;
-    }
-    if (!$targets) {
-        return ['ok' => true, 'skipped' => 'no eligible connected accounts (caps, disabled, or needs_attention)', 'slot' => $slot];
-    }
-
-    $pillars = socialAutopilotPillars();
-    $pillar = $pillars[(int)gmdate('G') % count($pillars)];
-    $material = socialAutopilotSourceMaterial();
-    $caption = socialAutopilotGenerateCaption($pillar, $material);
-    if ($caption === null) {
-        return ['ok' => true, 'skipped' => 'no unused caption available for pillar ' . $pillar, 'slot' => $slot];
-    }
-
-    // Media decision: generated posts are image/text. YouTube needs a
-    // video, so it only joins when a video exists (reels path) — here it
-    // is dropped from the fallback post.
-    $mediaPath = socialAutopilotFallbackImage();
-    $mediaType = $mediaPath ? 'image' : null;
-    unset($targets['youtube']); // fallback posts are never videos — YouTube only joins via reels
-    if (isset($targets['instagram']) && !$mediaPath) unset($targets['instagram']); // IG requires media
-    if (!$targets) {
-        return ['ok' => true, 'skipped' => 'no platform can take a text/image fallback post this slot', 'slot' => $slot];
-    }
-
-    $postId = uuid();
-    $pdo = db();
-    $pdo->beginTransaction();
-    try {
-        $pdo->prepare(
-            "INSERT INTO social_posts (id, caption, caption_overrides, media_path, media_type, media_url, scheduled_at, status, source, caption_hash, created_by)
-             VALUES (?, ?, NULL, ?, ?, NULL, ?, 'scheduled', 'autopilot', ?, NULL)"
-        )->execute([$postId, $caption, $mediaPath, $mediaType, $slot, socialCaptionHash($caption)]);
-        $ins = $pdo->prepare(
-            "INSERT INTO social_post_targets (id, post_id, social_account_id, platform, status) VALUES (?, ?, ?, ?, 'pending')"
-        );
-        foreach ($targets as $platform => $account) {
-            $ins->execute([uuid(), $postId, $account['id'], $platform]);
-        }
-        $pdo->commit();
-    } catch (Throwable $e) {
-        if ($pdo->inTransaction()) $pdo->rollBack();
-        // caption_hash UNIQUE race — another run filled it first.
-        return ['ok' => false, 'error' => 'autopilot insert failed: ' . substr($e->getMessage(), 0, 160)];
-    }
-    return ['ok' => true, 'created' => $postId, 'slot' => $slot, 'pillar' => $pillar, 'platforms' => array_keys($targets)];
+    $cancelled = function_exists('socialCancelNonVideoQueued')
+        ? socialCancelNonVideoQueued()
+        : ['posts' => 0, 'targets' => 0];
+    return [
+        'ok' => true,
+        'action' => 'videos-only sweep: cancelled queued non-video posts',
+        'cancelledNonVideo' => $cancelled,
+    ];
 }

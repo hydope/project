@@ -1407,19 +1407,112 @@ function socialStateSet(string $key, string $value): void
 
 // ── Publisher heartbeat ─────────────────────────────────────────────────
 
-function socialRecordHeartbeat(int $processed, bool $ok, string $source): void
+function socialRecordHeartbeat(int $processed, bool $ok, string $source, ?array $counts = null): void
 {
     try {
-        socialStateSet('publisher_heartbeat', (string)json_encode([
+        $row = [
             'last_run_at' => gmdate('Y-m-d H:i:s'),
             'processed' => $processed,
             'ok' => $ok,
             'source' => $source,
-        ]));
+        ];
+        // Phase 0.4 (2026-12-17): per-run outcome counts, so "ok" is a
+        // claim about what the run actually did — attempted /
+        // succeeded / failed target tallies plus a machine-readable
+        // reason when ok is false (queue_empty, target_failures,
+        // run_failed). Callers that pass no counts keep the old shape.
+        if ($counts !== null) {
+            $row['attempted'] = (int)($counts['attempted'] ?? 0);
+            $row['succeeded'] = (int)($counts['succeeded'] ?? 0);
+            $row['failed'] = (int)($counts['failed'] ?? 0);
+            $row['reason'] = isset($counts['reason']) ? (string)$counts['reason'] : null;
+        }
+        socialStateSet('publisher_heartbeat', (string)json_encode($row));
     } catch (Throwable $e) {
         // The heartbeat must never fail the run it describes.
         error_log('[social] heartbeat write failed: ' . substr($e->getMessage(), 0, 120));
     }
+}
+
+/**
+ * Tally a publish run's real target outcomes (Phase 0.4, 2026-12-17).
+ *
+ * Counts social_post_targets rows touched at or after $sinceUtc (a
+ * UTC 'Y-m-d H:i:s' string) by their resulting status: published =
+ * succeeded; failed/dead = failed; skipped = legitimately skipped
+ * (not an attempt at a platform). attempted = succeeded + failed.
+ * This is the single source the heartbeat's ok flag is derived from,
+ * replacing the old "attempts counted as successes, ok hardcoded".
+ */
+function socialRunTally(string $sinceUtc): array
+{
+    $tally = ['attempted' => 0, 'succeeded' => 0, 'failed' => 0, 'skipped' => 0];
+    try {
+        $stmt = db()->prepare(
+            "SELECT status, COUNT(*) AS n FROM social_post_targets
+              WHERE updated_at >= ? GROUP BY status"
+        );
+        $stmt->execute([$sinceUtc]);
+        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $n = (int)$r['n'];
+            switch ((string)$r['status']) {
+                case 'published':
+                    $tally['succeeded'] += $n;
+                    break;
+                case 'failed':
+                case 'dead':
+                    $tally['failed'] += $n;
+                    break;
+                case 'skipped':
+                    $tally['skipped'] += $n;
+                    break;
+            }
+        }
+    } catch (Throwable $e) {
+        error_log('[social] run tally failed: ' . substr($e->getMessage(), 0, 120));
+    }
+    $tally['attempted'] = $tally['succeeded'] + $tally['failed'];
+    return $tally;
+}
+
+/**
+ * Last-24h per-platform truth for the admin panel (Phase 0.4):
+ * published / failed / skipped target counts straight from
+ * social_post_targets — the same rows the heartbeat tally reads, so
+ * the panel line and the heartbeat can never tell different stories.
+ */
+function socialLastDayByPlatform(): array
+{
+    $out = [];
+    try {
+        $rows = db()->query(
+            "SELECT platform, status, COUNT(*) AS n FROM social_post_targets
+              WHERE updated_at >= UTC_TIMESTAMP() - INTERVAL 24 HOUR
+              GROUP BY platform, status"
+        )->fetchAll(PDO::FETCH_ASSOC);
+        foreach ($rows as $r) {
+            $p = (string)$r['platform'];
+            $out[$p] ??= ['platform' => $p, 'attempted' => 0, 'published' => 0, 'failed' => 0, 'skipped' => 0];
+            $n = (int)$r['n'];
+            switch ((string)$r['status']) {
+                case 'published':
+                    $out[$p]['published'] += $n;
+                    $out[$p]['attempted'] += $n;
+                    break;
+                case 'failed':
+                case 'dead':
+                    $out[$p]['failed'] += $n;
+                    $out[$p]['attempted'] += $n;
+                    break;
+                case 'skipped':
+                    $out[$p]['skipped'] += $n;
+                    break;
+            }
+        }
+    } catch (Throwable $e) {
+        error_log('[social] last-day tally failed: ' . substr($e->getMessage(), 0, 120));
+    }
+    return array_values($out);
 }
 
 function socialPublisherHeartbeat(): ?array
@@ -1447,6 +1540,10 @@ function socialHeartbeatPayload(?array $hb, int $now): array
         'lastRunAt' => (string)$hb['last_run_at'],
         'processed' => (int)($hb['processed'] ?? 0),
         'ok' => !empty($hb['ok']),
+        'attempted' => isset($hb['attempted']) ? (int)$hb['attempted'] : null,
+        'succeeded' => isset($hb['succeeded']) ? (int)$hb['succeeded'] : null,
+        'failed' => isset($hb['failed']) ? (int)$hb['failed'] : null,
+        'reason' => isset($hb['reason']) ? (string)$hb['reason'] : null,
         'ageSeconds' => $age,
         'stale' => $age === null || $age > 900,
     ];
