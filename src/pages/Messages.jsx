@@ -223,7 +223,18 @@ export default function Messages() {
   const activeConvo = convos.find((c) => c.id === activeId) || null;
   const messages = activeId ? (messagesByConvo[activeId] || []) : [];
 
-  useEffect(() => { messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages.length, activeId]);
+  // Scroll the THREAD CONTAINER to the latest message — never scrollIntoView:
+  // that call drags every scrollable ancestor including the window, so opening
+  // a conversation (in-page click or the ?c= deep link) landed the whole page
+  // scrolled to the bottom with the header/list off-screen and the composer
+  // floating over blank space (Syed's recordings, 2026-12-18). Setting the
+  // container's own scrollTop moves only the message list.
+  useEffect(() => {
+    const end = messagesEndRef.current;
+    const scroller = end?.closest('.overflow-y-auto');
+    if (scroller) scroller.scrollTop = scroller.scrollHeight;
+    if (window.scrollY) window.scrollTo(0, 0);
+  }, [messages.length, activeId]);
 
   const sendMessage = async (text) => {
     const t = (text || '').trim();
