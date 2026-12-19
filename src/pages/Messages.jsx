@@ -379,7 +379,7 @@ export default function Messages() {
 
   return (
     <Layout>
-      <main className="h-[calc(100vh-64px)] flex flex-col overflow-hidden" style={{ background: 'var(--bg)' }}>
+      <main className="chat-shell flex flex-col overflow-hidden" style={{ background: 'var(--bg)' }}>
         {notice && (
           <div
             role="status"

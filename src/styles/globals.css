@@ -4427,3 +4427,16 @@ button, a, input, select, textarea {
   opacity: 0;
   overflow: hidden;
 }
+
+/* Chat shell height (2026-12-18): the messages page sized itself with
+   100vh, which on iOS Safari is the LARGE viewport (URL bar hidden).
+   With the bar visible the shell stood taller than the visible screen,
+   so the whole page could scroll: the chat header slid under the app
+   header and the typing box fell below the bottom edge — Syed's
+   screenshots showed a thread with no header and no composer. dvh is
+   the height actually visible; it tracks the bars as they show/hide.
+   The 100vh line stays as the fallback for browsers without dvh. */
+.chat-shell {
+  height: calc(100vh - 64px);
+  height: calc(100dvh - 64px);
+}
