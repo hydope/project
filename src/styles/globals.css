@@ -201,6 +201,10 @@
    New code must use the --color-* tokens above directly.
    ============================================================ */
 :root, .dark {
+  /* Mobile topbar height, pinned in one place: .mobile-topbar renders at
+     exactly this height and the messages route's .chat-route subtracts
+     exactly this much (2026-12-19). */
+  --sr-topbar-h: 76px;
   --bg: var(--color-canvas);
   --bg-surface: var(--color-surface);
   --bg-subtle: var(--color-surface);
@@ -1389,6 +1393,10 @@ body.route-profiles .ai-fab {
   align-items: center;
   gap: 0.75rem;
   padding: 0.6rem 1rem;
+  /* Pinned so layout math that subtracts the topbar (the chat shell) is
+     exact — see --sr-topbar-h. Content was measured at exactly 76px. */
+  height: var(--sr-topbar-h);
+  box-sizing: border-box;
   /* Solid, not glass (2026-11-09, P0 batch): the 86% overlay + blur let
      page text bleed through behind the nav while scrolling on dark pages. */
   background: var(--color-surface);
@@ -4428,15 +4436,42 @@ button, a, input, select, textarea {
   overflow: hidden;
 }
 
-/* Chat shell height (2026-12-18): the messages page sized itself with
-   100vh, which on iOS Safari is the LARGE viewport (URL bar hidden).
-   With the bar visible the shell stood taller than the visible screen,
-   so the whole page could scroll: the chat header slid under the app
-   header and the typing box fell below the bottom edge — Syed's
-   screenshots showed a thread with no header and no composer. dvh is
-   the height actually visible; it tracks the bars as they show/hide.
-   The 100vh line stays as the fallback for browsers without dvh. */
+/* Chat shell (2026-12-19 rewrite; history: a 100vh shell overflowed the
+   visible screen on iOS, then a calc(100dvh - 64px) shell still guessed
+   the chrome height). The shell no longer computes any height itself:
+   MainLayout wraps the messages route in .chat-route (below), a
+   definite-height flex column, and main.chat-shell just fills the space
+   left after the list/pane row. The thread log inside carries min-h-0 —
+   without it a flex item refuses to shrink below its content height, the
+   pane overflows the shell, and every scroll or focus action shifts the
+   whole page (measured live 2026-12-19: a 1,463px log in an 895px shell;
+   the document grew to 1,738px on a 959px screen). */
 .chat-shell {
-  height: calc(100vh - 64px);
-  height: calc(100dvh - 64px);
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* Definite-height wrapper MainLayout puts around the messages route
+   (2026-12-19). Desktop: exactly the viewport. Phones (<=900px, where the
+   sticky mobile topbar renders): viewport minus the topbar, whose height
+   is pinned by the same --sr-topbar-h variable so the two can never drift
+   apart again. .app-content--chat drops the content top padding on this
+   route so the arithmetic stays exact. The vh declarations come first as
+   the fallback for browsers without dvh; the @supports blocks upgrade
+   them where dvh exists (kept as separate rules so the CSS minifier
+   cannot collapse the fallback away, as it did on 2026-12-18). */
+.chat-route {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+}
+@supports (height: 100dvh) {
+  .chat-route { height: 100dvh; }
+}
+@media (max-width: 900px) {
+  .chat-route { height: calc(100vh - var(--sr-topbar-h)); }
+  @supports (height: 100dvh) {
+    .chat-route { height: calc(100dvh - var(--sr-topbar-h)); }
+  }
+  .app-content--chat { padding-top: 0; }
 }

@@ -68,7 +68,13 @@ export default function AIAssistant() {
     };
   }, [isOpen]);
 
-  useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages, loading]);
+  // Scroll the drawer's own message container — never scrollIntoView,
+  // which drags every scrollable ancestor including the window behind the
+  // drawer (same bug class as the messages page, 2026-12-19).
+  useEffect(() => {
+    const scroller = endRef.current?.parentElement;
+    if (scroller) scroller.scrollTop = scroller.scrollHeight;
+  }, [messages, loading]);
 
   // Scroll-lock while the drawer is open: without it the page behind
   // keeps scrolling (wheel/touch chaining past the drawer's own body),

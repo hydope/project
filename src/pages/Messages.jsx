@@ -1,5 +1,5 @@
 import { usePageTitle } from '../lib/usePageTitle';
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useCallback } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { motion } from '../lib/motion';
 import Layout from '../layouts/MainLayout';
@@ -7,7 +7,7 @@ import { analytics } from '../lib/analytics';
 import { computeCompatibility } from '../lib/compatibility';
 import {
   Send, Search, ArrowLeft, MoreVertical, ShieldCheck, Sparkles, Check, X,
-  MessageCircle, UserPlus, Info, Heart, Timer, ImagePlus
+  MessageCircle, UserPlus, Info, Heart, Timer, ImagePlus, ChevronDown
 } from 'lucide-react';
 import { useAuthedImage } from '../lib/api/useAuthedImage';
 
@@ -136,13 +136,32 @@ export default function Messages() {
   const [unmatchNote, setUnmatchNote] = useState(''); // '' = end without a note
   const [unmatchBusy, setUnmatchBusy] = useState(false);
   const messagesEndRef = useRef(null);
+  // Thread scroll ownership (2026-12-19): the parent drives the log element
+  // directly through this ref — no closest() hunting, no scrollIntoView.
+  const threadRef = useRef(null);
+  const stickRef = useRef(true);
+  const prevLenRef = useRef(0);
+  const [unseen, setUnseen] = useState(0);
+  const [convosNonce, setConvosNonce] = useState(0);
 
   // Load real conversations + real intro requests from the API.
   useEffect(() => {
     let alive = true;
     api.getConversations()
       .then((list) => { if (alive) setConvos(Array.isArray(list) ? list : []); })
-      .catch(() => { if (alive) setConvosError('Could not load your conversations.'); })
+      .catch((e) => {
+        if (!alive) return;
+        if (e?.status === 401) {
+          // Dead session: the shell still renders the member as signed in,
+          // so the old behaviour parked them on a misleading "couldn't
+          // load" card forever (Syed's laptop, 2026-12-18). Clear the token
+          // and go to the login page — the honest state.
+          try { localStorage.removeItem('sh_token'); } catch { /* ignore */ }
+          window.location.assign('/auth/login');
+          return;
+        }
+        setConvosError('Could not load your conversations.');
+      })
       .finally(() => { if (alive) setConvosLoading(false); });
     api.getReceivedInterests()
       .then((list) => { if (alive) setRequests(Array.isArray(list) ? list : []); })
@@ -155,7 +174,13 @@ export default function Messages() {
       .catch(() => { if (alive) setSentInterests([]); })
       .finally(() => { if (alive) setSentLoading(false); });
     return () => { alive = false; };
-  }, []);
+  }, [convosNonce]);
+
+  const retryConvos = () => {
+    setConvosError('');
+    setConvosLoading(true);
+    setConvosNonce((n) => n + 1);
+  };
 
   // Load the thread when a conversation is opened, then keep it fresh.
   // Previously the thread loaded exactly once — new messages from the other
@@ -223,18 +248,87 @@ export default function Messages() {
   const activeConvo = convos.find((c) => c.id === activeId) || null;
   const messages = activeId ? (messagesByConvo[activeId] || []) : [];
 
-  // Scroll the THREAD CONTAINER to the latest message — never scrollIntoView:
-  // that call drags every scrollable ancestor including the window, so opening
-  // a conversation (in-page click or the ?c= deep link) landed the whole page
-  // scrolled to the bottom with the header/list off-screen and the composer
-  // floating over blank space (Syed's recordings, 2026-12-18). Setting the
-  // container's own scrollTop moves only the message list.
-  useEffect(() => {
-    const end = messagesEndRef.current;
-    const scroller = end?.closest('.overflow-y-auto');
+  // Thread scroll management (rewritten 2026-12-19, root cause measured on
+  // the live thread: the log div was missing min-h-0, so it grew to its full
+  // content height — 1,463px in an 895px shell — and every scroll/focus
+  // action shifted the overflow-hidden ancestors instead). Rules here:
+  // opening a conversation lands on the latest message; new messages follow
+  // only while the member is already at the bottom; when they have scrolled
+  // up to read, a "new messages" pill counts what arrived instead of
+  // yanking the thread. Never scrollIntoView — it drags every scrollable
+  // ancestor including the window.
+  const scrollThreadToBottom = useCallback(() => {
+    const scroller = threadRef.current;
     if (scroller) scroller.scrollTop = scroller.scrollHeight;
-    if (window.scrollY) window.scrollTo(0, 0);
-  }, [messages.length, activeId]);
+  }, []);
+
+  useEffect(() => {
+    stickRef.current = true;
+    prevLenRef.current = 0;
+    setUnseen(0);
+  }, [activeId]);
+
+  useEffect(() => {
+    const prev = prevLenRef.current;
+    prevLenRef.current = messages.length;
+    if (threadLoading) return undefined;
+    if (stickRef.current) {
+      scrollThreadToBottom();
+      // Late layout (images, fonts) can grow the thread after the first
+      // jump — re-assert on the next frame and once shortly after, but
+      // only while the member is still parked at the bottom.
+      const raf = requestAnimationFrame(() => { if (stickRef.current) scrollThreadToBottom(); });
+      const t = setTimeout(() => { if (stickRef.current) scrollThreadToBottom(); }, 250);
+      return () => { cancelAnimationFrame(raf); clearTimeout(t); };
+    }
+    if (messages.length > prev) setUnseen((n) => n + (messages.length - prev));
+    return undefined;
+  }, [messages.length, activeId, threadLoading, scrollThreadToBottom]);
+
+  // Pin-keeping: content inside the thread can grow after the initial
+  // jump (webfont swap, async cards settling) — measured at ~60px on the
+  // live thread, enough to leave the latest message below the fold. While
+  // the member is parked at the bottom, any growth of the thread's inner
+  // content re-pins it. When they scroll up, the observer stands down.
+  useEffect(() => {
+    const scroller = threadRef.current;
+    if (!scroller || typeof ResizeObserver === 'undefined') return undefined;
+    const content = scroller.querySelector(':scope > div');
+    if (!content) return undefined;
+    const ro = new ResizeObserver(() => { if (stickRef.current) scrollThreadToBottom(); });
+    ro.observe(content);
+    // The log's own box can shrink late too (the intro/compat card above
+    // it arrives async and takes height) — that grows the scrollable
+    // distance by the same amount, so watch the scroller itself as well.
+    ro.observe(scroller);
+    return () => ro.disconnect();
+  }, [activeId, activeConvo, scrollThreadToBottom]);
+
+  const handleThreadScroll = () => {
+    const scroller = threadRef.current;
+    if (!scroller) return;
+    const dist = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
+    stickRef.current = dist < 140;
+    if (stickRef.current) setUnseen(0);
+  };
+
+  const jumpToLatest = () => {
+    stickRef.current = true;
+    setUnseen(0);
+    scrollThreadToBottom();
+  };
+
+  // The pane can mount AFTER the thread data has already loaded (the
+  // conversation list resolves separately), in which case no state change
+  // remains to trigger the scroll effect above. The pane calls this on
+  // mount so an opened conversation always lands on its latest message,
+  // with the same late-layout re-asserts.
+  const handleThreadMount = useCallback(() => {
+    if (!stickRef.current) return;
+    scrollThreadToBottom();
+    requestAnimationFrame(() => { if (stickRef.current) scrollThreadToBottom(); });
+    setTimeout(() => { if (stickRef.current) scrollThreadToBottom(); }, 250);
+  }, [scrollThreadToBottom]);
 
   const sendMessage = async (text) => {
     const t = (text || '').trim();
@@ -243,10 +337,16 @@ export default function Messages() {
     setSendError('');
     try {
       const saved = await api.sendMessage(activeId, t);
-      setMessagesByConvo((prev) => ({
-        ...prev,
-        [activeId]: [...(prev[activeId] || []), { id: saved.id || `m${Date.now()}`, sender: 'me', text: saved.text || t, time: clockTime(saved.timestamp || new Date().toISOString()) }],
-      }));
+      stickRef.current = true;
+      setMessagesByConvo((prev) => {
+        const list = prev[activeId] || [];
+        const savedMsg = { id: saved.id || `m${Date.now()}`, sender: 'me', text: saved.text || t, time: clockTime(saved.timestamp || new Date().toISOString()) };
+        // The 3s thread poll may already have merged this very message
+        // while the POST was in flight — appending blindly rendered the
+        // sender's own message twice (Syed's thread, 2026-12-18).
+        if (list.some((m) => m.id === savedMsg.id)) return prev;
+        return { ...prev, [activeId]: [...list, savedMsg] };
+      });
       setConvos((prev) => prev.map((c) => (c.id === activeId ? { ...c, lastMessage: t } : c)));
       analytics.track('message_sent', { thread: activeId });
     } catch (e) {
@@ -277,10 +377,13 @@ export default function Messages() {
     setSendError('');
     try {
       const saved = await api.sendImage(activeId, file);
-      setMessagesByConvo((prev) => ({
-        ...prev,
-        [activeId]: [...(prev[activeId] || []), { id: saved.id || `m${Date.now()}`, sender: 'me', text: '', time: clockTime(saved.timestamp || new Date().toISOString()), type: 'image', image: saved.image || null }],
-      }));
+      stickRef.current = true;
+      setMessagesByConvo((prev) => {
+        const list = prev[activeId] || [];
+        const savedMsg = { id: saved.id || `m${Date.now()}`, sender: 'me', text: '', time: clockTime(saved.timestamp || new Date().toISOString()), type: 'image', image: saved.image || null };
+        if (list.some((m) => m.id === savedMsg.id)) return prev;
+        return { ...prev, [activeId]: [...list, savedMsg] };
+      });
       setConvos((prev) => prev.map((c) => (c.id === activeId ? { ...c, lastMessage: 'Sent a photo' } : c)));
     } catch (e) {
       setSendError(e?.payload?.error || e?.cause?.payload?.error || 'Could not send that photo.');
@@ -437,7 +540,7 @@ export default function Messages() {
 
           {tab === 'chats' ? (
             <ConversationList convos={filteredConvos} activeId={activeId} onSelect={selectConvo}
-              loading={convosLoading} error={convosError} />
+              loading={convosLoading} error={convosError} onRetry={retryConvos} />
           ) : tab === 'requests' ? (
             <>
               {requestError && (
@@ -464,6 +567,7 @@ export default function Messages() {
           {activeConvo ? (
             <ChatPane convo={activeConvo} messages={messages} onBack={() => selectConvo(null)}
               onSend={sendMessage} onSendImage={sendImage} onBlock={handleBlock} onUnmatch={handleUnmatch} messagesEndRef={messagesEndRef}
+              threadRef={threadRef} onThreadScroll={handleThreadScroll} unseenCount={unseen} onJumpToLatest={jumpToLatest} onThreadMount={handleThreadMount}
               closedInfo={closedByConvo[activeId] || (activeConvo.closed ? { closed: true, byMe: false, at: null } : null)}
               loading={threadLoading} error={threadError} sendError={sendError} sending={sending}
               disappearingAfter={disappearingByConvo[activeId] || 0}
@@ -516,7 +620,7 @@ export default function Messages() {
 }
 
 // ── Sidebar: conversation list ──────────────────────────────────────────────
-function ConversationList({ convos, activeId, onSelect, loading, error }) {
+function ConversationList({ convos, activeId, onSelect, loading, error, onRetry }) {
   if (loading) {
     return (
       <div className="flex-1 flex flex-col items-center justify-center p-8 text-center" role="status">
@@ -530,6 +634,13 @@ function ConversationList({ convos, activeId, onSelect, loading, error }) {
       <div className="flex-1 flex flex-col items-center justify-center p-8 text-center" role="alert">
         <p className="text-sm font-semibold text-ink">Couldn't load conversations</p>
         <p className="text-xs text-muted mt-1">{error}</p>
+        {onRetry && (
+          <button type="button" onClick={onRetry}
+            className="mt-4 px-4 py-2 rounded-full text-xs font-semibold"
+            style={{ background: 'var(--color-primary)', color: '#fff' }}>
+            Try again
+          </button>
+        )}
       </div>
     );
   }
@@ -548,7 +659,7 @@ function ConversationList({ convos, activeId, onSelect, loading, error }) {
     );
   }
   return (
-    <div className="flex-1 overflow-y-auto p-2 space-y-1" role="list" aria-label="Conversations">
+    <div className="flex-1 min-h-0 overflow-y-auto p-2 space-y-1" role="list" aria-label="Conversations">
       {convos.map((c, i) => (
         <motion.button key={c.id} role="listitem" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}
           transition={{ delay: i * 0.04, duration: 0.25 }} onClick={() => onSelect(c.id)}
@@ -616,7 +727,7 @@ function RequestList({ requests, onRespond, loading }) {
     );
   }
   return (
-    <div className="flex-1 overflow-y-auto p-4 space-y-4" role="list" aria-label="Introduction requests">
+    <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-4" role="list" aria-label="Introduction requests">
       {requests.map((r, i) => {
         const location = [r.city, r.country].filter(Boolean).join(', ');
         return (
@@ -684,7 +795,7 @@ function SentList({ sent, onWithdraw, loading }) {
     );
   }
   return (
-    <div className="flex-1 overflow-y-auto p-4 space-y-4" role="list" aria-label="Sent interests">
+    <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-4" role="list" aria-label="Sent interests">
       {sent.map((r, i) => {
         const location = [r.city, r.country].filter(Boolean).join(', ');
         return (
@@ -755,7 +866,10 @@ function EmptyState({ hasRequests, onOpenRequests }) {
 }
 
 // ── Chat pane: header, icebreakers, composer ────────────────────────────────
-function ChatPane({ convo, messages, onBack, onSend, onSendImage, onBlock, onUnmatch, closedInfo, messagesEndRef, loading, error, sendError, sending, disappearingAfter, onSetDisappearing }) {
+function ChatPane({ convo, messages, onBack, onSend, onSendImage, onBlock, onUnmatch, closedInfo, messagesEndRef, threadRef, onThreadScroll, unseenCount, onJumpToLatest, onThreadMount, loading, error, sendError, sending, disappearingAfter, onSetDisappearing }) {
+  // Land on the latest message when this pane mounts (see the parent's
+  // handleThreadMount — the data may have beaten the pane into existence).
+  useEffect(() => { onThreadMount?.(); }, [onThreadMount]);
   const isClosed = !!(closedInfo && closedInfo.closed);
   const [draft, setDraft] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
@@ -809,7 +923,7 @@ function ChatPane({ convo, messages, onBack, onSend, onSendImage, onBlock, onUnm
   }, [profileId]);
 
   return (
-    <div className="flex-1 flex flex-col min-w-0" style={{ background: 'var(--color-canvas)' }}>
+    <div className="relative flex-1 flex flex-col min-w-0 min-h-0" style={{ background: 'var(--color-canvas)' }}>
       {/* Header — avatar + name link straight to the member's profile */}
       <header className="flex items-center gap-3 px-4 py-3 flex-shrink-0" style={{ borderBottom: '1px solid var(--color-border)', background: 'var(--color-surface)' }}>
         <button onClick={onBack} aria-label="Back to conversations"
@@ -925,7 +1039,7 @@ function ChatPane({ convo, messages, onBack, onSend, onSendImage, onBlock, onUnm
 
       {/* Messages — constrained width on desktop so the thread doesn't feel
           zoomed-in on wide screens (WhatsApp Web-style centered column). */}
-      <div className="flex-1 overflow-y-auto py-4" role="log" aria-label={`Conversation with ${name}`} aria-live="polite">
+      <div ref={threadRef} onScroll={onThreadScroll} className="flex-1 min-h-0 overflow-y-auto overscroll-contain py-4" role="log" aria-label={`Conversation with ${name}`} aria-live="polite">
         <div className="px-3 space-y-2 max-w-2xl mx-auto">
         {loading && <p className="text-center text-xs text-muted py-6" role="status">Loading messages…</p>}
         {error && <p className="text-center text-xs text-muted py-6" role="alert">{error}</p>}
@@ -952,6 +1066,15 @@ function ChatPane({ convo, messages, onBack, onSend, onSendImage, onBlock, onUnm
         </div>
         <div ref={messagesEndRef} />
       </div>
+
+      {unseenCount > 0 && !isClosed && (
+        <button type="button" onClick={onJumpToLatest}
+          className="absolute right-4 bottom-24 z-10 flex items-center gap-1 pl-3 pr-2 py-2 rounded-full text-xs font-semibold shadow-lg"
+          style={{ background: 'var(--color-primary)', color: '#fff' }}
+          aria-label={`${unseenCount} new message${unseenCount === 1 ? '' : 's'} — jump to the latest`}>
+          {unseenCount} new <ChevronDown className="w-4 h-4" />
+        </button>
+      )}
 
       {isClosed ? (
         <div className="px-4 py-4 flex-shrink-0 text-center" style={{ borderTop: '1px solid var(--color-border)', background: 'var(--color-surface)' }} role="status">

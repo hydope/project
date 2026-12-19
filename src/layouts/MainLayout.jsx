@@ -333,7 +333,7 @@ function getMatchmakerNavItems(pendingCount) {
 // ── Main Layout ──────────────────────────────────────────────────────────────
 // Floating assistant/feedback buttons stay off auth and onboarding
 // gates, where they cover form actions and read as part of the gate.
-const FAB_HIDDEN_PATHS = [/^\/auth\//, /^\/onboard\/?$/, /^\/verify-pending\/?$/, /^\/verify-email\/?$/, /^\/verify\//];
+const FAB_HIDDEN_PATHS = [/^\/auth\//, /^\/onboard\/?$/, /^\/verify-pending\/?$/, /^\/verify-email\/?$/, /^\/verify\//, /^\/messages\/?$/];
 const hideFabs = (pathname) => FAB_HIDDEN_PATHS.some((re) => re.test(pathname));
 
 export default function MainLayout({ children }) {
@@ -588,12 +588,16 @@ export default function MainLayout({ children }) {
         && !inAdmin
         && location.pathname !== '/dashboard'
         && location.pathname !== '/onboard'
+        && location.pathname !== '/messages'
         && location.pathname !== '/verify-pending' && (
         <VerifyEmailBanner />
       )}
 
-      {/* Main content */}
-      <div className="app-content">
+      {/* Main content. The messages route gets a definite-height flex
+          wrapper (.chat-route, globals.css): the chat shell must be exactly
+          one screen — a min-height wrapper let the page outgrow the screen
+          and the composer fell off the bottom (2026-12-18/19). */}
+      <div className={location.pathname === '/messages' ? 'app-content app-content--chat' : 'app-content'}>
         <AnimatePresence mode="wait">
           <motion.div
             key={location.pathname}
@@ -601,7 +605,7 @@ export default function MainLayout({ children }) {
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -6 }}
             transition={{ duration: 0.12, ease: [0.16, 1, 0.3, 1] }}
-            className="min-h-screen"
+            className={location.pathname === '/messages' ? 'chat-route' : 'min-h-screen'}
           >
             {children}
           </motion.div>
