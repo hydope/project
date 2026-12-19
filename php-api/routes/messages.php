@@ -317,22 +317,38 @@ function sendMessage(string $id): void
     // P0: messaging requires a verified email.
     requireVerifiedEmail((string)$user['uid']);
     $payload = requestJson();
-    $body = cleanMessage($payload['text'] ?? $payload['body'] ?? '');
+
+    // Contact sharing between matches (2026-12-18): the removal notice has
+    // always said sharing is barred only "before mutual consent", but the
+    // body used to be cleaned BEFORE the match was ever checked, so matched
+    // pairs were stripped too — Syed hit it live in his own match's thread
+    // (her contact details were removed mid-conversation). The conversation
+    // and the match are now resolved BEFORE cleaning, and a mutual pair may
+    // share contact details while the admin setting allows it
+    // (contact_sharing_matches_enabled, default ON — Admin → Settings →
+    // Matches & interests). The error order is unchanged: empty → not
+    // found → not yours → ended → not matched.
+    $conv = db()->prepare('SELECT * FROM conversations WHERE id = ? LIMIT 1');
+    $conv->execute([$id]);
+    $row = $conv->fetch();
+    $other = '';
+    $isMutual = false;
+    if ($row && ($row['user_a'] === (string)$user['uid'] || $row['user_b'] === (string)$user['uid'])) {
+        $other = $row['user_a'] === (string)$user['uid'] ? $row['user_b'] : $row['user_a'];
+        $isMutual = mutualInterest((string)$user['uid'], $other);
+    }
+    $allowContact = $isMutual && siteSettingBool('contact_sharing_matches_enabled', true);
+    $body = cleanMessage($payload['text'] ?? $payload['body'] ?? '', $allowContact);
     if ($body === '') {
         je('Message cannot be empty.', 400);
     }
 
-    $conv = db()->prepare('SELECT * FROM conversations WHERE id = ? LIMIT 1');
-    $conv->execute([$id]);
-    $row = $conv->fetch();
     if (!$row) {
         je('Conversation not found.', 404);
     }
     if ($row['user_a'] !== (string)$user['uid'] && $row['user_b'] !== (string)$user['uid']) {
         je('Not your conversation.', 403);
     }
-
-    $other = $row['user_a'] === (string)$user['uid'] ? $row['user_b'] : $row['user_a'];
 
     if (!empty($row['closed_at'] ?? null)) {
         je('This conversation has ended.', 403);
@@ -341,7 +357,7 @@ function sendMessage(string $id): void
     // Messaging requires a match. Profiles are readable by anyone, so this is
     // now the only thing standing between a stranger and someone's inbox — which
     // makes it the check that matters most, not an extra hurdle on top of one.
-    if (!mutualInterest((string)$user['uid'], $other)) {
+    if (!$isMutual) {
         je('You can only message someone you have both matched with.', 403);
     }
     if (pairBlocked((string)$user['uid'], $other)) {

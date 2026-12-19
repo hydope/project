@@ -202,6 +202,7 @@ function siteSettingsPayload(): array
         // (selfie / ID document) — enforced in routes/verifications.php.
         'verificationPendingCap' => siteSettingInt('verification_pending_cap', 3, 1, 20),
         'presenceMatchesEnabled' => siteSettingBool('presence_matches_enabled', true),
+        'contactSharingMatchesEnabled' => siteSettingBool('contact_sharing_matches_enabled', true),
         'interestNudgeEnabled' => siteSettingBool('interest_nudge_enabled', true),
         // Matching batch (2026-12-09): the waiting-interests banner, the
         // active-member suggestions (post-send steering + recommendation
@@ -302,6 +303,7 @@ function adminSiteSettingsUpdate(): void
     $boolField('verifyBannerEnabled', 'verify_banner_enabled');
     $boolField('interestRequireVerified', 'interest_require_verified');
     $boolField('presenceMatchesEnabled', 'presence_matches_enabled');
+    $boolField('contactSharingMatchesEnabled', 'contact_sharing_matches_enabled');
     $boolField('interestNudgeEnabled', 'interest_nudge_enabled');
     $boolField('waitingInterestsBannerEnabled', 'waiting_interests_banner_enabled');
     $boolField('activeSuggestionsEnabled', 'active_suggestions_enabled');

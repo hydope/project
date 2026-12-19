@@ -1645,6 +1645,31 @@ check(
 
 );
 
+// ── Contact sharing between matches (2026-12-18) ───────────────────────────
+// The removal notice always said contact details are barred only "before
+// mutual consent", but sendMessage cleaned the body BEFORE the match was
+// checked, so matched pairs were stripped too — Syed hit it live in his own
+// match's thread when her details were removed mid-conversation. The strip
+// must stay the default (unmatch note, non-consent surfaces) while the chat
+// send path passes the pair's mutual state and the admin setting through.
+check(
+    'cleanMessage can allow contact details for consented pairs',
+    strpos($utilSrc, 'function cleanMessage(?string $body, bool $allowContact = false)') !== false
+        && strpos($utilSrc, 'if (!$allowContact && preg_match(CONTACT_RE, $body))') !== false,
+    'cleanMessage() lost its $allowContact bypass or strips unconditionally'
+);
+check(
+    'sendMessage resolves the match before cleaning and passes it through',
+    strpos($messagesSrc, "siteSettingBool('contact_sharing_matches_enabled', true)") !== false
+        && strpos($messagesSrc, 'cleanMessage($payload[\'text\'] ?? $payload[\'body\'] ?? \'\', $allowContact)') !== false,
+    'sendMessage() no longer passes mutual consent + the admin setting to cleanMessage()'
+);
+check(
+    'the unmatch note still strips contact details',
+    strpos($messagesSrc, "cleanMessage(\$payload['note'] ?? '')") !== false,
+    'unmatchConversation() must keep the default strip on its note'
+);
+
 // ── The inverted-array_filter regression ────────────────────────────────────
 // This exact mistake shipped TWICE: array_filter($rows, 'isTestShellRow') KEEPS
 // the rows the predicate returns true for, so passing the shell predicate

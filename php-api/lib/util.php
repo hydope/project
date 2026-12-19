@@ -110,11 +110,15 @@ function decBytesAtRest(string $stored): string
 // Contact-stripping regex — mirrors server/routes/messages.js CONTACT_RE.
 const CONTACT_RE = '/(\b[\w.+-]+@[\w-]+\.[\w.]+\b)|(\+?\d[\d\s\-().]{7,}\d)|(whatsapp|telegram|signal|instagram|snapchat|facebook)\s*[:@]?\s*[\w.]+/i';
 
-function cleanMessage(?string $body): string {
+function cleanMessage(?string $body, bool $allowContact = false): string {
     $body = trim((string)($body ?? ''));
     if ($body === '') return '';
     if (mb_strlen($body) > 5000) $body = mb_substr($body, 0, 5000);
-    if (preg_match(CONTACT_RE, $body)) {
+    // $allowContact (2026-12-18): a mutual pair in chat may share contact
+    // details — the removal notice always promised sharing opens after
+    // mutual consent, but the strip used to run unconditionally. Callers
+    // on non-consent surfaces (the polite-unmatch note) keep the default.
+    if (!$allowContact && preg_match(CONTACT_RE, $body)) {
         return '[Removed: sharing contact details is not allowed before mutual consent. Keep the conversation here.]';
     }
     return $body;
