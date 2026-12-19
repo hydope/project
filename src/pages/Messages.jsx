@@ -28,7 +28,12 @@ const ICEBREAKERS = [
   "What is one goal you are working toward this year?",
   "How would you describe your relationship with faith?",
   "What does an ideal weekend look like for your future family?",
-  "What is something you are grateful for lately?"
+  "What is something you are grateful for lately?",
+  "What is a family tradition you would love to carry into your own home?",
+  "How do you like to spend your evenings after a long day?",
+  "What city feels most like home to you, and why?",
+  "What is one quality you value most in a spouse?",
+  "How important is living near family to you?"
 ];
 
 // ── Real data — every conversation, request, and message comes from the API ──
@@ -763,6 +768,18 @@ function ChatPane({ convo, messages, onBack, onSend, onSendImage, onBlock, onUnm
 
   const timerLabel = disappearingAfter === 86400 ? '24 hours' : disappearingAfter === 604800 ? '7 days' : 'Off';
 
+  // Icebreaker rotation (2026-12-18): this row used to render
+  // ICEBREAKERS.slice(0, 4) — the same four questions, in the same order,
+  // in every conversation, for the whole life of the thread (Syed's
+  // report: "same suggested question for every chat or every message").
+  // The window now starts at a per-conversation offset (hashed from the
+  // conversation id, so each chat opens on different questions) and
+  // advances as the thread grows, so the suggestions change with the
+  // conversation instead of repeating.
+  const iceHash = (() => { let h = 0; const k = String(convo?.id || ''); for (let i = 0; i < k.length; i++) h = (h * 31 + k.charCodeAt(i)) >>> 0; return h; })();
+  const iceStartAt = (iceHash + (messages?.length || 0)) % ICEBREAKERS.length;
+  const iceWindow = [0, 1, 2, 3].map((i) => ICEBREAKERS[(iceStartAt + i) % ICEBREAKERS.length]);
+
   // Compatibility at a glance inside the chat — members asked where the match
   // score went after the conversation started. Fetched once per conversation.
   useEffect(() => {
@@ -939,7 +956,7 @@ function ChatPane({ convo, messages, onBack, onSend, onSendImage, onBlock, onUnm
       <>
       {/* Icebreakers */}
       <div className="flex gap-2 px-3 pb-3 overflow-x-auto flex-shrink-0" aria-label="Icebreaker suggestions">
-        {ICEBREAKERS.slice(0, 4).map(prompt => (
+        {iceWindow.map(prompt => (
           <button key={prompt} type="button" onClick={() => setDraft(prompt)}
             className="btn btn-ghost btn-xs flex items-center gap-1.5 px-2.5 py-1.5 text-[10px] font-medium whitespace-nowrap"
             style={{ border: '1px dashed var(--color-border)', background: 'var(--color-surface)' }}>
