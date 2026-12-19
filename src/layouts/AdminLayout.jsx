@@ -107,7 +107,7 @@ export default function AdminLayout({ children }) {
           <p className="text-[10px] font-bold tracking-[0.2em]" style={{ color: t.danger }}>ADMIN CONSOLE</p>
           <p className="text-lg font-bold mt-1" style={{ color: t.fg }}>Shia Rishta</p>
         </div>
-        <nav className="flex-1 overflow-y-auto py-3">
+        <nav className="flex-1 min-h-0 overflow-y-auto py-3">
           {ADMIN_LINKS.map(l => {
             const active = isActiveLink(l);
             const Icon = l.icon;
