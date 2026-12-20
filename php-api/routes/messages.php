@@ -387,8 +387,13 @@ function sendMessage(string $id): void
         $nm = db()->prepare('SELECT display_name FROM profiles WHERE user_id = ? LIMIT 1');
         $nm->execute([(string)$user['uid']]);
         $senderName = $nm->fetch()['display_name'] ?? 'Someone';
-        $preview = mb_substr($body, 0, 80);
-        notifyUser($other, 'message', 'New message from ' . $senderName, $preview, $id);
+        // Content-free notification (Syed's order, 2026-12-20): neither
+        // the in-app row nor its email mirror may carry the message text
+        // — only the fact of the message, the sender's name and the
+        // conversation id. (This previously embedded the first 80 chars
+        // of the message as the notification body, which the email
+        // mirror then sent verbatim.)
+        notifyUser($other, 'message', 'New message from ' . $senderName, $senderName . ' sent you a message.', $id, $senderName);
     } catch (Throwable $e) { /* notification is best-effort */ }
 
     touchLastActive((string)$user['uid']);
@@ -497,7 +502,7 @@ function sendMessageImage(string $id): void
         $nm = db()->prepare('SELECT display_name FROM profiles WHERE user_id = ? LIMIT 1');
         $nm->execute([(string)$user['uid']]);
         $senderName = $nm->fetch()['display_name'] ?? 'Someone';
-        notifyUser($other, 'message', 'New message from ' . $senderName, 'Sent a photo', $id);
+        notifyUser($other, 'message', 'New message from ' . $senderName, 'Sent a photo', $id, $senderName);
     } catch (Throwable $e) { /* notification is best-effort */ }
 
     touchLastActive((string)$user['uid']);

@@ -3011,7 +3011,7 @@ function interestsSent(): void
 
 // ─── Notifications ───────────────────────────────────────────────────────────
 // Create a notification. Idempotent on (user_id, type, ref_id) to avoid dupes.
-function notifyUser(string $userId, string $type, string $title, ?string $body = null, ?string $refId = null): void
+function notifyUser(string $userId, string $type, string $title, ?string $body = null, ?string $refId = null, ?string $actorName = null): void
 {
     // Mute (2026-11-15, Batch A): if the recipient muted the actor
     // ($refId carries the sender for interest/match/message events), the
@@ -3036,7 +3036,7 @@ function notifyUser(string $userId, string $type, string $title, ?string $body =
     // match-progress mail, and there is no separate toggle for them.
     $event = ['interest' => 'interest', 'match' => 'match', 'message' => 'message', 'family' => 'match'][$type] ?? null;
     if ($event !== null) {
-        NotificationService::maybeEmail($userId, $event, $title, $body ?? '');
+        NotificationService::maybeEmail($userId, $event, $title, $body ?? '', $actorName, $refId);
     }
 }
 

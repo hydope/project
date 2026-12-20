@@ -146,6 +146,8 @@ export default function AdminSettings() {
         presenceMatchesEnabled: res?.presenceMatchesEnabled !== false,
         // Contact sharing between matches defaults ON (Syed's 2026-12-18 fix).
         contactSharingMatchesEnabled: res?.contactSharingMatchesEnabled !== false,
+        // New-message notification emails default ON (2026-12-20).
+        messageEmailNotificationsEnabled: res?.messageEmailNotificationsEnabled !== false,
         // Matching batch (2026-12-09): all three default ON, so they
         // load with !== false like the other on-by-default surfaces.
         waitingInterestsBannerEnabled: res?.waitingInterestsBannerEnabled !== false,
@@ -276,7 +278,7 @@ export default function AdminSettings() {
               icon={Heart}
               title="Matches & interests"
               blurb="The 2026-11-30 zero-mutual fix: interests are the top of the match funnel, so the gate and the reminders live here — not in code."
-              onSave={() => saveCard('matches', ['interestRequireVerified', 'interestNudgeEnabled', 'presenceMatchesEnabled', 'contactSharingMatchesEnabled'])}
+              onSave={() => saveCard('matches', ['interestRequireVerified', 'interestNudgeEnabled', 'presenceMatchesEnabled', 'contactSharingMatchesEnabled', 'messageEmailNotificationsEnabled'])}
               saving={cs('matches').saving}
               msg={cs('matches').msg}
             >
@@ -304,6 +306,12 @@ export default function AdminSettings() {
                   body="ON (default, Syed's 2026-12-18 fix): once two members have matched (mutual interest), they may share contact details — email, phone, social handles — inside their conversation, as the removal notice always promised. OFF: contact details are removed from every chat message, matched or not. The polite-unmatch note always strips contact details either way."
                   checked={s.contactSharingMatchesEnabled}
                   onChange={(v) => set('contactSharingMatchesEnabled', v)}
+                />
+                <ToggleField
+                  label="New-message notification emails"
+                  body="ON (default, Syed's 2026-12-20 order): when a member receives a message, they get an email saying only that they have a new message — the sender's name and a link to the conversation, NEVER the message text itself, in the subject or the body. Each member's own Settings → Notifications email toggle still applies. OFF stops these emails for everyone at once; in-app notifications are unaffected."
+                  checked={s.messageEmailNotificationsEnabled}
+                  onChange={(v) => set('messageEmailNotificationsEnabled', v)}
                 />
               </div>
             </Card>

@@ -56,10 +56,34 @@ class NotificationService
      * event with no toggle (there is no email toggle for profile views —
      * the views toggle is push-only and there is no push infrastructure).
      */
-    public static function maybeEmail(string $userId, string $event, string $subject, string $text): void
+    public static function maybeEmail(string $userId, string $event, string $subject, string $text, ?string $actorName = null, ?string $refId = null): void
     {
         $prefKey = ['interest' => 'emailInterests', 'match' => 'emailMatches', 'message' => 'emailMessages'][$event] ?? null;
         if ($prefKey === null) return;
+        if ($event === 'message') {
+            // Admin master switch (Admin → Settings → Matches & interests,
+            // app_settings key message_email_notifications_enabled, default
+            // ON). OFF silences new-message emails for everyone; when ON,
+            // the recipient's own emailMessages pref below still applies.
+            if (function_exists('siteSettingBool') && !siteSettingBool('message_email_notifications_enabled', true)) return;
+            // Content-free by construction (Syed's order, 2026-12-20): a
+            // new-message email NEVER carries any part of the message
+            // itself — not in the subject, not in the body — whatever the
+            // caller passed in. The caller-supplied $subject/$text are
+            // discarded here and rebuilt from the sender's display name
+            // (already visible on the site) plus a link to the
+            // conversation, so no present or future caller can leak
+            // message text into an inbox.
+            $name = trim((string)($actorName ?? ''));
+            $subject = $name !== '' ? 'New message from ' . $name : 'You have a new message';
+            $link = 'https://shiarishta.com/messages?utm_source=email&utm_medium=notification';
+            if ($refId !== null && $refId !== '') {
+                $link = 'https://shiarishta.com/messages?c=' . urlencode($refId) . '&utm_source=email&utm_medium=notification';
+            }
+            $text = ($name !== '' ? $name . ' sent you a message on Shia Rishta.' : 'You have a new message on Shia Rishta.')
+                . "\n\nRead and reply: " . $link
+                . "\n\nFor your privacy, the message itself is never included in email — sign in to read it.";
+        }
         try {
             if (empty(self::prefsFor($userId)[$prefKey])) return;
             $em = db()->prepare(

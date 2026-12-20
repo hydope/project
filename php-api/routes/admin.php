@@ -203,6 +203,12 @@ function siteSettingsPayload(): array
         'verificationPendingCap' => siteSettingInt('verification_pending_cap', 3, 1, 20),
         'presenceMatchesEnabled' => siteSettingBool('presence_matches_enabled', true),
         'contactSharingMatchesEnabled' => siteSettingBool('contact_sharing_matches_enabled', true),
+        // New-message notification emails master switch (2026-12-20):
+        // ON (default) = members get a content-free "you have a new
+        // message" email per their own notification prefs; OFF = no
+        // new-message emails for anyone. Enforced in
+        // NotificationService::maybeEmail.
+        'messageEmailNotificationsEnabled' => siteSettingBool('message_email_notifications_enabled', true),
         'interestNudgeEnabled' => siteSettingBool('interest_nudge_enabled', true),
         // Matching batch (2026-12-09): the waiting-interests banner, the
         // active-member suggestions (post-send steering + recommendation
@@ -304,6 +310,7 @@ function adminSiteSettingsUpdate(): void
     $boolField('interestRequireVerified', 'interest_require_verified');
     $boolField('presenceMatchesEnabled', 'presence_matches_enabled');
     $boolField('contactSharingMatchesEnabled', 'contact_sharing_matches_enabled');
+    $boolField('messageEmailNotificationsEnabled', 'message_email_notifications_enabled');
     $boolField('interestNudgeEnabled', 'interest_nudge_enabled');
     $boolField('waitingInterestsBannerEnabled', 'waiting_interests_banner_enabled');
     $boolField('activeSuggestionsEnabled', 'active_suggestions_enabled');
