@@ -2934,7 +2934,7 @@ function interestsReceived(): void
                 i.created_at,
                 EXISTS(SELECT 1 FROM interests m WHERE m.from_user_id = ? AND m.to_user_id = u.id) AS mutual,
                 EXISTS(SELECT 1 FROM conversations c
-                        WHERE (c.user_a = ? AND c.user_b = u.id) OR (c.user_a = u.id AND c.user_b = ?)) AS has_chat
+                        WHERE ((c.user_a = ? AND c.user_b = u.id) OR (c.user_a = u.id AND c.user_b = ?)) AND c.closed_at IS NULL) AS has_chat
            FROM interests i
            JOIN users u ON u.id = i.from_user_id
            LEFT JOIN profiles p ON p.user_id = u.id
@@ -2945,7 +2945,7 @@ function interestsReceived(): void
     $stmt->execute([$user['uid'], $user['uid'], $user['uid'], $user['uid']]);
     $out = [];
     foreach ($stmt->fetchAll() as $row) {
-        if ((int)$row['has_chat']) continue; // mutual chats live under Chats
+        if ((int)$row['has_chat']) continue; // pairs with an OPEN chat live under Chats; a closed (unmatched) thread must not hide a fresh interest (2026-12-19 sweep F1)
         // Gated photo URL only (2026-12-14): never the raw stored path.
         // Tier rules mirror photoServe for a signed-in viewer.
         $tier = (string)($row['photos_visibility'] ?? 'members');
@@ -2984,7 +2984,7 @@ function interestsSent(): void
                 i.created_at,
                 EXISTS(SELECT 1 FROM interests m WHERE m.from_user_id = u.id AND m.to_user_id = ?) AS mutual,
                 EXISTS(SELECT 1 FROM conversations c
-                        WHERE (c.user_a = ? AND c.user_b = u.id) OR (c.user_a = u.id AND c.user_b = ?)) AS has_chat
+                        WHERE ((c.user_a = ? AND c.user_b = u.id) OR (c.user_a = u.id AND c.user_b = ?)) AND c.closed_at IS NULL) AS has_chat
            FROM interests i
            JOIN users u ON u.id = i.to_user_id
            LEFT JOIN profiles p ON p.user_id = u.id
@@ -2995,7 +2995,7 @@ function interestsSent(): void
     $stmt->execute([$user['uid'], $user['uid'], $user['uid'], $user['uid']]);
     $out = [];
     foreach ($stmt->fetchAll() as $row) {
-        if ((int)$row['has_chat']) continue; // mutual chats live under Chats
+        if ((int)$row['has_chat']) continue; // pairs with an OPEN chat live under Chats; a closed (unmatched) thread must not hide a fresh interest (2026-12-19 sweep F1)
         $out[] = [
             'userId' => $row['user_id'],
             'name' => $row['display_name'] ?: 'Member',
