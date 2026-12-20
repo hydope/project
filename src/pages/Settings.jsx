@@ -215,6 +215,7 @@ export default function Settings() {
   const serverSnapshotRef = useRef(null); // { profile, username } — last-known server values of the drafted fields
   const expectationsLoadedRef = useRef(null); // server value of "What I'm looking for" at load — the save pre-check compares against it
   const draftGateRef = useRef(false); // true once the restore decision has been made
+  const pccSyncedRef = useRef(null); // { photoVisibility, profileVisibility } — the values this form and the server last agreed on; the Photo Control Centre sync below may only move the form when it still shows these (a member's unsaved edit is never stomped, 2026-12-20)
   const profileRef = useRef(profile);
   const usernameRef = useRef(username);
 
@@ -336,6 +337,10 @@ export default function Settings() {
           openToIntroductions: typeof me.openToIntroductions === 'boolean' ? me.openToIntroductions : p.openToIntroductions,
           marjaVisible: typeof me.marjaVisible === 'boolean' ? me.marjaVisible : p.marjaVisible,
         }));
+        pccSyncedRef.current = {
+          photoVisibility: me.photosVisibility || 'members',
+          profileVisibility: normalizeProfileVisibility(me.visibility || 'public'),
+        };
         // Notification prefs (2026-11-09): the server copy is the source of
         // truth — the server can only respect what it stores. Merge over the
         // localStorage defaults; a failed fetch keeps the local values.
@@ -998,6 +1003,7 @@ export default function Settings() {
                         // keys to omit for other viewers.
                         hiddenFields,
                       });
+                      pccSyncedRef.current = { photoVisibility: privacy.photoVisibility, profileVisibility: privacy.profileVisibility };
                       setPrivacySaved('Privacy saved — enforced for every other member.');
                     } catch (e) {
                       setPrivacySaved(e.message || 'Could not save privacy.');
@@ -1036,11 +1042,20 @@ export default function Settings() {
                     expiring reveals, access log, one-tap hide. Changes
                     apply immediately; sync the selects above so a later
                     "Save privacy settings" cannot undo them. */}
-                <PhotoControlCentre onChange={(d) => setPrivacy(p => ({
-                  ...p,
-                  photoVisibility: ['public', 'members', 'private'].includes(d.tier) ? d.tier : p.photoVisibility,
-                  profileVisibility: d.visibility || p.profileVisibility,
-                }))} />
+                <PhotoControlCentre onChange={(d) => setPrivacy(p => {
+                  // Sync only while the form still shows the last agreed
+                  // server values. If the member has unsaved edits here,
+                  // their edit wins — never stomp it (2026-12-20: this sync
+                  // used to revert a photo-visibility change seconds after
+                  // the member made it, so "Save privacy settings" saved
+                  // the old value while reporting success).
+                  const last = pccSyncedRef.current;
+                  if (last && (p.photoVisibility !== last.photoVisibility || p.profileVisibility !== last.profileVisibility)) return p;
+                  const photoVisibility = ['public', 'members', 'private'].includes(d.tier) ? d.tier : p.photoVisibility;
+                  const profileVisibility = d.visibility || p.profileVisibility;
+                  pccSyncedRef.current = { photoVisibility, profileVisibility };
+                  return { ...p, photoVisibility, profileVisibility };
+                })} />
 
                 {/* Profile video (2026-11-10): one short introduction, up to
                     30 seconds, MP4/WebM, 25 MB. Same tier as the photo — it

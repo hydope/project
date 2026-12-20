@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { http } from '../lib/api/transport';
 import { PHOTO_PRIVACY_SENTENCE } from '../lib/photoPrivacy';
 import { Eye, EyeOff, Lock, ShieldCheck } from 'lucide-react';
@@ -36,10 +36,28 @@ export default function PhotoControlCentre({ onChange }) {
   const [days, setDays] = useState(7);
   const [note, setNote] = useState('');
 
+  // Emit discipline (2026-12-20, Syed's "I can't edit my profile" report):
+  // onChange is an inline arrow in Settings, so its identity changes on
+  // every parent render. Depending on it made `apply` — and the fetch
+  // effect below — re-run on every render, and each emission slammed the
+  // server tier back into the Settings form, silently reverting a member's
+  // unsaved photo-visibility edit seconds after they made it (the select
+  // snapped back; "Privacy saved" then saved the old value). So: keep the
+  // callback in a ref, keep `apply` stable, and emit only when the tier or
+  // profile visibility actually changed — heartbeats are not changes.
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+  const lastEmittedRef = useRef(null);
   const apply = useCallback((data) => {
     setState(data);
-    if (onChange) onChange(data);
-  }, [onChange]);
+    const cb = onChangeRef.current;
+    if (!cb || !data) return;
+    const next = { tier: data.tier, visibility: data.visibility };
+    const last = lastEmittedRef.current;
+    if (last && last.tier === next.tier && last.visibility === next.visibility) return;
+    lastEmittedRef.current = next;
+    cb(data);
+  }, []);
 
   useEffect(() => {
     let alive = true;
