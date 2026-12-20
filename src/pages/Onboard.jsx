@@ -916,6 +916,13 @@ export default function Onboard() {
     setErrors({});
     setStep(targetStep);
     setDraftReady(true); // enables autosave + prefill for the edit session
+    // A member editing a live profile chose their account role when they
+    // created it — the "Who is this account for?" chooser is for new
+    // accounts only. Without this, every Edit tap stopped at the chooser
+    // (the draft that recorded the choice is deleted at publish, so
+    // roleChosen never restored) and editing felt broken (2026-12-20,
+    // Syed's report: "I can't edit my profile").
+    setRoleChosen(true);
     setEntryMode('wizard');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
