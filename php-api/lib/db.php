@@ -605,6 +605,22 @@ function lastActiveIso($ts): ?string
 function presenceFor(?array $viewer, string $ownerId, $lastActiveAt, bool $ownerSeeded = false): ?array
 {
     if ($ownerSeeded || !$viewer || empty($viewer['uid']) || $ownerId === '') return null;
+    // Admin presence is never shown (2026-12-20, Syed's order): an admin
+    // account's online state / last seen is hidden from EVERYONE — matches
+    // and guests alike, no exceptions. Checked at this single choke point
+    // so the inbox list, the thread view and the profile payload all agree.
+    static $adminCache = [];
+    if (!array_key_exists($ownerId, $adminCache)) {
+        try {
+            $st = db()->prepare('SELECT is_admin FROM users WHERE id = ? LIMIT 1');
+            $st->execute([$ownerId]);
+            $row = $st->fetch();
+            $adminCache[$ownerId] = !empty($row['is_admin']);
+        } catch (Throwable) {
+            $adminCache[$ownerId] = false;
+        }
+    }
+    if ($adminCache[$ownerId]) return null;
     if (function_exists('siteSettingBool') && !siteSettingBool('presence_matches_enabled', true)) return null;
     $viewerId = (string)$viewer['uid'];
     if ($viewerId !== $ownerId && !mutualInterest($viewerId, $ownerId)) return null;
