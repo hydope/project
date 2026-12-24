@@ -1114,6 +1114,7 @@ function socialSettingsPayload(): array
         'paused' => $settings['paused'],
         'slots' => $settings['slots'],
         'firstCommentMode' => $settings['firstCommentMode'],
+        'aiLabel' => $settings['aiLabel'],
         'retry' => $settings['retry'],
         'storage' => [
             'budgetGiB' => $settings['storage']['budgetGiB'],
@@ -1172,6 +1173,11 @@ function socialSettingsUpdate(): void
     }
     if (isset($body['firstCommentMode']) && in_array($body['firstCommentMode'], ['stored', 'hook', 'off'], true)) {
         $settings['firstCommentMode'] = (string)$body['firstCommentMode'];
+    }
+    if (isset($body['aiLabel']) && is_array($body['aiLabel'])) {
+        foreach (['facebook', 'instagram', 'youtube'] as $p) {
+            if (array_key_exists($p, $body['aiLabel'])) $settings['aiLabel'][$p] = !empty($body['aiLabel'][$p]);
+        }
     }
     if (isset($body['retry']) && is_array($body['retry'])) {
         if (isset($body['retry']['maxAttempts'])) $settings['retry']['maxAttempts'] = (int)$body['retry']['maxAttempts'];

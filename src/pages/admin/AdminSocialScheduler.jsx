@@ -688,6 +688,20 @@ export default function AdminSocialScheduler() {
                 <option value="off">Off — no automatic comment</option>
               </select>
             </label>
+            <p className="text-xs mt-4 mb-2" style={{ color: 'var(--color-ink-secondary)' }}>
+              AI content label — when on for a platform, its posts declare the content as
+              AI-generated (Meta&rsquo;s &ldquo;AI info&rdquo; label on Facebook / Instagram,
+              YouTube&rsquo;s synthetic-media declaration). When off, that declaration is not sent.
+            </p>
+            <div className="flex flex-wrap gap-3">
+              {Object.entries(PLATFORM_META).map(([platform, { label }]) => (
+                <label key={platform} className="flex items-center gap-2 text-sm border rounded px-2.5 py-1.5" style={{ borderColor: 'var(--color-border)' }}>
+                  <input type="checkbox" checked={!!settings.aiLabel?.[platform]}
+                    onChange={(e) => saveSettings({ aiLabel: { ...settings.aiLabel, [platform]: e.target.checked } }, `${label} AI label ${e.target.checked ? 'on' : 'off'}.`)} />
+                  AI label — {label}
+                </label>
+              ))}
+            </div>
             <div className="flex flex-wrap items-end gap-3 mt-3">
               <label className="text-xs" style={{ color: 'var(--color-ink-secondary)' }}>
                 Retry max attempts
